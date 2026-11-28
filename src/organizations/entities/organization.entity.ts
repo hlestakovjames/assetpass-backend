@@ -31,6 +31,8 @@ export class Organization {
   @Column({ type: 'varchar', length: 500, nullable: true }) website: string | null;
   @Column({ type: 'text', nullable: true }) description: string | null;
   @Column({ name: 'country_code', type: 'varchar', length: 2, default: 'KE' }) countryCode: string;
+  @Column({ name: 'region_id', type: 'uuid', nullable: true }) regionId: string | null;
+  @Column({ name: 'city_id', type: 'uuid', nullable: true }) cityId: string | null;
   @Column({ type: 'varchar', length: 160, nullable: true }) county: string | null;
   @Column({ type: 'varchar', length: 160, nullable: true }) city: string | null;
   @Column({ name: 'physical_address', type: 'text', nullable: true }) physicalAddress: string | null;
