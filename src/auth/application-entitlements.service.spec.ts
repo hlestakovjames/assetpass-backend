@@ -99,7 +99,7 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([{ id: organizationId }])
       .mockResolvedValueOnce([]);
 
-    await expect(service.optInOrganizationMarketplace(userId, organizationId))
+    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, '2026-11-28'))
       .rejects.toThrow('Current organization membership and Marketplace management permission are required.');
   });
 
@@ -111,11 +111,41 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
       .mockResolvedValueOnce([]);
 
-    await expect(service.optInOrganizationMarketplace(userId, organizationId)).resolves.toEqual({
+    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, '2026-11-28')).resolves.toEqual({
       active: true,
       grantedAt: now,
     });
     expect(manager.query.mock.calls[3][0]).toContain('INSERT INTO organization_application_entitlements');
+    expect(manager.query.mock.calls[4][0]).toContain('INSERT INTO organization_marketplace_consents');
+    expect(manager.query.mock.calls[4][1]).toEqual([
+      organizationId,
+      userId,
+      grantId,
+      '2026-11-28',
+      expect.any(String),
+    ]);
+  });
+
+  it('requires explicit organisation Marketplace acknowledgement and current consent version', async () => {
+    await expect(service.optInOrganizationMarketplace(userId, organizationId, false, '2026-11-28'))
+      .rejects.toThrow('Explicit organisation Marketplace participation acknowledgement is required.');
+    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, 'old-version'))
+      .rejects.toThrow('The Marketplace participation notice has changed. Review it and try again.');
+    expect(manager.query).not.toHaveBeenCalled();
+  });
+
+  it('returns organisation entitlement, representative and consent history to authorised managers', async () => {
+    manager.query
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }])
+      .mockResolvedValueOnce([{ id: grantId, granted_at: now, revoked_at: null }])
+      .mockResolvedValueOnce([{ id: grantId, userId, fullName: 'Representative', authorityBasis: 'organization_owner_approval' }])
+      .mockResolvedValueOnce([{ id: grantId, action: 'opted_in', consentVersion: '2026-11-28', acknowledgementAccepted: true }]);
+
+    const result = await service.getOrganizationMarketplaceParticipation(userId, organizationId);
+    expect(result.marketplace.active).toBe(true);
+    expect(result.representatives).toHaveLength(1);
+    expect(result.consentHistory).toHaveLength(1);
+    expect(manager.query.mock.calls[3][0]).toContain('organization_marketplace_consents');
   });
 
   it('requires active organization entitlement and membership before granting representation', async () => {
