@@ -8,6 +8,7 @@ import { DataSource } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User, UserStatus, UserApprovalStatus } from '../identity/entities/user.entity';
 import { UserProfile } from '../identity/entities/user-profile.entity';
+import { LocationsService } from '../locations/locations.service';
 
 const EDITABLE_FIELDS = new Set([
   'firstName',
@@ -16,6 +17,7 @@ const EDITABLE_FIELDS = new Set([
   'phoneNumber',
   'alternativePhone',
   'countryCode',
+  'countryName',
   'county',
   'city',
   'physicalAddress',
@@ -41,7 +43,10 @@ type ProfileValues = {
 
 @Injectable()
 export class ProfileService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly locations: LocationsService,
+  ) {}
 
   async updateProfile(
     userId: string,
@@ -75,19 +80,43 @@ export class ProfileService {
         where: { userId },
         lock: { mode: 'pessimistic_write' },
       });
-      const merged = normalizeProfile({ ...existing, ...updates });
+      const mergedSource: Record<string, unknown> = { ...existing, ...updates };
+      if (updates.countryCode !== undefined && updates.countryCode !== existing?.countryCode) {
+        if (updates.county === undefined) mergedSource.county = null;
+        if (updates.city === undefined) mergedSource.city = null;
+      } else if (updates.county !== undefined && updates.county !== existing?.county && updates.city === undefined) {
+        mergedSource.city = null;
+      }
+      const merged = normalizeProfile(mergedSource);
       validateProfile(merged);
+      const locationChanged = ['countryCode', 'countryName', 'county', 'city'].some((key) =>
+        Object.prototype.hasOwnProperty.call(updates, key),
+      );
+      const location = locationChanged
+        ? await this.locations.resolveSelection(manager, {
+            countryCode: merged.countryCode,
+            countryName: updates.countryName,
+            county: merged.county,
+            city: merged.city,
+          })
+        : null;
 
       const previousFullName = user.fullName;
       const nextFullName = [merged.firstName, merged.middleName, merged.lastName]
         .filter(Boolean).join(' ');
       const changedFields = Object.keys(updates).filter((key) => {
         const field = key as keyof ProfileValues;
-        return existing?.[field] !== merged[field];
+        return key !== 'countryName' && existing?.[field] !== merged[field];
       });
       if (previousFullName !== nextFullName) changedFields.push('fullName');
 
-      const profile = repository.create({ ...merged, userId, profilePhotoUrl: existing?.profilePhotoUrl ?? null });
+      const profile = repository.create({
+        ...merged,
+        userId,
+        regionId: location?.regionId ?? existing?.regionId ?? null,
+        cityId: location?.cityId ?? existing?.cityId ?? null,
+        profilePhotoUrl: existing?.profilePhotoUrl ?? null,
+      });
       await repository.save(profile);
       if (previousFullName !== nextFullName) {
         user.fullName = nextFullName;
@@ -113,6 +142,8 @@ export class ProfileService {
         phoneNumber: profile.phoneNumber,
         alternativePhone: profile.alternativePhone,
         countryCode: profile.countryCode,
+        regionId: profile.regionId,
+        cityId: profile.cityId,
         county: profile.county,
         city: profile.city,
         physicalAddress: profile.physicalAddress,
