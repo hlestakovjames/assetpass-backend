@@ -95,9 +95,20 @@ describe('ApplicationEntitlementsService', () => {
     expect(manager.query).toHaveBeenCalledTimes(1);
   });
 
+  it('requires an active Marketplace entitlement before App activation', async () => {
+    manager.query
+      .mockResolvedValueOnce([{ id: userId }])
+      .mockResolvedValueOnce([]);
+    await expect(service.optInIndividualApp(userId, {
+      profile: { firstName: 'Test', lastName: 'User', phoneNumber: '+254712345678', countryCode: 'KE' },
+      termsAccepted: true, privacyNoticeAcknowledged: true,
+    })).rejects.toThrow('An active Marketplace entitlement is required to activate AssetPass App from Marketplace.');
+    expect(manager.query).toHaveBeenCalledTimes(2);
+  });
   it('updates the central profile, records App consent and grants only the App entitlement', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: userId }])
+      .mockResolvedValueOnce([{ id: 'marketplace-entitlement' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
@@ -114,17 +125,18 @@ describe('ApplicationEntitlementsService', () => {
       termsAccepted: true, privacyNoticeAcknowledged: true,
     });
     expect(result).toEqual({ active: true, grantedAt: now, alreadyActive: false });
-    expect(manager.query.mock.calls[1][0]).toContain('INSERT INTO user_profiles');
-    expect(manager.query.mock.calls[1][1]).toEqual(expect.arrayContaining(['Test', 'Middle', 'User', '+254712345678', 'KE']));
-    expect(manager.query.mock.calls[2][0]).toContain('UPDATE users SET full_name');
-    expect(manager.query.mock.calls[3][0]).toContain('INSERT INTO user_application_consents');
-    expect(manager.query.mock.calls[4][0]).toContain("application_key = 'assetpass_app'");
+    expect(manager.query.mock.calls[2][0]).toContain('INSERT INTO user_profiles');
+    expect(manager.query.mock.calls[2][1]).toEqual(expect.arrayContaining(['Test', 'Middle', 'User', '+254712345678', 'KE']));
+    expect(manager.query.mock.calls[3][0]).toContain('UPDATE users SET full_name');
+    expect(manager.query.mock.calls[4][0]).toContain('INSERT INTO user_application_consents');
     expect(manager.query.mock.calls[5][0]).toContain("application_key = 'assetpass_app'");
+    expect(manager.query.mock.calls[6][0]).toContain("application_key = 'assetpass_app'");
   });
 
   it('does not create a second App entitlement when one is already active', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: userId }])
+      .mockResolvedValueOnce([{ id: 'marketplace-entitlement' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
