@@ -88,16 +88,12 @@ describe('OrganizationEvidenceStorageService', () => {
         evidenceType: 'registration_certificate',
       },
     });
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.objectContaining({ pathname: '/asset-evidence/organization-onboarding/application-1/evidence-1' }),
-      expect.objectContaining({
-        method: 'HEAD',
-        headers: expect.objectContaining({
-          Authorization: expect.stringContaining('AWS4-HMAC-SHA256'),
-          'x-amz-content-sha256': 'UNSIGNED-PAYLOAD',
-        }),
-      }),
-    );
+    const [requestUrl, requestOptions] = fetchMock.mock.calls[0];
+    expect(String(requestUrl)).toContain('/asset-evidence/organization-onboarding/application-1/evidence-1');
+    expect(requestOptions?.method).toBe('HEAD');
+    const requestHeaders = requestOptions?.headers as Record<string, string>;
+    expect(requestHeaders.Authorization).toContain('AWS4-HMAC-SHA256');
+    expect(requestHeaders['x-amz-content-sha256']).toBe('UNSIGNED-PAYLOAD');
   });
 
   it('fails closed when private storage credentials are not configured', () => {
