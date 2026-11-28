@@ -98,6 +98,42 @@ export class OrganizationEvidenceStorageService {
     };
   }
 
+  createPresignedDownload(objectKey: string, contentType: string, originalFileName: string) {
+    const config = this.getConfig();
+    const objectUrl = this.objectUrl(config, objectKey);
+    const now = new Date();
+    const amzDate = formatAmzDate(now);
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+    const safeFileName = originalFileName.replace(/[\"\\\r\n]/g, '_').slice(0, 200);
+    const query: Array<[string, string]> = [
+      ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+      ['X-Amz-Credential', `${config.accessKeyId}/${credentialScope}`],
+      ['X-Amz-Date', amzDate],
+      ['X-Amz-Expires', String(UPLOAD_URL_TTL_SECONDS)],
+      ['X-Amz-SignedHeaders', 'host'],
+      ['response-content-disposition', `attachment; filename=\"${safeFileName}\"`],
+      ['response-content-type', contentType],
+    ];
+    const canonicalHeaders = `host:${objectUrl.host}\n`;
+    const canonicalRequest = [
+      'GET',
+      objectUrl.pathname,
+      canonicalQuery(query),
+      canonicalHeaders,
+      'host',
+      'UNSIGNED-PAYLOAD',
+    ].join('\n');
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256(canonicalRequest),
+    ].join('\n');
+    const signature = hmacHex(signingKey(config.secretAccessKey, dateStamp, config.region), stringToSign);
+    objectUrl.search = `${canonicalQuery(query)}&X-Amz-Signature=${signature}`;
+    return { downloadUrl: objectUrl.toString(), expiresAt: new Date(now.getTime() + UPLOAD_URL_TTL_SECONDS * 1000) };
+  }
   async headObject(objectKey: string): Promise<OrganizationEvidenceHeadResult> {
     const config = this.getConfig();
     const url = this.objectUrl(config, objectKey);
