@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
+import type { ApplicationRegistrationSource } from './utils/application-registration-source';
 
 type EntitlementRow = {
   application_key: 'assetpass_app' | 'marketplace';
@@ -48,7 +49,19 @@ export class ApplicationEntitlementsService {
     };
   }
 
-  async optInIndividualMarketplace(userId: string, acknowledgementAccepted: unknown) {
+  async optInIndividualMarketplace(
+    userId: string,
+    acknowledgementAccepted: unknown,
+    marketplaceTermsAccepted: unknown,
+    sourceApplication: ApplicationRegistrationSource,
+  ) {
+    if (marketplaceTermsAccepted !== true) {
+      throw new BadRequestException('Accept the current Marketplace terms before opting in.');
+    }
+    if (acknowledgementAccepted !== true) {
+      throw new BadRequestException('Confirm the Marketplace participation acknowledgement before opting in.');
+    }
+
     return this.dataSource.transaction(async (manager) => {
       const users = await manager.query(
         `SELECT id FROM users
@@ -61,6 +74,16 @@ export class ApplicationEntitlementsService {
         throw new ForbiddenException('An approved, active account is required.');
       }
 
+      await manager.query(
+        `INSERT INTO user_consents
+           (user_id, consent_type, version, accepted_at, source)
+         VALUES
+           ($1, 'marketplace_terms_of_service', '2026-11-28.v1', NOW(), $2),
+           ($1, 'marketplace_participation', '2026-11-28.v1', NOW(), $2)
+         ON CONFLICT ("user_id", "consent_type", "version") DO NOTHING`,
+        [userId, sourceApplication],
+      );
+
       const existing = await manager.query(
         `SELECT id, granted_at FROM user_application_entitlements
          WHERE user_id = $1 AND application_key = 'marketplace'
@@ -70,9 +93,6 @@ export class ApplicationEntitlementsService {
       ) as Array<{ id: string; granted_at: Date | string }>;
       if (existing.length) {
         return { active: true, grantedAt: existing[0].granted_at };
-      }
-      if (acknowledgementAccepted !== true) {
-        throw new BadRequestException('Confirm the Marketplace participation acknowledgement before opting in.');
       }
 
       const inserted = await manager.query(
@@ -87,6 +107,8 @@ export class ApplicationEntitlementsService {
         application: 'marketplace',
         grantSource: 'explicit_individual_opt_in',
         acknowledgementAccepted: true,
+        marketplaceTermsAccepted: true,
+        sourceApplication,
       });
       return { active: true, grantedAt: inserted[0].granted_at };
     });
