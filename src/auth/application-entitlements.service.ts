@@ -17,6 +17,10 @@ type EntitlementRow = {
 type MembershipPermissionRow = { membership_id: string; role_key: string };
 
 const APPLICATIONS = ['assetpass_app', 'marketplace'] as const;
+const ORGANIZATION_MARKETPLACE_CONSENT_VERSION = '2026-11-28';
+const ORGANIZATION_MARKETPLACE_CONSENT_SOURCES = ['assetpass_app', 'marketplace'] as const;
+const ORGANIZATION_MARKETPLACE_CONSENT_TEXT =
+  'The organisation explicitly chooses to participate in AssetPass Marketplace. Participation does not itself establish legal ownership, custody, seller authority, or authority to list or dispose of any asset. Only currently authorised representatives may act for the organisation, and separate asset-level authority checks remain required.';
 const AUTHORITY_BASES = [
   'organization_owner_approval',
   'organization_admin_approval',
@@ -113,7 +117,6 @@ export class ApplicationEntitlementsService {
       return { active: true, grantedAt: inserted[0].granted_at };
     });
   }
-
 
   async optInIndividualApp(
     userId: string,
@@ -231,6 +234,7 @@ export class ApplicationEntitlementsService {
     });
   }
 
+
   async revokeIndividualMarketplace(userId: string, reasonInput: unknown) {
     const reason = this.requireReason(reasonInput);
     return this.dataSource.transaction(async (manager) => {
@@ -281,7 +285,20 @@ export class ApplicationEntitlementsService {
     };
   }
 
-  async optInOrganizationMarketplace(actorUserId: string, organizationId: string) {
+  async optInOrganizationMarketplace(
+    actorUserId: string,
+    organizationId: string,
+    acknowledgementAccepted: unknown,
+    consentVersion: unknown,
+    sourceApplication: unknown,
+  ) {
+    const consentSource = this.requireConsentSource(sourceApplication);
+    if (acknowledgementAccepted !== true) {
+      throw new BadRequestException('Explicit organisation Marketplace participation acknowledgement is required.');
+    }
+    if (consentVersion !== ORGANIZATION_MARKETPLACE_CONSENT_VERSION) {
+      throw new BadRequestException('The Marketplace participation notice has changed. Review it and try again.');
+    }
     return this.dataSource.transaction(async (manager) => {
       const organizations = await manager.query(
         `SELECT id FROM organizations WHERE id = $1 AND status = 'active' FOR UPDATE`,
@@ -290,7 +307,7 @@ export class ApplicationEntitlementsService {
       if (!organizations.length) {
         throw new NotFoundException('An active organization is required.');
       }
-      await this.assertOrganizationPermission(manager, actorUserId, organizationId);
+      const authority = await this.assertOrganizationPermission(manager, actorUserId, organizationId);
 
       const existing = await manager.query(
         `SELECT id, granted_at FROM organization_application_entitlements
@@ -309,6 +326,23 @@ export class ApplicationEntitlementsService {
          RETURNING id, granted_at`,
         [organizationId, actorUserId],
       ) as Array<{ id: string; granted_at: Date | string }>;
+      await manager.query(
+        `INSERT INTO organization_marketplace_consents
+           (organization_id, actor_user_id, entitlement_id, source_application,
+            authority_membership_id, authority_role_key, action, consent_version,
+            acknowledgement_accepted, acknowledgement_text)
+         VALUES ($1, $2, $3, $4, $5, $6, 'opted_in', $7, TRUE, $8)`,
+        [
+          organizationId,
+          actorUserId,
+          inserted[0].id,
+          consentSource,
+          authority.membership_id,
+          authority.role_key,
+          ORGANIZATION_MARKETPLACE_CONSENT_VERSION,
+          ORGANIZATION_MARKETPLACE_CONSENT_TEXT,
+        ],
+      );
       await this.writeAudit(manager, actorUserId, 'marketplace.organization.opted_in', 'organization_application_entitlement', inserted[0].id, {
         organizationId,
         application: 'marketplace',
@@ -317,10 +351,16 @@ export class ApplicationEntitlementsService {
     });
   }
 
-  async revokeOrganizationMarketplace(actorUserId: string, organizationId: string, reasonInput: unknown) {
+  async revokeOrganizationMarketplace(
+    actorUserId: string,
+    organizationId: string,
+    reasonInput: unknown,
+    sourceApplication: unknown,
+  ) {
     const reason = this.requireReason(reasonInput);
+    const consentSource = this.requireConsentSource(sourceApplication);
     return this.dataSource.transaction(async (manager) => {
-      await this.assertOrganizationPermission(manager, actorUserId, organizationId);
+      const authority = await this.assertOrganizationPermission(manager, actorUserId, organizationId);
       const rows = await manager.query(
         `UPDATE organization_application_entitlements
          SET revoked_at = NOW(), revoked_by_user_id = $1, revocation_reason = $2
@@ -339,6 +379,21 @@ export class ApplicationEntitlementsService {
          WHERE organization_id = $3 AND revoked_at IS NULL`,
         [actorUserId, reason, organizationId],
       );
+      await manager.query(
+        `INSERT INTO organization_marketplace_consents
+           (organization_id, actor_user_id, entitlement_id, source_application,
+            authority_membership_id, authority_role_key, action, acknowledgement_accepted, reason)
+         VALUES ($1, $2, $3, $4, $5, $6, 'opted_out', FALSE, $7)`,
+        [
+          organizationId,
+          actorUserId,
+          rows[0].id,
+          consentSource,
+          authority.membership_id,
+          authority.role_key,
+          reason,
+        ],
+      );
       await this.writeAudit(manager, actorUserId, 'marketplace.organization.revoked', 'organization_application_entitlement', rows[0].id, {
         organizationId,
         application: 'marketplace',
@@ -346,6 +401,90 @@ export class ApplicationEntitlementsService {
       });
       return { active: false, revoked: true };
     });
+  }
+
+  async getOrganizationMarketplaceParticipation(actorUserId: string, organizationId: string) {
+    await this.assertOrganizationPermission(this.dataSource.manager, actorUserId, organizationId);
+    const entitlementRows = await this.dataSource.query(
+      `SELECT id, granted_at, revoked_at, revoked_by_user_id, revocation_reason
+       FROM organization_application_entitlements
+       WHERE organization_id = $1 AND application_key = 'marketplace'
+       ORDER BY granted_at DESC`,
+      [organizationId],
+    );
+    const representatives = await this.dataSource.query(
+      `SELECT
+         representation.id,
+         representation.user_id AS "userId",
+         representative.full_name AS "fullName",
+         representative.email,
+         representation.authority_basis AS "authorityBasis",
+         representation.authority_reference AS "authorityReference",
+         representation.effective_at AS "effectiveAt",
+         representation.expires_at AS "expiresAt",
+         representation.revoked_at AS "revokedAt",
+         representation.revocation_reason AS "revocationReason",
+         membership.status AS "membershipStatus",
+         representative.status AS "accountStatus",
+         representative.approval_status AS "approvalStatus",
+         (representation.expires_at IS NOT NULL AND representation.expires_at <= NOW()) AS "expired",
+         (representation.effective_at > NOW()) AS "scheduled",
+         (
+           representation.revoked_at IS NULL
+           AND representation.effective_at <= NOW()
+           AND (representation.expires_at IS NULL OR representation.expires_at > NOW())
+           AND membership.status = 'active'
+           AND representative.status = 'active'
+           AND representative.approval_status = 'approved'
+           AND representative.deactivated_at IS NULL
+         ) AS "currentlyEffective",
+         grantor.full_name AS "grantedByName"
+       FROM organization_marketplace_representatives representation
+       INNER JOIN users representative ON representative.id = representation.user_id
+       INNER JOIN organization_memberships membership
+         ON membership.id = representation.membership_id
+         AND membership.organization_id = representation.organization_id
+         AND membership.user_id = representation.user_id
+       LEFT JOIN users grantor ON grantor.id = representation.granted_by_user_id
+       WHERE representation.organization_id = $1
+       ORDER BY representation.created_at DESC`,
+      [organizationId],
+    );
+    const consents = await this.dataSource.query(
+      `SELECT
+         consent.id,
+         consent.action,
+         consent.source_application AS "sourceApplication",
+         consent.authority_role_key AS "authorityRoleKey",
+         consent.authority_membership_id AS "authorityMembershipId",
+         consent.consent_version AS "consentVersion",
+         consent.acknowledgement_accepted AS "acknowledgementAccepted",
+         consent.acknowledgement_text AS "acknowledgementText",
+         consent.reason,
+         consent.created_at AS "recordedAt",
+         actor.full_name AS "actorName",
+         actor.email AS "actorEmail"
+       FROM organization_marketplace_consents consent
+       INNER JOIN users actor ON actor.id = consent.actor_user_id
+       WHERE consent.organization_id = $1
+       ORDER BY consent.created_at DESC`,
+      [organizationId],
+    );
+    const activeEntitlement = entitlementRows.find((row: { revoked_at: Date | string | null }) => !row.revoked_at) ?? null;
+    return {
+      organizationId,
+      marketplace: {
+        active: Boolean(activeEntitlement),
+        grantedAt: activeEntitlement?.granted_at ?? null,
+        revokedAt: activeEntitlement?.revoked_at ?? null,
+        revocationReason: activeEntitlement?.revocation_reason ?? null,
+      },
+      entitlementHistory: entitlementRows,
+      representatives,
+      consentHistory: consents,
+      consentVersion: ORGANIZATION_MARKETPLACE_CONSENT_VERSION,
+      acknowledgementText: ORGANIZATION_MARKETPLACE_CONSENT_TEXT,
+    };
   }
 
   async grantOrganizationRepresentative(
@@ -605,6 +744,13 @@ export class ApplicationEntitlementsService {
        VALUES ($1, $2, $3, $4, 'success', $5::jsonb)`,
       [actorUserId, action, entityType, entityId, JSON.stringify(metadata)],
     );
+  }
+
+  private requireConsentSource(value: unknown): 'assetpass_app' | 'marketplace' {
+    if (!ORGANIZATION_MARKETPLACE_CONSENT_SOURCES.includes(value as typeof ORGANIZATION_MARKETPLACE_CONSENT_SOURCES[number])) {
+      throw new BadRequestException('The consent source must be AssetPass App or Marketplace.');
+    }
+    return value as 'assetpass_app' | 'marketplace';
   }
 
   private requireReason(value: unknown): string {
