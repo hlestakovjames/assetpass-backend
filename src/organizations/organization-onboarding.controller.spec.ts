@@ -33,7 +33,7 @@ describe('OrganizationOnboardingController evidence scope', () => {
         scopes: ['application.read'],
       },
     };
-    await expect(controller.createEvidenceUpload(request as never, input)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(() => controller.createEvidenceUpload(request as never, input)).toThrow(ForbiddenException);
     expect(service.createEvidenceUpload).not.toHaveBeenCalled();
   });
 });
