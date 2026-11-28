@@ -6,6 +6,7 @@ on:
       - main
       - development/architecture-alignment
       - 'feat/**'
+      - 'integration/**'
       - feat/organization-identity-rbac
       - development/architecture-alignment
       - feat/global-administrator-role-migration
