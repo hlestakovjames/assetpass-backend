@@ -13,6 +13,7 @@ import { RegistrationService } from './registration.service';
 import { PasswordRecoveryService } from './password-recovery.service';
 import { ApplicationEntitlementsService } from './application-entitlements.service';
 import { IdentityResolutionService } from './identity-resolution.service';
+import { ProfileService } from './profile.service';
 import { UserStatus } from '../identity/entities/user.entity';
 
 describe('AuthController', () => {
@@ -35,6 +36,7 @@ describe('AuthController', () => {
 
   let identityResolution: { resolve: jest.Mock };
   let applicationEntitlements: { optInIndividualApp: jest.Mock };
+  let profileService: { updateProfile: jest.Mock };
   let passwordRecovery: {
     requestPasswordReset: jest.Mock;
     resetPassword: jest.Mock;
@@ -131,6 +133,7 @@ describe('AuthController', () => {
 
     identityResolution = { resolve: jest.fn().mockResolvedValue(resolvedIdentity) };
     applicationEntitlements = { optInIndividualApp: jest.fn().mockResolvedValue({ active: true }) };
+    profileService = { updateProfile: jest.fn().mockResolvedValue({ firstName: 'Test' }) };
     passwordRecovery = {
       requestPasswordReset: jest.fn().mockResolvedValue({ message: 'If an account exists for that email address, password reset instructions will be sent shortly.' }),
       resetPassword: jest.fn().mockResolvedValue(undefined),
@@ -168,6 +171,7 @@ describe('AuthController', () => {
       passwordRecovery as unknown as PasswordRecoveryService,
       applicationEntitlements as unknown as ApplicationEntitlementsService,
       identityResolution as unknown as IdentityResolutionService,
+      profileService as unknown as ProfileService,
     );
   });
 
@@ -182,6 +186,18 @@ describe('AuthController', () => {
       expect(applicationEntitlements.optInIndividualApp).toHaveBeenCalledWith(identity.id, body);
     });
   });
+  describe('profile management', () => {
+    it('updates only the authenticated user profile and forwards request metadata', async () => {
+      const body = { firstName: 'Updated', preferredContactMethod: 'phone' };
+      const request = makeRequest({ user: identity, ip: '192.0.2.10' });
+      await expect(controller.updateProfile(request, body)).resolves.toEqual({ firstName: 'Test' });
+      expect(profileService.updateProfile).toHaveBeenCalledWith(identity.id, body, {
+        sourceIp: '192.0.2.10',
+        userAgent: 'AssetPass test client',
+      });
+    });
+  });
+
   describe('csrf bootstrap', () => {
     it('reuses a valid CSRF cookie without resetting it', () => {
       const request = makeRequest({

@@ -195,3 +195,17 @@ The additive migration `1795200000000-CreateApplicationEntitlements` creates ret
 The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
 
 Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
+
+
+### Personal profile management — Phase 1 implementation branch
+
+The authenticated central identity can update its own personal profile through:
+
+- `PATCH /api/v1/auth/profile` — requires the current JWT access token and the browser CSRF cookie/header pair. The target user is derived only from the authenticated session; no user ID is accepted from the request body.
+- `GET /api/v1/auth/me` — remains the read path and returns the current server-resolved identity, including profile fields.
+
+The update contract accepts first/middle/last name, primary/alternative phone, ISO two-letter country code, county/city legacy text, physical/postal address, occupation and preferred contact method. It rejects unknown/protected fields such as email, account status, approval status, user ID, entitlements and profile-photo URL. A complete valid profile is required when a legacy account has no profile row. Names are normalized and the central `users.full_name` value is kept consistent with the profile name.
+
+Profile writes and the `user.profile.updated` audit event are committed in one database transaction. Audit metadata contains changed field names only, not the submitted personal values. Existing profile-photo references are preserved; photo upload is deliberately outside this endpoint pending the private storage and malware-scanning workstream.
+
+The implementation is on draft branch `feat/phase-1-general-profile-management`; it is not merged or deployed. The App profile editor uses the authenticated App BFF and refreshes the central identity after saving. County/city remain legacy text values for this slice; the next location workstream will replace them with relational country → administrative region → city references and migrate existing values safely.

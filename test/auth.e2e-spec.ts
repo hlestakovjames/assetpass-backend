@@ -23,6 +23,7 @@ import { IdentityResolutionService } from '../src/auth/identity-resolution.servi
 import { RegistrationService } from '../src/auth/registration.service';
 import { PasswordRecoveryService } from '../src/auth/password-recovery.service';
 import { ApplicationEntitlementsService } from '../src/auth/application-entitlements.service';
+import { ProfileService } from '../src/auth/profile.service';
 import { getTrustedOrigins } from '../src/auth/utils/trusted-origins';
 
 const TRUSTED_ORIGIN = 'http://localhost:3000';
@@ -68,6 +69,7 @@ describe('Authentication HTTP integration (e2e)', () => {
   };
 
   const identityResolution = { resolve: jest.fn() };
+  const profileService = { updateProfile: jest.fn() };
   const registrationService = { register: jest.fn(), verify: jest.fn(), resend: jest.fn() };
   const passwordRecoveryService = {
     requestPasswordReset: jest.fn(),
@@ -115,6 +117,7 @@ describe('Authentication HTTP integration (e2e)', () => {
         { provide: AccessTokenService, useValue: accessTokenService },
         { provide: RefreshTokenService, useValue: refreshTokenService },
         { provide: IdentityResolutionService, useValue: identityResolution },
+        { provide: ProfileService, useValue: profileService },
         { provide: RegistrationService, useValue: registrationService },
         { provide: PasswordRecoveryService, useValue: passwordRecoveryService },
         {
@@ -168,6 +171,7 @@ describe('Authentication HTTP integration (e2e)', () => {
 
     authService.validateCredentials.mockResolvedValue(identity);
     identityResolution.resolve.mockResolvedValue(identity);
+    profileService.updateProfile.mockResolvedValue({ firstName: 'Updated' });
     accessTokenService.issueAccessToken.mockResolvedValue(
       'integration-access-token',
     );
@@ -510,6 +514,54 @@ describe('Authentication HTTP integration (e2e)', () => {
     });
   });
 
+
+  describe('PATCH /api/v1/auth/profile', () => {
+    it('updates the profile for the authenticated identity with CSRF protection', async () => {
+      const body = {
+        firstName: 'Updated',
+        lastName: 'Person',
+        phoneNumber: '+254712345678',
+        countryCode: 'KE',
+        preferredContactMethod: 'email',
+      };
+      const response = await request(app.getHttpServer())
+        .patch('/api/v1/auth/profile')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Authorization', 'Bearer integration-access-token')
+        .set('Cookie', `${csrfCookie}=${CSRF_TOKEN}`)
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .send(body)
+        .expect(200);
+
+      expect(response.body).toEqual({ firstName: 'Updated' });
+      expect(profileService.updateProfile).toHaveBeenCalledWith(
+        identity.id,
+        body,
+        expect.objectContaining({ sourceIp: expect.any(String) }),
+      );
+    });
+
+    it('rejects profile updates without CSRF protection', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/v1/auth/profile')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Authorization', 'Bearer integration-access-token')
+        .send({ firstName: 'Updated' })
+        .expect(403);
+      expect(profileService.updateProfile).not.toHaveBeenCalled();
+    });
+
+    it('rejects profile updates without authentication', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/v1/auth/profile')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', `${csrfCookie}=${CSRF_TOKEN}`)
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .send({ firstName: 'Updated' })
+        .expect(401);
+      expect(profileService.updateProfile).not.toHaveBeenCalled();
+    });
+  });
 
   describe('POST /api/v1/auth/password-reset/request', () => {
     it('returns the generic response and does not reveal account existence', async () => {
