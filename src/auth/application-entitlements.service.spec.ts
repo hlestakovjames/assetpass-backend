@@ -130,7 +130,7 @@ describe('ApplicationEntitlementsService', () => {
     expect(manager.query.mock.calls[3][0]).toContain('UPDATE users SET full_name');
     expect(manager.query.mock.calls[4][0]).toContain('INSERT INTO user_application_consents');
     expect(manager.query.mock.calls[5][0]).toContain("application_key = 'assetpass_app'");
-    expect(manager.query.mock.calls[6][0]).toContain("application_key = 'assetpass_app'");
+    expect(manager.query.mock.calls[6][0]).toContain('INSERT INTO user_application_entitlements');
   });
 
   it('does not create a second App entitlement when one is already active', async () => {
