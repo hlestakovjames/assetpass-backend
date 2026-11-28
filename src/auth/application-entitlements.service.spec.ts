@@ -48,7 +48,8 @@ describe('ApplicationEntitlementsService', () => {
 
     await expect(service.optInIndividualMarketplace(userId, false, true, 'marketplace'))
       .rejects.toThrow('Confirm the Marketplace participation acknowledgement before opting in.');
-    expect(manager.query).toHaveBeenCalledTimes(3);
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 
   it('requires Marketplace terms acceptance before individual opt-in', async () => {
@@ -85,7 +86,7 @@ describe('ApplicationEntitlementsService', () => {
       active: true,
       grantedAt: now,
     });
-    expect(manager.query).toHaveBeenCalledTimes(2);
+    expect(manager.query).toHaveBeenCalledTimes(3);
   });
 
   it('revokes only the individual Marketplace entitlement and requires a reason', async () => {
