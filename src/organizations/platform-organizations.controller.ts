@@ -31,6 +31,11 @@ export class PlatformOrganizationsController {
       }
       return organization;
     });
+  @Get(':organizationId/evidence')
+  @RequirePlatformPermission('platform.organizations.review')
+  listEvidence(@Param('organizationId') organizationId: string) {
+    return this.onboarding.listOrganizationEvidence(organizationId);
+  }
   @Get(':organizationId/evidence/:evidenceId/download-url')
   @RequirePlatformPermission('platform.organizations.review')
   downloadEvidence(
