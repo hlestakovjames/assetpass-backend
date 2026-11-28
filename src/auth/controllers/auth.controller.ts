@@ -281,11 +281,22 @@ export class AuthController {
   @UseGuards(JwtAuthGuard, CookieCsrfGuard)
   optInMarketplace(
     @Req() request: AuthenticatedRequest,
-    @Body() body: { acknowledgementAccepted?: unknown },
+    @Body() body: { acknowledgementAccepted?: unknown; marketplaceTermsAccepted?: unknown },
   ) {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',').map((origin) => origin.trim()).filter(Boolean);
+    const sourceApplication = resolveApplicationRegistrationSource(
+      request.headers.origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
+    );
     return this.applicationEntitlements.optInIndividualMarketplace(
       request.user.id,
       body?.acknowledgementAccepted,
+      body?.marketplaceTermsAccepted,
+      sourceApplication,
     );
   }
 
