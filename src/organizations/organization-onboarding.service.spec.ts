@@ -9,7 +9,9 @@ import { OrganizationMembership } from './entities/organization-membership.entit
 import { OrganizationMembershipEvent } from './entities/organization-membership-event.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
+import { OrganizationOnboardingEvidence } from './entities/organization-onboarding-evidence.entity';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
+import { OrganizationEvidenceStorageService } from './organization-evidence-storage.service';
 
 describe('OrganizationOnboardingService', () => {
   const application = {
@@ -61,9 +63,16 @@ describe('OrganizationOnboardingService', () => {
     const userRepo = { findOneBy: jest.fn() };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
+    const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn() };
+    const evidenceStorage = {
+      createPresignedUpload: jest.fn().mockReturnValue({ uploadUrl: 'https://storage.example/upload', method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, expiresAt: new Date(Date.now() + 300_000) }),
+      headObject: jest.fn(),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
+    };
     const repos = new Map<unknown, unknown>([
       [OrganizationOnboardingApplication, appRepo],
       [OrganizationOnboardingSession, sessionRepo],
+      [OrganizationOnboardingEvidence, evidenceRepo],
       [Organization, orgRepo],
       [OrganizationMembership, membershipRepo],
       [OrganizationMembershipRole, membershipRoleRepo],
@@ -85,9 +94,11 @@ describe('OrganizationOnboardingService', () => {
     const service = new OrganizationOnboardingService(
       dataSource as unknown as DataSource,
       appRepo as never,
+      evidenceRepo as never,
+      evidenceStorage as unknown as OrganizationEvidenceStorageService,
       email as never,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, dataSource, email };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email };
   }
 
   it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
@@ -120,7 +131,7 @@ describe('OrganizationOnboardingService', () => {
       displayName: 'Example Foundation', status: OrganizationStatus.PENDING_REVIEW,
     }));
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
     expect(email.sendOrganizationOnboardingVerificationEmail).toHaveBeenCalledWith(
       'amina@example.org', 'Amina', expect.any(String),
@@ -179,7 +190,7 @@ describe('OrganizationOnboardingService', () => {
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
     expect(result.message).toContain('remains submitted');
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
   });
 
@@ -202,7 +213,7 @@ describe('OrganizationOnboardingService', () => {
     expect(result.onboardingSessionToken).toEqual(expect.any(String));
     expect(result.onboardingSessionExpiresAt).toEqual(expect.any(Date));
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
       expiresAt: expect.any(Date), revokedAt: null,
     }));
   });
