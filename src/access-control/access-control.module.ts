@@ -9,6 +9,7 @@ import { OrganizationRolePermission } from './entities/organization-role-permiss
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { Permission } from './entities/permission.entity';
 import { PlatformAccessController } from './platform-access.controller';
+import { PlatformRoleAssignmentsController } from './platform-role-assignments.controller';
 import { PlatformUsersController } from './platform-users.controller';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 
@@ -18,7 +19,11 @@ import { PlatformPermissionGuard } from './platform-permission.guard';
     OrganizationMembershipRole, OrganizationRolePermission, Permission,
     User, PlatformAuditLog,
   ])],
-  controllers: [PlatformAccessController, PlatformUsersController],
+  controllers: [
+    PlatformAccessController,
+    PlatformRoleAssignmentsController,
+    PlatformUsersController,
+  ],
   providers: [PlatformPermissionGuard],
   exports: [TypeOrmModule, PlatformPermissionGuard],
 })
