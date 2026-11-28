@@ -338,6 +338,18 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back relational location migration
+        run: npm run migration:revert
+      - name: Roll back organisation onboarding application channel migration
+        run: npm run migration:revert
+      - name: Roll back organisation Marketplace consent history migration
+        run: npm run migration:revert
+      - name: Roll back organisation onboarding evidence migration
+        run: npm run migration:revert
+      - name: Roll back Marketplace participation consent migration
+        run: npm run migration:revert
+      - name: Roll back user application consent migration
+        run: npm run migration:revert
       - name: Roll back new-user approval default migration
         run: npm run migration:revert
       - name: Roll back application entitlement migration
