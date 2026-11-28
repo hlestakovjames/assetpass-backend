@@ -101,6 +101,7 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
       .mockResolvedValueOnce([]);
     const result = await service.optInIndividualApp(userId, {
