@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'node:crypto';
-import { DataSource, In, IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
