@@ -378,7 +378,6 @@ export class OrganizationOnboardingService {
         reviewStatus: item.reviewStatus,
         uploadedAt: item.uploadedAt,
         reviewedAt: item.reviewedAt,
-        reviewerNotes: item.reviewerNotes,
       })),
     };
   }
