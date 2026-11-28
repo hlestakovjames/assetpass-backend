@@ -112,7 +112,7 @@ export class OrganizationsService {
   }
 
   async getWorkspace(userId: string, organizationId: string) {
-    await this.assertPermission(userId, organizationId, 'organization.assets.read');
+    await this.assertPermission(userId, organizationId, 'organization.overview.read');
     const membership = await this.memberships.findOneBy({ organizationId, userId, status: OrganizationMembershipStatus.ACTIVE });
     const organization = await this.organizations.findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
     if (!membership || !organization) throw new NotFoundException('Active organization workspace not found.');
