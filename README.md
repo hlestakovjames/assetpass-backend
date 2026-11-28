@@ -209,3 +209,34 @@ The update contract accepts first/middle/last name, primary/alternative phone, I
 Profile writes and the `user.profile.updated` audit event are committed in one database transaction. Audit metadata contains changed field names only, not the submitted personal values. Existing profile-photo references are preserved; photo upload is deliberately outside this endpoint pending the private storage and malware-scanning workstream.
 
 The implementation is on draft branch `feat/phase-1-general-profile-management`; it is not merged or deployed. The App profile editor uses the authenticated App BFF and refreshes the central identity after saving. County/city remain legacy text values for this slice; the next location workstream will replace them with relational country → administrative region → city references and migrate existing values safely.
+
+
+### Independent App and Marketplace registration channels
+
+Draft implementation: backend PR [#32](https://github.com/hlestakovjames/assetpass-backend/pull/32) builds on the pending internal-approval correction in PR #26; organisation channel handling is in dependent backend PR #33 on the type-first onboarding workflow.
+
+- `POST /api/v1/auth/register` does not accept a client-selected application channel. The backend derives the source from the validated browser `Origin`.
+- App-origin individual registration grants only the `assetpass_app` entitlement.
+- Marketplace-origin individual registration requires separate Marketplace terms acceptance and explicit Marketplace participation acknowledgement, then grants only the `marketplace` entitlement.
+- Marketplace consent is stored as distinct `user_consents` records for Marketplace terms and Marketplace participation, with version and source.
+- Both channels create the same central identity. New accounts remain pending internal Platform Administration review; email verification is optional and is not marked complete unless performed.
+- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The organisation application does not create a personal user account.
+
+Configure `MARKETPLACE_ORIGIN` to the exact Marketplace browser origin when `TRUSTED_ORIGINS` contains multiple non-App origins. The value must also be included in `TRUSTED_ORIGINS`; production requires HTTPS. The backend rejects ambiguous origin mappings. No production environment value is changed by these PRs.
+
+### Application entitlements and Marketplace representation API — Phase 1 in development
+
+Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backend/pull/25). These routes are not part of the shared integration branch or a production deployment until the PR is reviewed and merged.
+
+- `GET /api/v1/auth/application-entitlements` — return separate App and individual Marketplace entitlement states.
+- `POST /api/v1/auth/application-entitlements/marketplace/opt-in` — grant individual Marketplace participation after an explicit acknowledgement.
+- `POST /api/v1/auth/application-entitlements/marketplace/revoke` — revoke only individual Marketplace participation; central identity and App access remain unchanged.
+- `GET /api/v1/organizations/:organizationId/application-entitlements` — read the organisation's App and Marketplace entitlement state with the dedicated organisation permission.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/opt-in` and `/revoke` — activate or revoke organisation Marketplace participation. Revocation also revokes current organisation representative grants.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives` and `/representatives/:grantId/revoke` — grant/revoke effective-dated representation for an active member under the dedicated permission.
+
+The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
+
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+
+Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.

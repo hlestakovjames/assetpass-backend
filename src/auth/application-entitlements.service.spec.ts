@@ -36,7 +36,7 @@ describe('ApplicationEntitlementsService', () => {
   it('requires an approved active account before individual Marketplace opt-in', async () => {
     manager.query.mockResolvedValueOnce([]);
 
-    await expect(service.optInIndividualMarketplace(userId, true))
+    await expect(service.optInIndividualMarketplace(userId, true, true, 'marketplace'))
       .rejects.toThrow('An approved, active account is required.');
     expect(manager.query).toHaveBeenCalledTimes(1);
   });
@@ -46,36 +46,47 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([{ id: userId }])
       .mockResolvedValueOnce([]);
 
-    await expect(service.optInIndividualMarketplace(userId, false))
+    await expect(service.optInIndividualMarketplace(userId, false, true, 'marketplace'))
       .rejects.toThrow('Confirm the Marketplace participation acknowledgement before opting in.');
-    expect(manager.query).toHaveBeenCalledTimes(2);
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
+  });
+
+  it('requires Marketplace terms acceptance before individual opt-in', async () => {
+    await expect(service.optInIndividualMarketplace(userId, true, false, 'marketplace'))
+      .rejects.toThrow('Accept the current Marketplace terms before opting in.');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
   it('creates an individual Marketplace entitlement and audit record', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: userId }])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
       .mockResolvedValueOnce([]);
 
-    await expect(service.optInIndividualMarketplace(userId, true)).resolves.toEqual({
+    await expect(service.optInIndividualMarketplace(userId, true, true, 'marketplace')).resolves.toEqual({
       active: true,
       grantedAt: now,
     });
-    expect(manager.query.mock.calls[2][0]).toContain('INSERT INTO user_application_entitlements');
-    expect(manager.query.mock.calls[3][0]).toContain('INSERT INTO platform_audit_logs');
+    expect(manager.query.mock.calls[1][0]).toContain('INSERT INTO user_consents');
+    expect(manager.query.mock.calls[1][1]).toEqual([userId, 'marketplace']);
+    expect(manager.query.mock.calls[3][0]).toContain('INSERT INTO user_application_entitlements');
+    expect(manager.query.mock.calls[4][0]).toContain('INSERT INTO platform_audit_logs');
   });
 
   it('is idempotent when the individual Marketplace entitlement already exists', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: userId }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: grantId, granted_at: now }]);
 
-    await expect(service.optInIndividualMarketplace(userId, true)).resolves.toEqual({
+    await expect(service.optInIndividualMarketplace(userId, true, true, 'marketplace')).resolves.toEqual({
       active: true,
       grantedAt: now,
     });
-    expect(manager.query).toHaveBeenCalledTimes(2);
+    expect(manager.query).toHaveBeenCalledTimes(3);
   });
 
   it('requires complete App profile details and App-specific consent before activation', async () => {

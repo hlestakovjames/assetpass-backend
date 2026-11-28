@@ -35,7 +35,9 @@ describe('AuthController', () => {
   };
 
   let identityResolution: { resolve: jest.Mock };
-  let applicationEntitlements: { optInIndividualApp: jest.Mock };
+  let applicationEntitlements: { optInIndividualApp: jest.Mock; optInIndividualMarketplace: jest.Mock };
+  let registrationService: { register: jest.Mock };
+  let configService: { getOrThrow: jest.Mock; get: jest.Mock };
   let profileService: { updateProfile: jest.Mock };
   let passwordRecovery: {
     requestPasswordReset: jest.Mock;
@@ -132,7 +134,9 @@ describe('AuthController', () => {
     };
 
     identityResolution = { resolve: jest.fn().mockResolvedValue(resolvedIdentity) };
-    applicationEntitlements = { optInIndividualApp: jest.fn().mockResolvedValue({ active: true }) };
+    applicationEntitlements = { optInIndividualApp: jest.fn().mockResolvedValue({ active: true }), optInIndividualMarketplace: jest.fn().mockResolvedValue({ active: true }) };
+    registrationService = { register: jest.fn().mockResolvedValue({ message: 'Registration received.' }) };
+    configService = { getOrThrow: jest.fn().mockReturnValue('https://app.example.test'), get: jest.fn((key: string) => key === 'MARKETPLACE_ORIGIN' ? 'https://market.example.test' : 'https://app.example.test,https://market.example.test') };
     profileService = { updateProfile: jest.fn().mockResolvedValue({ firstName: 'Test' }) };
     passwordRecovery = {
       requestPasswordReset: jest.fn().mockResolvedValue({ message: 'If an account exists for that email address, password reset instructions will be sent shortly.' }),
@@ -166,8 +170,8 @@ describe('AuthController', () => {
       accessTokenService as unknown as AccessTokenService,
       refreshTokenService as unknown as RefreshTokenService,
       authCookies as unknown as AuthCookies,
-      {} as never,
-      {} as unknown as RegistrationService,
+      configService as never,
+      registrationService as unknown as RegistrationService,
       passwordRecovery as unknown as PasswordRecoveryService,
       applicationEntitlements as unknown as ApplicationEntitlementsService,
       identityResolution as unknown as IdentityResolutionService,
@@ -186,6 +190,27 @@ describe('AuthController', () => {
       expect(applicationEntitlements.optInIndividualApp).toHaveBeenCalledWith(identity.id, body);
     });
   });
+  describe('registration channel attribution', () => {
+    it('derives Marketplace registration from the trusted request Origin', () => {
+      const body = { accountType: 'individual', firstName: 'Market', lastName: 'Participant', email: 'market@example.test', password: 'a-secure-password-123', termsAccepted: true, privacyNoticeAcknowledged: true, marketplaceTermsAccepted: true, marketplaceParticipationAccepted: true };
+      controller.register(body as never, makeRequest({ headers: { origin: 'https://market.example.test' } }));
+      expect(registrationService.register).toHaveBeenCalledWith(body, 'marketplace');
+    });
+    it('derives App registration from the configured App origin', () => {
+      const body = { accountType: 'individual' };
+      controller.register(body as never, makeRequest({ headers: { origin: 'https://app.example.test' } }));
+      expect(registrationService.register).toHaveBeenCalledWith(body, 'assetpass_app');
+    });
+  });
+  describe('individual Marketplace opt-in attribution', () => {
+    it('derives the originating application and forwards both consent decisions', () => {
+      const request = makeRequest({ headers: { origin: 'https://market.example.test' }, user: identity });
+      const body = { acknowledgementAccepted: true, marketplaceTermsAccepted: true };
+      controller.optInMarketplace(request, body);
+      expect(applicationEntitlements.optInIndividualMarketplace).toHaveBeenCalledWith(identity.id, true, true, 'marketplace');
+    });
+  });
+
   describe('profile management', () => {
     it('updates only the authenticated user profile and forwards request metadata', async () => {
       const body = { firstName: 'Updated', preferredContactMethod: 'phone' };
