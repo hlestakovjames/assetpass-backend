@@ -11,6 +11,7 @@ import { Organization, OrganizationStatus } from '../organizations/entities/orga
 import { OrganizationMembership, OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
 import { EmailVerification } from './email-verification.entity';
 import { EmailDeliveryService } from './email-delivery.service';
+import type { ApplicationRegistrationSource } from './utils/application-registration-source';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const GENERIC_MESSAGE = 'Registration received. If this is a new account, it will be available for sign-in after internal review.';
@@ -35,6 +36,7 @@ type CommonRegistration = {
   preferredContactMethod?: 'email' | 'phone';
   termsAccepted?: boolean;
   privacyNoticeAcknowledged?: boolean;
+  marketplaceParticipationAccepted?: boolean;
 };
 
 type OrganizationRegistration = CommonRegistration & {
@@ -68,7 +70,10 @@ export class RegistrationService {
     private readonly email: EmailDeliveryService,
   ) {}
 
-  async register(input: CommonRegistration | OrganizationRegistration) {
+  async register(
+    input: CommonRegistration | OrganizationRegistration,
+    sourceApplication: ApplicationRegistrationSource,
+  ) {
     if (!input || typeof input !== 'object') throw new BadRequestException('Registration details are required.');
 
     const accountType = input.accountType ?? 'individual';
@@ -94,6 +99,9 @@ export class RegistrationService {
     }
     if (!phoneNumber || !isPhone(phoneNumber)) throw new BadRequestException('Enter a valid mobile phone number.');
     if (input.termsAccepted !== true || input.privacyNoticeAcknowledged !== true) throw new BadRequestException('You must accept the terms of service and acknowledge the privacy notice to create an account.');
+    if (sourceApplication === 'marketplace' && input.marketplaceParticipationAccepted !== true) {
+      throw new BadRequestException('Confirm Marketplace participation to create a Marketplace account.');
+    }
     if (input.alternativePhone && !isPhone(normalizePhone(input.alternativePhone))) {
       throw new BadRequestException('Enter a valid alternative phone number.');
     }
@@ -121,11 +129,15 @@ export class RegistrationService {
           deactivatedAt: null,
         }));
 
+        const applicationKey = sourceApplication === 'marketplace' ? 'marketplace' : 'assetpass_app';
+        const grantSource = sourceApplication === 'marketplace'
+          ? 'marketplace_self_service_registration'
+          : 'self_service_registration';
         await manager.query(
           `INSERT INTO user_application_entitlements
              (user_id, application_key, grant_source)
-           VALUES ($1, 'assetpass_app', 'self_service_registration')`,
-          [created.id],
+           VALUES ($1, $2, $3)`,
+          [created.id, applicationKey, grantSource],
         );
 
         await manager.getRepository(UserProfile).save(manager.getRepository(UserProfile).create({
@@ -144,10 +156,20 @@ export class RegistrationService {
           preferredContactMethod: input.preferredContactMethod === 'phone' ? 'phone' : 'email',
         }));
 
-        await manager.getRepository(UserConsent).save([
-          { userId: created.id, consentType: 'terms_of_service', version: '2026-11-09', acceptedAt: now, source: 'self_service_registration' },
-          { userId: created.id, consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: now, source: 'self_service_registration' },
-        ]);
+        const consents = [
+          { userId: created.id, consentType: 'terms_of_service', version: '2026-11-09', acceptedAt: now, source: sourceApplication },
+          { userId: created.id, consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: now, source: sourceApplication },
+        ];
+        if (sourceApplication === 'marketplace') {
+          consents.push({
+            userId: created.id,
+            consentType: 'marketplace_participation',
+            version: '2026-11-28.v1',
+            acceptedAt: now,
+            source: 'marketplace',
+          });
+        }
+        await manager.getRepository(UserConsent).save(consents);
 
         if (organization) {
           const organizationRepo = manager.getRepository(Organization);
@@ -223,6 +245,8 @@ export class RegistrationService {
             termsAccepted: true,
             privacyNoticeAccepted: true,
             consentVersion: '2026-11-09',
+            sourceApplication,
+            marketplaceParticipationAccepted: sourceApplication === 'marketplace',
           },
         });
       });
