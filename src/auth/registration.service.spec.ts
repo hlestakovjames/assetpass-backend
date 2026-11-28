@@ -62,7 +62,7 @@ describe('RegistrationService early-launch registration', () => {
       countryCode: 'KE',
       termsAccepted: true,
       privacyNoticeAcknowledged: true,
-    });
+    }, 'assetpass_app');
 
     expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       fullName: 'New AssetPass User',
@@ -112,7 +112,7 @@ describe('RegistrationService early-launch registration', () => {
       phoneNumber: '+254712345678',
       termsAccepted: true,
       privacyNoticeAcknowledged: false,
-    })).rejects.toThrow('You must accept the terms of service and acknowledge the privacy notice to create an account.');
+    }, 'assetpass_app')).rejects.toThrow('You must accept the terms of service and acknowledge the privacy notice to create an account.');
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
@@ -135,9 +135,79 @@ describe('RegistrationService early-launch registration', () => {
       position: 'Director',
       registrationRelationship: 'Director',
       authorityConfirmation: 'YES',
-    })).rejects.toThrow('Organisation applications must use the organisation-first onboarding process.');
+    }, 'assetpass_app')).rejects.toThrow('Organisation applications must use the organisation-first onboarding process.');
     expect(dataSource.transaction).not.toHaveBeenCalled();
     expect(repositories.get(Organization)!.save).not.toHaveBeenCalled();
+  });
+
+  it('grants only Marketplace access and records explicit Marketplace participation consent', async () => {
+    const { service, repositories, manager } = makeService();
+    const consentRepo = repositories.get(UserConsent)!;
+
+    const result = await service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      countryCode: 'KE',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
+      marketplaceParticipationAccepted: true,
+    }, 'marketplace');
+
+    expect(manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO user_application_entitlements'),
+      ['record-1', 'marketplace', 'marketplace_self_service_registration'],
+    );
+    expect(consentRepo.save).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ userId: 'record-1', consentType: 'terms_of_service', version: '2026-11-28', source: 'marketplace' }),
+      expect.objectContaining({ userId: 'record-1', consentType: 'privacy_notice', version: '2026-11-28', source: 'marketplace' }),
+      expect.objectContaining({
+        userId: 'record-1',
+        consentType: 'marketplace_participation',
+        version: '2026-11-28.v1',
+        source: 'marketplace',
+      }),
+    ]));
+    expect(result.message).toContain('after internal review');
+  });
+
+  it('does not create a Marketplace account without acceptance of Marketplace terms', async () => {
+    const { service, dataSource } = makeService();
+    await expect(service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: false,
+      marketplaceParticipationAccepted: true,
+    }, 'marketplace')).rejects.toThrow('Accept the Marketplace terms of service');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not create a Marketplace account without explicit Marketplace participation acceptance', async () => {
+    const { service, dataSource, manager } = makeService();
+    await expect(service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
+      marketplaceParticipationAccepted: false,
+    }, 'marketplace')).rejects.toThrow('Confirm Marketplace participation');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 
   it('retains optional verification for legacy unverified accounts', async () => {

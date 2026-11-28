@@ -27,6 +27,7 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { BrowserOriginGuard } from '../guards/browser-origin.guard';
 import { CookieCsrfGuard } from '../guards/cookie-csrf.guard';
 import { AuthCookies } from '../utils/auth-cookies';
+import { resolveApplicationRegistrationSource } from '../utils/application-registration-source';
 
 type AuthenticatedRequest = Request & {
   user: AuthenticatedIdentity;
@@ -95,8 +96,20 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(BrowserOriginGuard)
-  register(@Body() body: Parameters<RegistrationService['register']>[0]) {
-    return this.registrationService.register(body);
+  register(
+    @Body() body: Parameters<RegistrationService['register']>[0],
+    @Req() request: Request,
+  ) {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',').map((origin) => origin.trim()).filter(Boolean);
+    const sourceApplication = resolveApplicationRegistrationSource(
+      request.headers.origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
+    );
+    return this.registrationService.register(body, sourceApplication);
   }
 
   @Post('verify-email')
@@ -268,11 +281,22 @@ export class AuthController {
   @UseGuards(JwtAuthGuard, CookieCsrfGuard)
   optInMarketplace(
     @Req() request: AuthenticatedRequest,
-    @Body() body: { acknowledgementAccepted?: unknown },
+    @Body() body: { acknowledgementAccepted?: unknown; marketplaceTermsAccepted?: unknown },
   ) {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',').map((origin) => origin.trim()).filter(Boolean);
+    const sourceApplication = resolveApplicationRegistrationSource(
+      request.headers.origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
+    );
     return this.applicationEntitlements.optInIndividualMarketplace(
       request.user.id,
       body?.acknowledgementAccepted,
+      body?.marketplaceTermsAccepted,
+      sourceApplication,
     );
   }
 
