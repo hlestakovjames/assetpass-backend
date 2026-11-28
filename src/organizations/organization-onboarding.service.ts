@@ -13,6 +13,7 @@ import { OrganizationOnboardingSession } from './entities/organization-onboardin
 import { EmailDeliveryService } from '../auth/email-delivery.service';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
+import { validateOrganizationRegistrationDetails } from './organization-registration-rules';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const ONBOARDING_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
@@ -28,6 +29,10 @@ export interface OrganizationFirstApplicationInput {
   privacyNoticeAcknowledged: boolean;
   organizationDisplayName: string;
   organizationType: string;
+  registrationStatus: string;
+  establishmentReference?: string;
+  organizationSubtype?: string;
+  governanceDescription?: string;
   legalName?: string;
   industrySector?: string;
   legalStructure?: string;
@@ -64,9 +69,13 @@ export class OrganizationOnboardingService {
       const duplicate = await this.dataSource.getRepository(Organization).findOneBy({ registrationNumber });
       if (duplicate) throw new ConflictException('An organisation with this registration number already exists.');
     }
-    const token = randomBytes(32).toString('base64url');
-    const application = await this.dataSource.transaction(async (manager) => {
-      const record = await manager.getRepository(OrganizationOnboardingApplication).save({
+
+    const verificationToken = randomBytes(32).toString('base64url');
+    const sessionToken = randomBytes(32).toString('base64url');
+    const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
+    const submitted = await this.dataSource.transaction(async (manager) => {
+      const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
+      const application: OrganizationOnboardingApplication = await applicationRepo.save({
         representativeFirstName: data.representativeFirstName,
         representativeLastName: data.representativeLastName,
         representativeEmail: data.representativeEmail,
@@ -76,35 +85,111 @@ export class OrganizationOnboardingService {
         privacyNoticeAcknowledgedAt: new Date(),
         privacyNoticeVersion: '2026-11-09',
         organizationData: data.organizationData,
-        verificationTokenHash: hashToken(token),
+        verificationTokenHash: hashToken(verificationToken),
         verificationExpiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
         emailVerifiedAt: null,
         organizationId: null,
         claimedByUserId: null,
         claimedAt: null,
-        status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
+        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      });
+
+      const organizationData = data.organizationData;
+      const organization = await manager.getRepository(Organization).save({
+        displayName: organizationData.displayName,
+        legalName: organizationData.legalName,
+        category: organizationData.industrySector || organizationData.organizationType,
+        organizationType: organizationData.organizationType,
+        primaryContactPosition: application.representativePosition,
+        registrationContactRelationship: application.registrationRelationship,
+        authorityConfirmedAt: application.authorityConfirmedAt,
+        industrySector: organizationData.industrySector,
+        legalStructure: organizationData.legalStructure,
+        registrationNumber: organizationData.registrationNumber,
+        registrationAuthority: organizationData.registrationAuthority,
+        registrationDate: organizationData.registrationDate,
+        contactEmail: organizationData.contactEmail,
+        alternativeEmail: organizationData.alternativeEmail,
+        contactPhone: organizationData.contactPhone,
+        website: organizationData.website,
+        description: organizationData.description,
+        countryCode: organizationData.countryCode,
+        county: organizationData.county,
+        city: organizationData.city,
+        physicalAddress: organizationData.physicalAddress,
+        postalAddress: organizationData.postalAddress,
+        postalCode: organizationData.postalCode,
+        taxIdentifier: organizationData.taxIdentifier,
+        status: OrganizationStatus.PENDING_REVIEW,
+        createdByUserId: null,
+      } as Partial<Organization>);
+
+      await manager.query(
+        `INSERT INTO organization_application_entitlements
+           (organization_id, application_key, grant_source)
+         VALUES ($1, 'assetpass_app', 'organization_first_onboarding')`,
+        [organization.id],
+      );
+
+      application.organizationId = organization.id;
+      await applicationRepo.save(application);
+
+      const onboardingSession = await manager.getRepository(OrganizationOnboardingSession).save({
+        applicationId: application.id,
+        tokenHash: hashToken(sessionToken),
+        scopes: ['application.read'],
+        lastSeenAt: new Date(),
+        expiresAt: sessionExpiresAt,
+        revokedAt: null,
       });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId: null,
         action: 'organization.onboarding.application.submitted',
         entityType: 'organization_onboarding_application',
-        entityId: record.id,
+        entityId: application.id,
         outcome: 'success',
         reason: null,
-        metadata: { representativeEmail: data.representativeEmail, status: record.status },
+        metadata: {
+          representativeEmail: data.representativeEmail,
+          status: application.status,
+          emailVerificationRequiredForSubmission: false,
+          organizationId: organization.id,
+        },
       });
-      return record;
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.session.issued',
+        entityType: 'organization_onboarding_session',
+        entityId: onboardingSession.id,
+        outcome: 'success',
+        reason: null,
+        metadata: { applicationId: application.id, scopes: ['application.read'], expiresAt: sessionExpiresAt },
+      });
+      return { application, organization };
     });
 
-    await this.email.sendOrganizationOnboardingVerificationEmail(
-      application.representativeEmail,
-      application.representativeFirstName,
-      token,
-    );
+    let verificationEmailSent = false;
+    try {
+      await this.email.sendOrganizationOnboardingVerificationEmail(
+        submitted.application.representativeEmail,
+        submitted.application.representativeFirstName,
+        verificationToken,
+      );
+      verificationEmailSent = true;
+    } catch {
+      // Email verification is encouraged, not a prerequisite for review submission.
+    }
+
     return {
-      applicationId: application.id,
-      status: application.status,
-      message: 'Your organisation application has been received. Verify the representative email address to submit it for platform review.',
+      applicationId: submitted.application.id,
+      organizationId: submitted.organization.id,
+      status: submitted.application.status,
+      onboardingSessionToken: sessionToken,
+      onboardingSessionExpiresAt: sessionExpiresAt,
+      verificationEmailSent,
+      message: verificationEmailSent
+        ? 'Your organisation application has been submitted for Platform Administration review. We have also sent an optional email verification link.'
+        : 'Your organisation application has been submitted for Platform Administration review. Email verification is optional and does not block the review process.',
     };
   }
 
@@ -112,7 +197,10 @@ export class OrganizationOnboardingService {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     if (!isEmail(email)) throw new BadRequestException('Enter a valid representative email address.');
     const application = await this.applications.findOne({
-      where: { representativeEmail: email, status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION },
+      where: [
+        { representativeEmail: email, status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION, emailVerifiedAt: IsNull() },
+        { representativeEmail: email, status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, emailVerifiedAt: IsNull() },
+      ],
       order: { createdAt: 'DESC' },
     });
     if (!application || application.updatedAt.getTime() > Date.now() - 60_000) {
@@ -141,59 +229,71 @@ export class OrganizationOnboardingService {
     const sessionToken = randomBytes(32).toString('base64url');
     return this.dataSource.transaction(async (manager) => {
       const rows = await manager.query(
-        'SELECT id FROM organization_onboarding_applications WHERE verification_token_hash = $1 AND status = $2 AND verification_expires_at > NOW() FOR UPDATE',
-        [hashToken(tokenInput), OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION],
+        'SELECT id FROM organization_onboarding_applications WHERE verification_token_hash = $1 AND status IN ($2, $3) AND verification_expires_at > NOW() FOR UPDATE',
+        [
+          hashToken(tokenInput),
+          OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
+          OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+        ],
       ) as Array<{ id: string }>;
       if (!rows.length) throw new BadRequestException('This organisation verification link is invalid or has expired.');
+
       const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
       const application = await applicationRepo.findOneBy({ id: rows[0].id });
       if (!application) throw new BadRequestException('This organisation verification link is invalid or has expired.');
-      const data = application.organizationData as Record<string, string | null>;
-      const organization = await manager.getRepository(Organization).save({
-        displayName: data.displayName,
-        legalName: data.legalName,
-        category: data.industrySector || data.organizationType,
-        organizationType: data.organizationType,
-        primaryContactPosition: application.representativePosition,
-        registrationContactRelationship: application.registrationRelationship,
-        authorityConfirmedAt: application.authorityConfirmedAt,
-        industrySector: data.industrySector,
-        legalStructure: data.legalStructure,
-        registrationNumber: data.registrationNumber,
-        registrationAuthority: data.registrationAuthority,
-        registrationDate: data.registrationDate,
-        contactEmail: data.contactEmail,
-        alternativeEmail: data.alternativeEmail,
-        contactPhone: data.contactPhone,
-        website: data.website,
-        description: data.description,
-        countryCode: data.countryCode,
-        county: data.county,
-        city: data.city,
-        physicalAddress: data.physicalAddress,
-        postalAddress: data.postalAddress,
-        postalCode: data.postalCode,
-        taxIdentifier: data.taxIdentifier,
-        status: OrganizationStatus.PENDING_REVIEW,
-        createdByUserId: null,
-      } as Partial<Organization>);
-      await manager.query(
-        `INSERT INTO organization_application_entitlements
-           (organization_id, application_key, grant_source)
-         VALUES ($1, 'assetpass_app', 'organization_first_onboarding')`,
-        [organization.id],
-      );
+
+      // Backward compatibility: older pending applications did not create the organisation until verification.
+      if (!application.organizationId) {
+        const data = application.organizationData as Record<string, string | null>;
+        const organization = await manager.getRepository(Organization).save({
+          displayName: data.displayName,
+          legalName: data.legalName,
+          category: data.industrySector || data.organizationType,
+          organizationType: data.organizationType,
+          primaryContactPosition: application.representativePosition,
+          registrationContactRelationship: application.registrationRelationship,
+          authorityConfirmedAt: application.authorityConfirmedAt,
+          industrySector: data.industrySector,
+          legalStructure: data.legalStructure,
+          registrationNumber: data.registrationNumber,
+          registrationAuthority: data.registrationAuthority,
+          registrationDate: data.registrationDate,
+          contactEmail: data.contactEmail,
+          alternativeEmail: data.alternativeEmail,
+          contactPhone: data.contactPhone,
+          website: data.website,
+          description: data.description,
+          countryCode: data.countryCode,
+          county: data.county,
+          city: data.city,
+          physicalAddress: data.physicalAddress,
+          postalAddress: data.postalAddress,
+          postalCode: data.postalCode,
+          taxIdentifier: data.taxIdentifier,
+          status: OrganizationStatus.PENDING_REVIEW,
+          createdByUserId: null,
+        } as Partial<Organization>);
+        await manager.query(
+          `INSERT INTO organization_application_entitlements
+             (organization_id, application_key, grant_source)
+           VALUES ($1, 'assetpass_app', 'organization_first_onboarding')
+           ON CONFLICT (organization_id, application_key) DO NOTHING`,
+          [organization.id],
+        );
+        application.organizationId = organization.id;
+        application.status = OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW;
+      }
+
       application.emailVerifiedAt = new Date();
-      application.organizationId = organization.id;
-      application.status = OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW;
       application.verificationTokenHash = hashToken(randomBytes(32).toString('base64url'));
       await applicationRepo.save(application);
+
+      const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
       const sessionRepo = manager.getRepository(OrganizationOnboardingSession);
       await sessionRepo.update(
         { applicationId: application.id, revokedAt: IsNull() },
         { revokedAt: new Date() },
       );
-      const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
       const onboardingSession = await sessionRepo.save(sessionRepo.create({
         applicationId: application.id,
         tokenHash: hashToken(sessionToken),
@@ -214,20 +314,21 @@ export class OrganizationOnboardingService {
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId: null,
         action: 'organization.onboarding.email.verified',
-        entityType: 'organization',
-        entityId: organization.id,
+        entityType: 'organization_onboarding_application',
+        entityId: application.id,
         outcome: 'success',
         reason: null,
-        metadata: { applicationId: application.id, representativeEmail: application.representativeEmail },
+        metadata: { representativeEmail: application.representativeEmail, submissionWasNotBlocked: true },
       });
+      const organization = await manager.getRepository(Organization).findOneBy({ id: application.organizationId! });
       return {
         applicationId: application.id,
-        organizationId: organization.id,
-        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
-        organizationStatus: organization.status,
+        organizationId: application.organizationId,
+        status: application.status,
+        organizationStatus: organization?.status ?? OrganizationStatus.PENDING_REVIEW,
         onboardingSessionToken: sessionToken,
         onboardingSessionExpiresAt: sessionExpiresAt,
-        message: 'Representative email verified. The organisation application has been submitted for platform review.',
+        message: 'Representative email verified. Your organisation application remains submitted for Platform Administration review.',
       };
     });
   }
@@ -251,7 +352,7 @@ export class OrganizationOnboardingService {
         displayName: organization.displayName,
         status: organization.status,
       } : null,
-      submittedAt: application.emailVerifiedAt,
+      submittedAt: application.createdAt,
       updatedAt: application.updatedAt,
     };
   }
@@ -477,6 +578,16 @@ function validateApplication(input: OrganizationFirstApplicationInput) {
   if (registrationDate && (!/^\d{4}-\d{2}-\d{2}$/.test(registrationDate) || Number.isNaN(Date.parse(registrationDate)))) {
     throw new BadRequestException('Enter a valid registration date in YYYY-MM-DD format.');
   }
+  const registrationRules = validateOrganizationRegistrationDetails({
+    organizationType,
+    registrationStatus: input.registrationStatus,
+    legalStructure: input.legalStructure,
+    registrationNumber: input.registrationNumber,
+    registrationAuthority: input.registrationAuthority,
+    establishmentReference: input.establishmentReference,
+    organizationSubtype: input.organizationSubtype,
+    description: input.description,
+  });
   const countryCode = typeof input.countryCode === 'string' && /^[A-Za-z]{2}$/.test(input.countryCode.trim()) ? input.countryCode.trim().toUpperCase() : 'KE';
   return {
     representativeFirstName: first,
@@ -485,12 +596,18 @@ function validateApplication(input: OrganizationFirstApplicationInput) {
     representativePosition: position,
     registrationRelationship: relationship,
     organizationData: {
-      displayName, organizationType,
+      displayName,
+      organizationType: registrationRules.organizationType,
+      registrationStatus: registrationRules.registrationStatus,
+      organizationRulesVersion: registrationRules.rulesVersion,
+      establishmentReference: registrationRules.establishmentReference,
+      organizationSubtype: optional(input.organizationSubtype, 120),
+      governanceDescription: optional(input.governanceDescription, 500),
       legalName: optional(input.legalName, 250),
       industrySector: optional(input.industrySector, 120),
-      legalStructure: optional(input.legalStructure, 80),
-      registrationNumber: optional(input.registrationNumber, 100),
-      registrationAuthority: optional(input.registrationAuthority, 160),
+      legalStructure: registrationRules.legalStructure,
+      registrationNumber: registrationRules.registrationNumber,
+      registrationAuthority: registrationRules.registrationAuthority,
       registrationDate,
       contactEmail,
       alternativeEmail,
