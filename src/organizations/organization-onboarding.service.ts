@@ -28,6 +28,7 @@ export interface OrganizationFirstApplicationInput {
   registrationRelationship: string;
   authorityConfirmation: string;
   privacyNoticeAcknowledged: boolean;
+  marketplaceTermsAccepted?: boolean;
   marketplaceParticipationAccepted?: boolean;
   organizationDisplayName: string;
   organizationType: string;
@@ -66,9 +67,14 @@ export class OrganizationOnboardingService {
 
   async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource) {
     const data = validateApplication(input);
+    if (sourceApplication === 'marketplace' && input.marketplaceTermsAccepted !== true) {
+      throw new BadRequestException('Accept the Marketplace terms of service before submitting this organisation application.');
+    }
     if (sourceApplication === 'marketplace' && input.marketplaceParticipationAccepted !== true) {
       throw new BadRequestException('Confirm Marketplace organisation participation before submitting this application.');
     }
+    const marketplaceTermsAcceptedAt = sourceApplication === 'marketplace' ? new Date() : null;
+    const marketplaceTermsVersion = sourceApplication === 'marketplace' ? '2026-11-28.v1' : null;
     const marketplaceAcknowledgedAt = sourceApplication === 'marketplace' ? new Date() : null;
     const marketplaceConsentVersion = sourceApplication === 'marketplace' ? '2026-11-28.v1' : null;
     const registrationNumber = data.organizationData.registrationNumber;
@@ -92,6 +98,8 @@ export class OrganizationOnboardingService {
         privacyNoticeAcknowledgedAt: new Date(),
         privacyNoticeVersion: '2026-11-09',
         sourceApplication,
+        marketplaceTermsAcceptedAt,
+        marketplaceTermsVersion,
         marketplaceParticipationAcknowledgedAt: marketplaceAcknowledgedAt,
         marketplaceConsentVersion,
         organizationData: data.organizationData,
@@ -168,6 +176,8 @@ export class OrganizationOnboardingService {
           emailVerificationRequiredForSubmission: false,
           organizationId: organization.id,
           sourceApplication,
+          marketplaceTermsAccepted: sourceApplication === 'marketplace',
+          marketplaceTermsVersion,
           marketplaceParticipationAcknowledged: sourceApplication === 'marketplace',
           marketplaceConsentVersion,
         },
@@ -364,6 +374,8 @@ export class OrganizationOnboardingService {
         email: application.representativeEmail,
       },
       sourceApplication: application.sourceApplication,
+      marketplaceTermsAcceptedAt: application.marketplaceTermsAcceptedAt,
+      marketplaceTermsVersion: application.marketplaceTermsVersion,
       marketplaceParticipationAcknowledgedAt: application.marketplaceParticipationAcknowledgedAt,
       marketplaceConsentVersion: application.marketplaceConsentVersion,
       organization: organization ? {
