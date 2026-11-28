@@ -585,6 +585,13 @@ export class ApplicationEntitlementsService {
   }
 }
 
+function optionalProfileText(value: unknown, maximumLength: number): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || value.trim().length > maximumLength) {
+    throw new BadRequestException('One or more profile fields exceed the allowed length.');
+  }
+  return value.trim() || null;
+}
 function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
