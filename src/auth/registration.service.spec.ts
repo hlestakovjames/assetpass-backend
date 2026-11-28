@@ -6,6 +6,7 @@ import { UserProfile } from '../identity/entities/user-profile.entity';
 import { UserConsent } from '../identity/entities/user-consent.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { EmailVerification } from './email-verification.entity';
+import { LocationsService } from '../locations/locations.service';
 
 jest.mock('argon2', () => ({ hash: jest.fn().mockResolvedValue('hashed-password') }));
 
@@ -34,13 +35,24 @@ describe('RegistrationService early-launch registration', () => {
       transaction: jest.fn(async (callback: (value: typeof manager) => unknown) => callback(manager)),
     };
     const email = { sendVerificationEmail: jest.fn().mockResolvedValue(undefined) };
+    const locations = {
+      resolveSelection: jest.fn(async (_manager, input) => ({
+        countryCode: input.countryCode ?? 'KE',
+        countryName: input.countryName ?? 'Kenya',
+        regionId: input.county ? 'region-1' : null,
+        cityId: input.city ? 'city-1' : null,
+        county: input.county ?? null,
+        city: input.city ?? null,
+      })),
+    };
     const service = new RegistrationService(
       repositories.get(User) as never,
       repositories.get(EmailVerification) as never,
       dataSource as never,
       email as never,
+      locations as unknown as LocationsService,
     );
-    return { service, repositories, manager, dataSource, email };
+    return { service, repositories, manager, dataSource, email, locations };
   };
 
   it('creates an active individual account and profile without sending verification email', async () => {
