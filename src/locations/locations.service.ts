@@ -135,11 +135,11 @@ function normalizeCountryCode(value: string): string {
 function normalizeOptionalName(value: unknown, label: string): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') throw new BadRequestException(`Enter a valid ${label}.`);
-  const name = value.trim().replace(/\\s+/g, ' ');
+  const name = value.trim().replace(/\s+/g, ' ');
   if (!name || name.length > 160) throw new BadRequestException(`Enter a valid ${label}.`);
   return name;
 }
 
 function normalizeName(value: string): string {
-  return value.normalize('NFKC').trim().replace(/\\s+/g, ' ').toLocaleLowerCase('en');
+  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('en');
 }
