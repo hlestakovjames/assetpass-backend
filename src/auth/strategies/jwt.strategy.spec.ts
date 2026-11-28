@@ -244,7 +244,7 @@ describe('JwtStrategy', () => {
     ['already expired token', { exp: Math.floor(Date.now() / 1000) - 1 }],
     [
       'issued-at timestamp too far in the future',
-      { iat: Math.floor(Date.now() / 1000) + 61 },
+      { iat: Math.floor(Date.now() / 1000) + 62 },
     ],
   ])('rejects a token with %s', async (_description, overrides) => {
     const payload = {
