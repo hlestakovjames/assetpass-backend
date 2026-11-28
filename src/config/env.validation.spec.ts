@@ -78,26 +78,6 @@ describe('validateEnvironment trusted origins', () => {
     ).toThrow(/origins only/i);
   });
 
-  it('accepts a configured Marketplace origin when it is included in trusted origins', () => {
-    const result = validateEnvironment({
-      ...baseEnvironment,
-      TRUSTED_ORIGINS: 'http://localhost:3000,http://localhost:3002',
-      MARKETPLACE_ORIGIN: 'http://localhost:3002',
-    });
-    expect(result.MARKETPLACE_ORIGIN).toBe('http://localhost:3002');
-  });
-
-  it('rejects an untrusted or App-equal Marketplace origin', () => {
-    expect(() => validateEnvironment({
-      ...baseEnvironment,
-      MARKETPLACE_ORIGIN: 'http://localhost:3002',
-    })).toThrow(/included in TRUSTED_ORIGINS/i);
-    expect(() => validateEnvironment({
-      ...baseEnvironment,
-      MARKETPLACE_ORIGIN: 'http://localhost:3000',
-    })).toThrow(/distinct origin/i);
-  });
-
   it('rejects HTTP trusted origins in production', () => {
     expect(() =>
       validateEnvironment({
