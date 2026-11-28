@@ -90,8 +90,8 @@ describe('OrganizationOnboardingService', () => {
     return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, dataSource, email };
   }
 
-  it('accepts an organization application without creating a personal user account', async () => {
-    const { service, appRepo, email, repos, dataSource } = setup();
+  it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
+    const { service, appRepo, email, repos, dataSource, orgRepo, sessionRepo } = setup();
     const result = await service.submit({
       representativeFirstName: 'Amina',
       representativeLastName: 'Director',
@@ -107,11 +107,20 @@ describe('OrganizationOnboardingService', () => {
       contactPhone: '+254700000000',
       physicalAddress: 'Nairobi, Kenya',
     });
-    expect(result.status).toBe(OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION);
+    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.organizationId).toBe('organization-1');
+    expect(result.onboardingSessionToken).toEqual(expect.any(String));
+    expect(result.onboardingSessionExpiresAt).toEqual(expect.any(Date));
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       representativeEmail: 'amina@example.org',
-      status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
-      organizationId: null,
+      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      organizationId: 'organization-1',
+    }));
+    expect(orgRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      displayName: 'Example Foundation', status: OrganizationStatus.PENDING_REVIEW,
+    }));
+    expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
     }));
     expect(email.sendOrganizationOnboardingVerificationEmail).toHaveBeenCalledWith(
       'amina@example.org', 'Amina', expect.any(String),
@@ -121,6 +130,29 @@ describe('OrganizationOnboardingService', () => {
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
   });
 
+  it('does not fail review submission when optional verification email delivery fails', async () => {
+    const { service, email } = setup();
+    email.sendOrganizationOnboardingVerificationEmail.mockRejectedValue(new Error('mail unavailable'));
+    const result = await service.submit({
+      representativeFirstName: 'Amina',
+      representativeLastName: 'Director',
+      representativeEmail: 'amina@example.org',
+      representativePosition: 'Director',
+      registrationRelationship: 'Director',
+      authorityConfirmation: 'yes',
+      privacyNoticeAcknowledged: true,
+      organizationDisplayName: 'Example Foundation',
+      organizationType: 'NGO',
+      registrationStatus: 'not_registered',
+      contactEmail: 'info@example.org',
+      contactPhone: '+254700000000',
+      physicalAddress: 'Nairobi, Kenya',
+    });
+    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.verificationEmailSent).toBe(false);
+    expect(result.message).toContain('Email verification is optional');
+  });
+
   it('rejects email verification tokens that do not resolve to a pending application', async () => {
     const { service, manager, orgRepo } = setup();
     manager.query.mockResolvedValue([]);
@@ -128,7 +160,7 @@ describe('OrganizationOnboardingService', () => {
     expect(orgRepo.save).not.toHaveBeenCalled();
   });
 
-  it('creates a pending-review organization only after representative email verification', async () => {
+  it('keeps legacy pending-email applications compatible with optional email verification', async () => {
     const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application });
