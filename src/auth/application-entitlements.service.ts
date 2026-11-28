@@ -105,10 +105,10 @@ export class ApplicationEntitlementsService {
     const middleName = typeof profile.middleName === 'string' ? profile.middleName.trim() : '';
     const lastName = typeof profile.lastName === 'string' ? profile.lastName.trim() : '';
     const phoneNumber = typeof profile.phoneNumber === 'string'
-      ? profile.phoneNumber.trim().replace(/[\\s()-]/g, '')
+      ? profile.phoneNumber.trim().replace(/[\s()-]/g, '')
       : '';
     const alternativePhone = typeof profile.alternativePhone === 'string'
-      ? profile.alternativePhone.trim().replace(/[\\s()-]/g, '')
+      ? profile.alternativePhone.trim().replace(/[\s()-]/g, '')
       : '';
     const countryCode = typeof profile.countryCode === 'string' ? profile.countryCode.trim().toUpperCase() : '';
     const county = optionalProfileText(profile.county, 160);
@@ -122,7 +122,7 @@ export class ApplicationEntitlementsService {
     if (!firstName || firstName.length > 100 || !lastName || lastName.length > 100 || middleName.length > 100 || fullName.length > 200) {
       throw new BadRequestException('Enter valid first and last names before enabling AssetPass App.');
     }
-    if (!/^\\+?[0-9]{9,15}$/.test(phoneNumber) || (alternativePhone && !/^\\+?[0-9]{9,15}$/.test(alternativePhone))) {
+    if (!/^\+?[0-9]{9,15}$/.test(phoneNumber) || (alternativePhone && !/^\+?[0-9]{9,15}$/.test(alternativePhone))) {
       throw new BadRequestException('Enter a valid primary phone number and, if provided, a valid alternative phone number.');
     }
     if (!/^[A-Z]{2}$/.test(countryCode)) {
