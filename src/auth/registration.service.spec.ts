@@ -163,6 +163,8 @@ describe('RegistrationService early-launch registration', () => {
       ['record-1', 'marketplace', 'marketplace_self_service_registration'],
     );
     expect(consentRepo.save).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ userId: 'record-1', consentType: 'terms_of_service', version: '2026-11-28', source: 'marketplace' }),
+      expect.objectContaining({ userId: 'record-1', consentType: 'privacy_notice', version: '2026-11-28', source: 'marketplace' }),
       expect.objectContaining({
         userId: 'record-1',
         consentType: 'marketplace_participation',
