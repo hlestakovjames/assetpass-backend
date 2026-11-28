@@ -36,6 +36,7 @@ type CommonRegistration = {
   preferredContactMethod?: 'email' | 'phone';
   termsAccepted?: boolean;
   privacyNoticeAcknowledged?: boolean;
+  marketplaceTermsAccepted?: boolean;
   marketplaceParticipationAccepted?: boolean;
 };
 
@@ -99,6 +100,9 @@ export class RegistrationService {
     }
     if (!phoneNumber || !isPhone(phoneNumber)) throw new BadRequestException('Enter a valid mobile phone number.');
     if (input.termsAccepted !== true || input.privacyNoticeAcknowledged !== true) throw new BadRequestException('You must accept the terms of service and acknowledge the privacy notice to create an account.');
+    if (sourceApplication === 'marketplace' && input.marketplaceTermsAccepted !== true) {
+      throw new BadRequestException('Accept the Marketplace terms of service to create a Marketplace account.');
+    }
     if (sourceApplication === 'marketplace' && input.marketplaceParticipationAccepted !== true) {
       throw new BadRequestException('Confirm Marketplace participation to create a Marketplace account.');
     }
@@ -161,13 +165,22 @@ export class RegistrationService {
           { userId: created.id, consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: now, source: sourceApplication },
         ];
         if (sourceApplication === 'marketplace') {
-          consents.push({
-            userId: created.id,
-            consentType: 'marketplace_participation',
-            version: '2026-11-28.v1',
-            acceptedAt: now,
-            source: 'marketplace',
-          });
+          consents.push(
+            {
+              userId: created.id,
+              consentType: 'marketplace_terms_of_service',
+              version: '2026-11-28.v1',
+              acceptedAt: now,
+              source: 'marketplace',
+            },
+            {
+              userId: created.id,
+              consentType: 'marketplace_participation',
+              version: '2026-11-28.v1',
+              acceptedAt: now,
+              source: 'marketplace',
+            },
+          );
         }
         await manager.getRepository(UserConsent).save(consents);
 
