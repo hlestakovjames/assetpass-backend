@@ -293,6 +293,7 @@ export class AuthController {
   }
 
   @Patch('profile')
+  @Header('Cache-Control', 'no-store')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard, CookieCsrfGuard)
   updateProfile(
