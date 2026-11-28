@@ -145,8 +145,8 @@ function normalizeProfile(source: Record<string, unknown>): ProfileValues {
   const phone = (key: string, required: boolean): string | null => {
     const value = text(key, 40, required);
     if (!value) return null;
-    const normalized = value.replace(/[\\s()-]/g, '');
-    if (!/^\\+?[0-9]{9,15}$/.test(normalized)) {
+    const normalized = value.replace(/[\s()-]/g, '');
+    if (!/^\+?[0-9]{9,15}$/.test(normalized)) {
       throw new BadRequestException(`Enter a valid ${key}.`);
     }
     return normalized;
