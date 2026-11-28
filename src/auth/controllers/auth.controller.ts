@@ -7,6 +7,7 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  Patch,
   Req,
   Res,
   UnauthorizedException,
@@ -27,6 +28,7 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { BrowserOriginGuard } from '../guards/browser-origin.guard';
 import { CookieCsrfGuard } from '../guards/cookie-csrf.guard';
 import { AuthCookies } from '../utils/auth-cookies';
+import { ProfileService } from '../profile.service';
 
 type AuthenticatedRequest = Request & {
   user: AuthenticatedIdentity;
@@ -45,6 +47,7 @@ export class AuthController {
     private readonly passwordRecovery: PasswordRecoveryService,
     private readonly applicationEntitlements: ApplicationEntitlementsService,
     private readonly identityResolution: IdentityResolutionService,
+    private readonly profileService: ProfileService,
   ) {}
 
   private getSessionMetadata(request: Request) {
@@ -286,6 +289,21 @@ export class AuthController {
     return this.applicationEntitlements.revokeIndividualMarketplace(
       request.user.id,
       body?.reason,
+    );
+  }
+
+  @Patch('profile')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  updateProfile(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.profileService.updateProfile(
+      request.user.id,
+      body,
+      this.getSessionMetadata(request),
     );
   }
 

@@ -28,6 +28,7 @@ import { RefreshTokenService } from './refresh-token.service';
 import { AuthCookies } from './utils/auth-cookies';
 import { PasswordRecoveryService } from './password-recovery.service';
 import { ApplicationEntitlementsService } from './application-entitlements.service';
+import { ProfileService } from './profile.service';
 
 @Module({
   imports: [
@@ -64,6 +65,7 @@ import { ApplicationEntitlementsService } from './application-entitlements.servi
     AuthService,
     PasswordRecoveryService,
     ApplicationEntitlementsService,
+    ProfileService,
     IdentityResolutionService,
     RegistrationService,
     EmailDeliveryService,

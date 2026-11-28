@@ -300,6 +300,8 @@ export class IdentityResolutionService {
         countryCode: profile.countryCode,
         county: profile.county,
         city: profile.city,
+        physicalAddress: profile.physicalAddress,
+        postalAddress: profile.postalAddress,
         occupation: profile.occupation,
         preferredContactMethod: profile.preferredContactMethod,
         profilePhotoUrl: profile.profilePhotoUrl,

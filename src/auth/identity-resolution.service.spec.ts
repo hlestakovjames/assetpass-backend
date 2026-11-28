@@ -182,6 +182,38 @@ describe('IdentityResolutionService', () => {
     expect(result.availableWorkspaces).toEqual([]);
     expect(result.defaultWorkspace).toBeNull();
   });
+  it('returns complete contact address fields from the central profile', async () => {
+    profileRepository.findOneBy.mockResolvedValueOnce({
+      firstName: 'Test',
+      middleName: null,
+      lastName: 'User',
+      phoneNumber: '+254712345678',
+      alternativePhone: null,
+      countryCode: 'KE',
+      county: 'Nairobi',
+      city: 'Nairobi',
+      physicalAddress: 'Central Business District',
+      postalAddress: '00100',
+      occupation: 'Manager',
+      preferredContactMethod: 'email',
+      profilePhotoUrl: null,
+    } as UserProfile);
+    query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    const result = await service.resolve(user);
+
+    expect(result.profile).toMatchObject({
+      physicalAddress: 'Central Business District',
+      postalAddress: '00100',
+    });
+  });
+
   it('restores a saved session context only when it remains currently available', async () => {
     query
       .mockResolvedValueOnce([])
