@@ -108,7 +108,7 @@ export class OrganizationOnboardingService {
         registrationRelationship: data.registrationRelationship,
         authorityConfirmedAt: new Date(),
         privacyNoticeAcknowledgedAt: new Date(),
-        privacyNoticeVersion: '2026-11-09',
+        privacyNoticeVersion: sourceApplication === 'marketplace' ? '2026-11-28' : '2026-11-09',
         sourceApplication,
         marketplaceTermsAcceptedAt,
         marketplaceTermsVersion,
