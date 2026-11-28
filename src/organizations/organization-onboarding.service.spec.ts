@@ -160,6 +160,29 @@ describe('OrganizationOnboardingService', () => {
     expect(orgRepo.save).not.toHaveBeenCalled();
   });
 
+  it('verifies the representative email after submission without recreating the organisation or delaying review', async () => {
+    const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
+    manager.query.mockResolvedValue([{ id: application.id }]);
+    appRepo.findOneBy.mockResolvedValue({
+      ...application,
+      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      organizationId: 'organization-1',
+      emailVerifiedAt: null,
+    });
+    const result = await service.verify('v'.repeat(43));
+    expect(orgRepo.save).not.toHaveBeenCalled();
+    expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      organizationId: 'organization-1',
+      emailVerifiedAt: expect.any(Date),
+    }));
+    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.message).toContain('remains submitted');
+    expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+    }));
+  });
+
   it('keeps legacy pending-email applications compatible with optional email verification', async () => {
     const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
     manager.query.mockResolvedValue([{ id: application.id }]);
