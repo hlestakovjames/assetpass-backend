@@ -35,6 +35,7 @@ describe('AuthController', () => {
 
   let identityResolution: { resolve: jest.Mock };
   let registrationService: { register: jest.Mock };
+  let applicationEntitlements: { optInIndividualMarketplace: jest.Mock };
   let configService: { getOrThrow: jest.Mock; get: jest.Mock };
   let passwordRecovery: {
     requestPasswordReset: jest.Mock;
@@ -132,6 +133,7 @@ describe('AuthController', () => {
 
     identityResolution = { resolve: jest.fn().mockResolvedValue(resolvedIdentity) };
     registrationService = { register: jest.fn().mockResolvedValue({ message: 'Registration received.' }) };
+    applicationEntitlements = { optInIndividualMarketplace: jest.fn().mockResolvedValue({ active: true }) };
     configService = {
       getOrThrow: jest.fn().mockReturnValue('https://app.example.test'),
       get: jest.fn((key: string) => key === 'MARKETPLACE_ORIGIN' ? 'https://market.example.test' : 'https://app.example.test,https://market.example.test'),
@@ -171,7 +173,7 @@ describe('AuthController', () => {
       configService as never,
       registrationService as unknown as RegistrationService,
       passwordRecovery as unknown as PasswordRecoveryService,
-      {} as unknown as ApplicationEntitlementsService,
+      applicationEntitlements as unknown as ApplicationEntitlementsService,
       identityResolution as unknown as IdentityResolutionService,
     );
   });
@@ -199,6 +201,23 @@ describe('AuthController', () => {
       const request = makeRequest({ headers: { origin: 'https://app.example.test' } });
       controller.register(body as never, request);
       expect(registrationService.register).toHaveBeenCalledWith(body, 'assetpass_app');
+    });
+  });
+
+  describe('individual Marketplace opt-in attribution', () => {
+    it('derives the originating application from the trusted Origin and forwards both consent decisions', () => {
+      const request = makeRequest({
+        headers: { origin: 'https://market.example.test' },
+        user: identity,
+      });
+      const body = { acknowledgementAccepted: true, marketplaceTermsAccepted: true };
+      controller.optInMarketplace(request, body);
+      expect(applicationEntitlements.optInIndividualMarketplace).toHaveBeenCalledWith(
+        identity.id,
+        true,
+        true,
+        'marketplace',
+      );
     });
   });
 
