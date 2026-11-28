@@ -230,8 +230,8 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT ("role_id", "permission_id") DO NOTHING
     `);
 
-    -- Do not automatically turn any non-global platform appointment into access.
-    -- Platform role permissions are granted per assignment by an authorized Global Administrator.
+    // Do not automatically turn any non-global platform appointment into access.
+    // Platform role permissions are granted per assignment by an authorized Global Administrator.
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
