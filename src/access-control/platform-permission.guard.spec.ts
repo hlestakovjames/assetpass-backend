@@ -1,0 +1,100 @@
+import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import { PlatformPermissionGuard } from './platform-permission.guard';
+import { PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
+import { PermissionScope } from './entities/permission.entity';
+
+describe('PlatformPermissionGuard', () => {
+  const handler = {};
+  const controller = {};
+  let reflector: jest.Mocked<Pick<Reflector, 'getAllAndOverride'>>;
+  let platformRoles: { find: jest.Mock };
+  let grants: { findOne: jest.Mock };
+  let permissions: { findOne: jest.Mock };
+  let guard: PlatformPermissionGuard;
+
+  const context = (userId = 'user-1') => ({
+    getHandler: () => handler,
+    getClass: () => controller,
+    switchToHttp: () => ({ getRequest: () => ({ user: { id: userId } }) }),
+  }) as unknown as ExecutionContext;
+
+  beforeEach(() => {
+    reflector = { getAllAndOverride: jest.fn() };
+    platformRoles = { find: jest.fn().mockResolvedValue([]) };
+    grants = { findOne: jest.fn().mockResolvedValue(null) };
+    permissions = { findOne: jest.fn().mockResolvedValue({
+      id: 'permission-1', key: 'platform.users.read', scope: PermissionScope.PLATFORM,
+    }) };
+    guard = new PlatformPermissionGuard(
+      reflector as unknown as Reflector,
+      platformRoles as never,
+      grants as never,
+      permissions as never,
+    );
+  });
+
+  it('allows Global Administrator platform operational access without delegated grants', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_permission' ? 'platform.users.read' : false,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'ga-assignment', role: PlatformRoleName.GLOBAL_ADMINISTRATOR },
+    ]);
+
+    await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(grants.findOne).not.toHaveBeenCalled();
+  });
+
+  it('allows a non-central platform role only when its own assignment has the permission', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_permission' ? 'platform.users.read' : false,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'moderator-assignment', role: PlatformRoleName.MODERATOR },
+    ]);
+    grants.findOne.mockResolvedValue({ id: 'grant-1' });
+
+    await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(grants.findOne).toHaveBeenCalledWith({
+      where: { platformRoleId: { _type: 'in', _value: ['moderator-assignment'] }, permissionId: 'permission-1' },
+    });
+  });
+
+  it('denies a delegated platform role without the requested permission', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_permission' ? 'platform.users.read' : false,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'staff-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+    ]);
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('does not allow delegated roles to perform Global Administrator-only actions', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_global_admin_only' ? true : undefined,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'admin-assignment', role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR },
+    ]);
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('rejects a permission that is not platform-scoped', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_permission' ? 'organization.assets.read' : false,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'admin-assignment', role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR },
+    ]);
+    permissions.findOne.mockResolvedValue(null);
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(permissions.findOne).toHaveBeenCalledWith({
+      where: { key: 'organization.assets.read', scope: PermissionScope.PLATFORM },
+    });
+  });
+});
