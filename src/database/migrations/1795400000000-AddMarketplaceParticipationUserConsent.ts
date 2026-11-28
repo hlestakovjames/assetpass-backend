@@ -9,14 +9,14 @@ export class AddMarketplaceParticipationUserConsent1795400000000
     await queryRunner.query(`
       ALTER TABLE "user_consents"
       ADD CONSTRAINT "CHK_user_consents_type"
-      CHECK ("consent_type" IN ('terms_of_service', 'privacy_notice', 'marketplace_participation'))
+      CHECK ("consent_type" IN ('terms_of_service', 'privacy_notice', 'marketplace_terms_of_service', 'marketplace_participation'))
     `);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     const rows = await queryRunner.query(`
       SELECT 1 FROM "user_consents"
-      WHERE "consent_type" = 'marketplace_participation'
+      WHERE "consent_type" IN ('marketplace_terms_of_service', 'marketplace_participation')
       LIMIT 1
     `);
     if (rows.length) {
