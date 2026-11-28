@@ -118,7 +118,7 @@ export class CreateGeographicReferenceData1795500000000 implements MigrationInte
         ('KE','Migori','migori','county',TRUE,'state_department_for_devolution'),
         ('KE','Mombasa','mombasa','county',TRUE,'state_department_for_devolution'),
         ('KE','Murang''a','murang''a','county',TRUE,'state_department_for_devolution'),
-        ('KE','Nairobi City','nairobi city','county',TRUE,'state_department_for_devolution'),
+        ('KE','Nairobi','nairobi','county',TRUE,'state_department_for_devolution'),
         ('KE','Nakuru','nakuru','county',TRUE,'state_department_for_devolution'),
         ('KE','Nandi','nandi','county',TRUE,'state_department_for_devolution'),
         ('KE','Narok','narok','county',TRUE,'state_department_for_devolution'),
@@ -142,13 +142,13 @@ export class CreateGeographicReferenceData1795500000000 implements MigrationInte
     await queryRunner.query(`
       INSERT INTO "cities"
         ("country_code", "region_id", "name", "normalized_name", "is_verified", "source")
-      SELECT 'KE', region."id", city_data."name", LOWER(BTRIM(city_data."name")), FALSE, 'provisional_reference'
+      SELECT 'KE', region."id", city_data."name", LOWER(BTRIM(city_data."name")), TRUE, 'county_governments_act'
       FROM (VALUES
         ('Baringo','Kabarnet'),('Bomet','Bomet'),('Bungoma','Bungoma'),
         ('Busia','Busia'),('Elgeyo-Marakwet','Iten'),('Embu','Embu'),
         ('Garissa','Garissa'),('Homa Bay','Homa Bay'),('Isiolo','Isiolo'),
         ('Kajiado','Kajiado'),('Kakamega','Kakamega'),('Kericho','Kericho'),
-        ('Kiambu','Kiambu'),('Kilifi','Kilifi'),('Kirinyaga','Kerugoya'),
+        ('Kiambu','Kiambu'),('Kilifi','Kilifi'),('Kirinyaga','Kutus'),
         ('Kisii','Kisii'),('Kisumu','Kisumu'),('Kitui','Kitui'),
         ('Kwale','Kwale'),('Laikipia','Rumuruti'),('Lamu','Lamu'),
         ('Machakos','Machakos'),('Makueni','Wote'),('Mandera','Mandera'),
@@ -158,7 +158,7 @@ export class CreateGeographicReferenceData1795500000000 implements MigrationInte
         ('Nyamira','Nyamira'),('Nyandarua','Ol Kalou'),('Nyeri','Nyeri'),
         ('Samburu','Maralal'),('Siaya','Siaya'),('Taita-Taveta','Mwatate'),
         ('Tana River','Hola'),('Tharaka-Nithi','Kathwana'),('Trans Nzoia','Kitale'),
-        ('Turkana','Lodwar'),('Uasin Gishu','Eldoret'),('Vihiga','Mbale'),
+        ('Turkana','Lodwar'),('Uasin Gishu','Eldoret'),('Vihiga','Vihiga'),
         ('Wajir','Wajir'),('West Pokot','Kapenguria')
       ) AS city_data("region_name", "name")
       INNER JOIN "administrative_regions" region
