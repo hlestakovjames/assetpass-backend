@@ -402,6 +402,15 @@ export class OrganizationOnboardingService {
       throw new BadRequestException('Evidence files must be between 1 byte and 10 MB.');
     }
 
+    const extension = originalFileName.toLowerCase().split('.').pop() ?? '';
+    const extensionMatchesContentType =
+      (contentType === 'application/pdf' && extension === 'pdf') ||
+      (contentType === 'image/jpeg' && ['jpg', 'jpeg'].includes(extension)) ||
+      (contentType === 'image/png' && extension === 'png');
+    if (!extensionMatchesContentType) throw new BadRequestException('The evidence file extension must match its selected file type.');
+    if (await this.evidence.count({ where: { applicationId } }) >= 20) {
+      throw new BadRequestException('An organisation application can contain at most 20 evidence files.');
+    }
     const evidenceId = randomUUID();
     const objectKey = `organization-onboarding/${applicationId}/${evidenceId}`;
     const evidenceType = input.evidenceType as OrganizationOnboardingEvidenceType;
