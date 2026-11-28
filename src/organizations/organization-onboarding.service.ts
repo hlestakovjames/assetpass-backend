@@ -13,6 +13,7 @@ import { OrganizationOnboardingSession } from './entities/organization-onboardin
 import { EmailDeliveryService } from '../auth/email-delivery.service';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
+import { LocationsService } from '../locations/locations.service';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const ONBOARDING_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
@@ -40,6 +41,7 @@ export interface OrganizationFirstApplicationInput {
   website?: string;
   description?: string;
   countryCode?: string;
+  countryName?: string;
   county?: string;
   city?: string;
   physicalAddress: string;
@@ -55,6 +57,7 @@ export class OrganizationOnboardingService {
     @InjectRepository(OrganizationOnboardingApplication)
     private readonly applications: Repository<OrganizationOnboardingApplication>,
     private readonly email: EmailDeliveryService,
+    private readonly locations: LocationsService,
   ) {}
 
   async submit(input: OrganizationFirstApplicationInput) {
@@ -66,6 +69,18 @@ export class OrganizationOnboardingService {
     }
     const token = randomBytes(32).toString('base64url');
     const application = await this.dataSource.transaction(async (manager) => {
+      const location = await this.locations.resolveSelection(manager, {
+        countryCode: data.organizationData.countryCode,
+        countryName: input.countryName,
+        county: data.organizationData.county,
+        city: data.organizationData.city,
+      });
+      const organizationData = {
+        ...data.organizationData,
+        countryCode: location.countryCode,
+        county: location.county,
+        city: location.city,
+      };
       const record = await manager.getRepository(OrganizationOnboardingApplication).save({
         representativeFirstName: data.representativeFirstName,
         representativeLastName: data.representativeLastName,
@@ -75,7 +90,10 @@ export class OrganizationOnboardingService {
         authorityConfirmedAt: new Date(),
         privacyNoticeAcknowledgedAt: new Date(),
         privacyNoticeVersion: '2026-11-09',
-        organizationData: data.organizationData,
+        organizationData,
+        countryCode: location.countryCode,
+        regionId: location.regionId,
+        cityId: location.cityId,
         verificationTokenHash: hashToken(token),
         verificationExpiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
         emailVerifiedAt: null,
@@ -167,7 +185,9 @@ export class OrganizationOnboardingService {
         contactPhone: data.contactPhone,
         website: data.website,
         description: data.description,
-        countryCode: data.countryCode,
+        countryCode: application.countryCode ?? data.countryCode,
+        regionId: application.regionId,
+        cityId: application.cityId,
         county: data.county,
         city: data.city,
         physicalAddress: data.physicalAddress,
