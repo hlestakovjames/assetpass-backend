@@ -59,6 +59,7 @@ export class CreateOrganizationOnboardingEvidence1795500000000 implements Migrat
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query('DROP TABLE "organization_onboarding_evidence"');
+    await queryRunner.query(`UPDATE "organization_onboarding_sessions" SET "scopes" = array_remove("scopes", 'application.evidence.upload')`);
     await queryRunner.query('ALTER TABLE "organization_onboarding_sessions" DROP CONSTRAINT "chk_org_onboarding_session_scopes"');
     await queryRunner.query(`
       ALTER TABLE "organization_onboarding_sessions"
