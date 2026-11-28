@@ -36,7 +36,7 @@ describe('RegistrationService early-launch registration', () => {
     };
     const email = { sendVerificationEmail: jest.fn().mockResolvedValue(undefined) };
     const locations = {
-      resolveSelection: jest.fn(async (_manager, input) => ({
+      resolveSelection: jest.fn(async (_manager: unknown, input: { countryCode?: string; countryName?: string; county?: string; city?: string }) => ({
         countryCode: input.countryCode ?? 'KE',
         countryName: input.countryName ?? 'Kenya',
         regionId: input.county ? 'region-1' : null,
