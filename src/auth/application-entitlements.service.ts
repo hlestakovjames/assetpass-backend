@@ -288,6 +288,17 @@ export class ApplicationEntitlementsService {
          membership.status AS "membershipStatus",
          representative.status AS "accountStatus",
          representative.approval_status AS "approvalStatus",
+         (representation.expires_at IS NOT NULL AND representation.expires_at <= NOW()) AS "expired",
+         (representation.effective_at > NOW()) AS "scheduled",
+         (
+           representation.revoked_at IS NULL
+           AND representation.effective_at <= NOW()
+           AND (representation.expires_at IS NULL OR representation.expires_at > NOW())
+           AND membership.status = 'active'
+           AND representative.status = 'active'
+           AND representative.approval_status = 'approved'
+           AND representative.deactivated_at IS NULL
+         ) AS "currentlyEffective",
          grantor.full_name AS "grantedByName"
        FROM organization_marketplace_representatives representation
        INNER JOIN users representative ON representative.id = representation.user_id
