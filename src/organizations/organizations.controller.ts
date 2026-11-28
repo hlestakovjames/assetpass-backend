@@ -1,8 +1,10 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
+import { resolveApplicationConsentSource } from '../auth/utils/application-consent-source';
 import { ApplicationEntitlementsService } from '../auth/application-entitlements.service';
 import { OrganizationsService, type InviteOrganizationMemberInput, type RegisterOrganizationInput } from './organizations.service';
 import { OrganizationMembershipStatus } from './entities/organization-membership.entity';
@@ -15,6 +17,7 @@ export class OrganizationsController {
   constructor(
     private readonly service: OrganizationsService,
     private readonly applicationEntitlements: ApplicationEntitlementsService,
+    private readonly config: ConfigService,
   ) {}
 
   @Post()
@@ -102,14 +105,15 @@ export class OrganizationsController {
   optInMarketplace(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
-    @Body() body: { acknowledgementAccepted?: unknown; consentVersion?: unknown; sourceApplication?: unknown },
+    @Body() body: { acknowledgementAccepted?: unknown; consentVersion?: unknown },
   ) {
+    const sourceApplication = this.resolveConsentSource(request.headers.origin);
     return this.applicationEntitlements.optInOrganizationMarketplace(
       request.user.id,
       organizationId,
       body?.acknowledgementAccepted,
       body?.consentVersion,
-      body?.sourceApplication,
+      sourceApplication,
     );
   }
 
@@ -118,13 +122,14 @@ export class OrganizationsController {
   revokeMarketplace(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
-    @Body() body: { reason?: unknown; sourceApplication?: unknown },
+    @Body() body: { reason?: unknown },
   ) {
+    const sourceApplication = this.resolveConsentSource(request.headers.origin);
     return this.applicationEntitlements.revokeOrganizationMarketplace(
       request.user.id,
       organizationId,
       body?.reason,
-      body?.sourceApplication,
+      sourceApplication,
     );
   }
 
@@ -161,6 +166,20 @@ export class OrganizationsController {
       organizationId,
       grantId,
       body?.reason,
+    );
+  }
+
+  private resolveConsentSource(origin: string | undefined): 'assetpass_app' | 'marketplace' {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    return resolveApplicationConsentSource(
+      origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
     );
   }
 
