@@ -286,6 +286,9 @@ export class CreateGeographicReferenceData1795500000000 implements MigrationInte
         AND (city."region_id" = application."region_id" OR (city."region_id" IS NULL AND application."region_id" IS NULL))
     `);
 
+    await queryRunner.query(`UPDATE "user_profiles" SET "country_code" = UPPER("country_code")`);
+    await queryRunner.query(`UPDATE "organizations" SET "country_code" = UPPER("country_code")`);
+
     await queryRunner.query(`
       ALTER TABLE "user_profiles"
         ADD CONSTRAINT "fk_user_profiles_country"
