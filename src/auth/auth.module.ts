@@ -35,6 +35,7 @@ import { LocationsModule } from '../locations/locations.module';
   imports: [
     ConfigModule,
     IdentityModule,
+    LocationsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
