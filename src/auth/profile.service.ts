@@ -87,7 +87,7 @@ export class ProfileService {
       });
       if (previousFullName !== nextFullName) changedFields.push('fullName');
 
-      const profile = repository.create({ ...merged, userId });
+      const profile = repository.create({ ...merged, userId, profilePhotoUrl: existing?.profilePhotoUrl ?? null });
       await repository.save(profile);
       if (previousFullName !== nextFullName) {
         user.fullName = nextFullName;
@@ -188,8 +188,5 @@ function validateProfile(profile: ProfileValues): void {
   if (!profile.phoneNumber) {
     throw new BadRequestException('A valid primary phone number is required.');
   }
-  if (profile.alternativePhone && profile.alternativePhone === profile.phoneNumber) {
-    // Equal numbers are allowed; do not impose an unnecessary uniqueness rule.
-    return;
-  }
+  // Primary and alternative phone numbers are intentionally not required to be unique.
 }
