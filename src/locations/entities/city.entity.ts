@@ -1,7 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 
 @Entity('cities')
-@Index('uq_cities_country_region_normalized_name', ['countryCode', 'regionId', 'normalizedName'], { unique: true })
 @Index('uq_cities_country_id', ['countryCode', 'id'], { unique: true })
 @Index('uq_cities_country_region_id', ['countryCode', 'regionId', 'id'], { unique: true })
 export class City {
