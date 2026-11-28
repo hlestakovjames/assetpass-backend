@@ -75,7 +75,7 @@ export class OrganizationOnboardingService {
     const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
     const submitted = await this.dataSource.transaction(async (manager) => {
       const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
-      const application = await applicationRepo.save({
+      const application: OrganizationOnboardingApplication = await applicationRepo.save({
         representativeFirstName: data.representativeFirstName,
         representativeLastName: data.representativeLastName,
         representativeEmail: data.representativeEmail,
