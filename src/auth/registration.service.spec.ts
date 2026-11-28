@@ -154,6 +154,7 @@ describe('RegistrationService early-launch registration', () => {
       countryCode: 'KE',
       termsAccepted: true,
       privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
       marketplaceParticipationAccepted: true,
     }, 'marketplace');
 
@@ -172,6 +173,23 @@ describe('RegistrationService early-launch registration', () => {
     expect(result.message).toContain('after internal review');
   });
 
+  it('does not create a Marketplace account without acceptance of Marketplace terms', async () => {
+    const { service, dataSource } = makeService();
+    await expect(service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: false,
+      marketplaceParticipationAccepted: true,
+    }, 'marketplace')).rejects.toThrow('Accept the Marketplace terms of service');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
   it('does not create a Marketplace account without explicit Marketplace participation acceptance', async () => {
     const { service, dataSource, manager } = makeService();
     await expect(service.register({
@@ -183,6 +201,7 @@ describe('RegistrationService early-launch registration', () => {
       phoneNumber: '+254712345678',
       termsAccepted: true,
       privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
       marketplaceParticipationAccepted: false,
     }, 'marketplace')).rejects.toThrow('Confirm Marketplace participation');
     expect(dataSource.transaction).not.toHaveBeenCalled();
