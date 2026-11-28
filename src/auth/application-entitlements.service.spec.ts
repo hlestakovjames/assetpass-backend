@@ -99,7 +99,7 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([{ id: organizationId }])
       .mockResolvedValueOnce([]);
 
-    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, '2026-11-28'))
+    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, '2026-11-28', 'assetpass_app'))
       .rejects.toThrow('Current organization membership and Marketplace management permission are required.');
   });
 
@@ -111,7 +111,7 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
       .mockResolvedValueOnce([]);
 
-    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, '2026-11-28')).resolves.toEqual({
+    await expect(service.optInOrganizationMarketplace(userId, organizationId, true, '2026-11-28', 'assetpass_app')).resolves.toEqual({
       active: true,
       grantedAt: now,
     });
@@ -121,6 +121,9 @@ describe('ApplicationEntitlementsService', () => {
       organizationId,
       userId,
       grantId,
+      'assetpass_app',
+      membershipId,
+      'organization_owner',
       '2026-11-28',
       expect.any(String),
     ]);
@@ -139,7 +142,7 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }])
       .mockResolvedValueOnce([{ id: grantId, granted_at: now, revoked_at: null }])
       .mockResolvedValueOnce([{ id: grantId, userId, fullName: 'Representative', authorityBasis: 'organization_owner_approval' }])
-      .mockResolvedValueOnce([{ id: grantId, action: 'opted_in', consentVersion: '2026-11-28', acknowledgementAccepted: true }]);
+      .mockResolvedValueOnce([{ id: grantId, action: 'opted_in', sourceApplication: 'assetpass_app', authorityRoleKey: 'organization_owner', consentVersion: '2026-11-28', acknowledgementAccepted: true }]);
 
     const result = await service.getOrganizationMarketplaceParticipation(userId, organizationId);
     expect(result.marketplace.active).toBe(true);
@@ -209,7 +212,7 @@ describe('ApplicationEntitlementsService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
 
-    await expect(service.revokeOrganizationMarketplace(userId, organizationId, 'Organization opted out'))
+    await expect(service.revokeOrganizationMarketplace(userId, organizationId, 'Organization opted out', 'assetpass_app'))
       .resolves.toEqual({ active: false, revoked: true });
     expect(manager.query.mock.calls[1][0]).toContain('UPDATE organization_application_entitlements');
     expect(manager.query.mock.calls[2][0]).toContain('UPDATE organization_marketplace_representatives');
