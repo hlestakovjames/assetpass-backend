@@ -263,9 +263,16 @@ export class ApplicationEntitlementsService {
          representation.expires_at AS "expiresAt",
          representation.revoked_at AS "revokedAt",
          representation.revocation_reason AS "revocationReason",
+         membership.status AS "membershipStatus",
+         representative.status AS "accountStatus",
+         representative.approval_status AS "approvalStatus",
          grantor.full_name AS "grantedByName"
        FROM organization_marketplace_representatives representation
        INNER JOIN users representative ON representative.id = representation.user_id
+       INNER JOIN organization_memberships membership
+         ON membership.id = representation.membership_id
+         AND membership.organization_id = representation.organization_id
+         AND membership.user_id = representation.user_id
        LEFT JOIN users grantor ON grantor.id = representation.granted_by_user_id
        WHERE representation.organization_id = $1
        ORDER BY representation.created_at DESC`,
