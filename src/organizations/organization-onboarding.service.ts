@@ -494,6 +494,36 @@ export class OrganizationOnboardingService {
     });
     return { evidenceId: saved.id, uploadStatus: saved.uploadStatus, uploadedAt: saved.uploadedAt, alreadyCompleted: false };
   }
+  async listOrganizationEvidence(organizationId: string) {
+    const applications = await this.applications.find({
+      where: { organizationId },
+      order: { createdAt: 'DESC' },
+      take: 1,
+    });
+    const application = applications[0];
+    if (!application) return { applicationId: null, requiredEvidenceTypes: [], evidence: [] };
+    const evidence = await this.evidence.find({
+      where: { applicationId: application.id },
+      order: { createdAt: 'ASC' },
+    });
+    return {
+      applicationId: application.id,
+      requiredEvidenceTypes: requiredOrganizationEvidenceTypes(application.organizationData),
+      evidence: evidence.map((item) => ({
+        id: item.id,
+        evidenceType: item.evidenceType,
+        originalFileName: item.originalFileName,
+        contentType: item.contentType,
+        fileSizeBytes: item.fileSizeBytes,
+        uploadStatus: item.uploadStatus,
+        reviewStatus: item.reviewStatus,
+        uploadedAt: item.uploadedAt,
+        reviewedAt: item.reviewedAt,
+        reviewedByUserId: item.reviewedByUserId,
+        reviewerNotes: item.reviewerNotes,
+      })),
+    };
+  }
   async createEvidenceDownloadUrl(organizationId: string, evidenceId: string, reviewerUserId: string) {
     const applications = await this.applications.find({
       where: { organizationId },
