@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'node:crypto';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
@@ -197,7 +197,10 @@ export class OrganizationOnboardingService {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     if (!isEmail(email)) throw new BadRequestException('Enter a valid representative email address.');
     const application = await this.applications.findOne({
-      where: { representativeEmail: email, status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION },
+      where: [
+        { representativeEmail: email, status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION, emailVerifiedAt: IsNull() },
+        { representativeEmail: email, status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, emailVerifiedAt: IsNull() },
+      ],
       order: { createdAt: 'DESC' },
     });
     if (!application || application.updatedAt.getTime() > Date.now() - 60_000) {
@@ -226,59 +229,71 @@ export class OrganizationOnboardingService {
     const sessionToken = randomBytes(32).toString('base64url');
     return this.dataSource.transaction(async (manager) => {
       const rows = await manager.query(
-        'SELECT id FROM organization_onboarding_applications WHERE verification_token_hash = $1 AND status = $2 AND verification_expires_at > NOW() FOR UPDATE',
-        [hashToken(tokenInput), OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION],
+        'SELECT id FROM organization_onboarding_applications WHERE verification_token_hash = $1 AND status IN ($2, $3) AND verification_expires_at > NOW() FOR UPDATE',
+        [
+          hashToken(tokenInput),
+          OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
+          OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+        ],
       ) as Array<{ id: string }>;
       if (!rows.length) throw new BadRequestException('This organisation verification link is invalid or has expired.');
+
       const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
       const application = await applicationRepo.findOneBy({ id: rows[0].id });
       if (!application) throw new BadRequestException('This organisation verification link is invalid or has expired.');
-      const data = application.organizationData as Record<string, string | null>;
-      const organization = await manager.getRepository(Organization).save({
-        displayName: data.displayName,
-        legalName: data.legalName,
-        category: data.industrySector || data.organizationType,
-        organizationType: data.organizationType,
-        primaryContactPosition: application.representativePosition,
-        registrationContactRelationship: application.registrationRelationship,
-        authorityConfirmedAt: application.authorityConfirmedAt,
-        industrySector: data.industrySector,
-        legalStructure: data.legalStructure,
-        registrationNumber: data.registrationNumber,
-        registrationAuthority: data.registrationAuthority,
-        registrationDate: data.registrationDate,
-        contactEmail: data.contactEmail,
-        alternativeEmail: data.alternativeEmail,
-        contactPhone: data.contactPhone,
-        website: data.website,
-        description: data.description,
-        countryCode: data.countryCode,
-        county: data.county,
-        city: data.city,
-        physicalAddress: data.physicalAddress,
-        postalAddress: data.postalAddress,
-        postalCode: data.postalCode,
-        taxIdentifier: data.taxIdentifier,
-        status: OrganizationStatus.PENDING_REVIEW,
-        createdByUserId: null,
-      } as Partial<Organization>);
-      await manager.query(
-        `INSERT INTO organization_application_entitlements
-           (organization_id, application_key, grant_source)
-         VALUES ($1, 'assetpass_app', 'organization_first_onboarding')`,
-        [organization.id],
-      );
+
+      // Backward compatibility: older pending applications did not create the organisation until verification.
+      if (!application.organizationId) {
+        const data = application.organizationData as Record<string, string | null>;
+        const organization = await manager.getRepository(Organization).save({
+          displayName: data.displayName,
+          legalName: data.legalName,
+          category: data.industrySector || data.organizationType,
+          organizationType: data.organizationType,
+          primaryContactPosition: application.representativePosition,
+          registrationContactRelationship: application.registrationRelationship,
+          authorityConfirmedAt: application.authorityConfirmedAt,
+          industrySector: data.industrySector,
+          legalStructure: data.legalStructure,
+          registrationNumber: data.registrationNumber,
+          registrationAuthority: data.registrationAuthority,
+          registrationDate: data.registrationDate,
+          contactEmail: data.contactEmail,
+          alternativeEmail: data.alternativeEmail,
+          contactPhone: data.contactPhone,
+          website: data.website,
+          description: data.description,
+          countryCode: data.countryCode,
+          county: data.county,
+          city: data.city,
+          physicalAddress: data.physicalAddress,
+          postalAddress: data.postalAddress,
+          postalCode: data.postalCode,
+          taxIdentifier: data.taxIdentifier,
+          status: OrganizationStatus.PENDING_REVIEW,
+          createdByUserId: null,
+        } as Partial<Organization>);
+        await manager.query(
+          `INSERT INTO organization_application_entitlements
+             (organization_id, application_key, grant_source)
+           VALUES ($1, 'assetpass_app', 'organization_first_onboarding')
+           ON CONFLICT (organization_id, application_key) DO NOTHING`,
+          [organization.id],
+        );
+        application.organizationId = organization.id;
+        application.status = OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW;
+      }
+
       application.emailVerifiedAt = new Date();
-      application.organizationId = organization.id;
-      application.status = OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW;
       application.verificationTokenHash = hashToken(randomBytes(32).toString('base64url'));
       await applicationRepo.save(application);
+
+      const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
       const sessionRepo = manager.getRepository(OrganizationOnboardingSession);
       await sessionRepo.update(
         { applicationId: application.id, revokedAt: IsNull() },
         { revokedAt: new Date() },
       );
-      const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
       const onboardingSession = await sessionRepo.save(sessionRepo.create({
         applicationId: application.id,
         tokenHash: hashToken(sessionToken),
@@ -299,20 +314,21 @@ export class OrganizationOnboardingService {
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId: null,
         action: 'organization.onboarding.email.verified',
-        entityType: 'organization',
-        entityId: organization.id,
+        entityType: 'organization_onboarding_application',
+        entityId: application.id,
         outcome: 'success',
         reason: null,
-        metadata: { applicationId: application.id, representativeEmail: application.representativeEmail },
+        metadata: { representativeEmail: application.representativeEmail, submissionWasNotBlocked: true },
       });
+      const organization = await manager.getRepository(Organization).findOneBy({ id: application.organizationId! });
       return {
         applicationId: application.id,
-        organizationId: organization.id,
-        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
-        organizationStatus: organization.status,
+        organizationId: application.organizationId,
+        status: application.status,
+        organizationStatus: organization?.status ?? OrganizationStatus.PENDING_REVIEW,
         onboardingSessionToken: sessionToken,
         onboardingSessionExpiresAt: sessionExpiresAt,
-        message: 'Representative email verified. The organisation application has been submitted for platform review.',
+        message: 'Representative email verified. Your organisation application remains submitted for Platform Administration review.',
       };
     });
   }
@@ -336,7 +352,7 @@ export class OrganizationOnboardingService {
         displayName: organization.displayName,
         status: organization.status,
       } : null,
-      submittedAt: application.emailVerifiedAt,
+      submittedAt: application.createdAt,
       updatedAt: application.updatedAt,
     };
   }
