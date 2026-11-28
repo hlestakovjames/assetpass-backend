@@ -678,7 +678,7 @@ export class OrganizationOnboardingService {
 
 function sanitizeEvidenceFileName(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value.trim().replace(/[\\/\u0000-\u001f\u007f]/g, '_').slice(0, 255);
+  return value.trim().replace(/[\/\\\x00-\x1F\x7F]/g, '_').slice(0, 255);
 }
 
 function requiredOrganizationEvidenceTypes(organizationData: Record<string, unknown>): OrganizationOnboardingEvidenceType[] {
