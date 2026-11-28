@@ -9,7 +9,9 @@ import { OrganizationMembership } from './entities/organization-membership.entit
 import { OrganizationMembershipEvent } from './entities/organization-membership-event.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
+import { OrganizationOnboardingEvidence } from './entities/organization-onboarding-evidence.entity';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
+import { OrganizationEvidenceStorageService } from './organization-evidence-storage.service';
 
 describe('OrganizationOnboardingService', () => {
   const application = {
@@ -61,9 +63,16 @@ describe('OrganizationOnboardingService', () => {
     const userRepo = { findOneBy: jest.fn() };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
+    const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn(), count: jest.fn().mockResolvedValue(0) };
+    const evidenceStorage = {
+      createPresignedUpload: jest.fn().mockReturnValue({ uploadUrl: 'https://storage.example/upload', method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, expiresAt: new Date(Date.now() + 300_000) }),
+      headObject: jest.fn(),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
+    };
     const repos = new Map<unknown, unknown>([
       [OrganizationOnboardingApplication, appRepo],
       [OrganizationOnboardingSession, sessionRepo],
+      [OrganizationOnboardingEvidence, evidenceRepo],
       [Organization, orgRepo],
       [OrganizationMembership, membershipRepo],
       [OrganizationMembershipRole, membershipRoleRepo],
@@ -85,9 +94,11 @@ describe('OrganizationOnboardingService', () => {
     const service = new OrganizationOnboardingService(
       dataSource as unknown as DataSource,
       appRepo as never,
+      evidenceRepo as never,
+      evidenceStorage as unknown as OrganizationEvidenceStorageService,
       email as never,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, dataSource, email };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email };
   }
 
   it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
@@ -120,7 +131,7 @@ describe('OrganizationOnboardingService', () => {
       displayName: 'Example Foundation', status: OrganizationStatus.PENDING_REVIEW,
     }));
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
     expect(email.sendOrganizationOnboardingVerificationEmail).toHaveBeenCalledWith(
       'amina@example.org', 'Amina', expect.any(String),
@@ -179,7 +190,7 @@ describe('OrganizationOnboardingService', () => {
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
     expect(result.message).toContain('remains submitted');
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
   });
 
@@ -202,7 +213,7 @@ describe('OrganizationOnboardingService', () => {
     expect(result.onboardingSessionToken).toEqual(expect.any(String));
     expect(result.onboardingSessionExpiresAt).toEqual(expect.any(Date));
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read'],
+      applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
       expiresAt: expect.any(Date), revokedAt: null,
     }));
   });
@@ -326,6 +337,70 @@ describe('OrganizationOnboardingService', () => {
     expect(result).not.toHaveProperty('claimTokenHash');
   });
 
+  it('creates a short-lived upload URL for an application-scoped evidence file', async () => {
+    const { service, appRepo, evidenceRepo, evidenceStorage } = setup();
+    appRepo.findOneBy.mockResolvedValue({
+      ...application, organizationId: 'organization-1', status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      organizationData: { ...application.organizationData, registrationStatus: 'registered' },
+    });
+    const result = await service.createEvidenceUpload('application-1', {
+      evidenceType: 'registration_certificate', originalFileName: 'registration.pdf',
+      contentType: 'application/pdf', fileSizeBytes: 2048,
+    });
+    expect(result).toMatchObject({ evidenceId: expect.any(String), uploadUrl: 'https://storage.example/upload', method: 'PUT' });
+    expect(evidenceStorage.createPresignedUpload).toHaveBeenCalledWith(
+      expect.stringContaining('organization-onboarding/application-1/'),
+      'application/pdf', 2048, expect.objectContaining({ applicationId: 'application-1', evidenceType: 'registration_certificate' }),
+    );
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      applicationId: 'application-1', evidenceType: 'registration_certificate',
+      uploadStatus: 'pending_upload', reviewStatus: 'pending_review',
+    }));
+  });
+
+  it('rejects unsupported evidence media types and oversized files before requesting storage URLs', async () => {
+    const { service, appRepo, evidenceStorage } = setup();
+    appRepo.findOneBy.mockResolvedValue({ ...application, organizationId: 'organization-1', status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW });
+    await expect(service.createEvidenceUpload('application-1', {
+      evidenceType: 'registration_certificate', originalFileName: 'bad.exe', contentType: 'application/x-msdownload', fileSizeBytes: 1024,
+    })).rejects.toThrow('Evidence files must be PDF, JPEG or PNG.');
+    await expect(service.createEvidenceUpload('application-1', {
+      evidenceType: 'registration_certificate', originalFileName: 'large.pdf', contentType: 'application/pdf', fileSizeBytes: 10 * 1024 * 1024 + 1,
+    })).rejects.toThrow('Evidence files must be between 1 byte and 10 MB.');
+    expect(evidenceStorage.createPresignedUpload).not.toHaveBeenCalled();
+  });
+
+  it('marks evidence uploaded only after private object metadata and size are verified', async () => {
+    const { service, evidenceRepo, evidenceStorage } = setup();
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/application-1/evidence-1', contentType: 'application/pdf',
+      fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
+    });
+    evidenceStorage.headObject.mockResolvedValue({
+      contentLength: 2048, contentType: 'application/pdf',
+      metadata: { applicationId: 'application-1', evidenceId: 'evidence-1', evidenceType: 'registration_certificate' },
+    });
+    const result = await service.completeEvidenceUpload('application-1', 'evidence-1');
+    expect(result).toMatchObject({ evidenceId: 'evidence-1', uploadStatus: 'uploaded', alreadyCompleted: false });
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'uploaded', uploadedAt: expect.any(Date) }));
+  });
+
+  it('deletes and marks an evidence object failed when uploaded metadata does not match', async () => {
+    const { service, evidenceRepo, evidenceStorage } = setup();
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-2', applicationId: 'application-1', evidenceType: 'representative_authority',
+      objectKey: 'organization-onboarding/application-1/evidence-2', contentType: 'application/pdf',
+      fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
+    });
+    evidenceStorage.headObject.mockResolvedValue({
+      contentLength: 100, contentType: 'application/pdf',
+      metadata: { applicationId: 'application-1', evidenceId: 'evidence-2', evidenceType: 'representative_authority' },
+    });
+    await expect(service.completeEvidenceUpload('application-1', 'evidence-2')).rejects.toThrow('The uploaded evidence file did not match the authorized upload request.');
+    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-2');
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'failed' }));
+  });
   it('closes a restricted onboarding session without affecting an AssetPass account', async () => {
     const { service, sessionRepo } = setup();
     await expect(service.closeOnboardingSession('session-1')).resolves.toEqual({ closed: true });
