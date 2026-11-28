@@ -208,3 +208,18 @@ The update contract accepts first/middle/last name, primary/alternative phone, I
 Profile writes and the `user.profile.updated` audit event are committed in one database transaction. Audit metadata contains changed field names only, not the submitted personal values. Existing profile-photo references are preserved; photo upload is deliberately outside this endpoint pending the private storage and malware-scanning workstream.
 
 The implementation is on draft branch `feat/phase-1-general-profile-management`; it is not merged or deployed. The App profile editor uses the authenticated App BFF and refreshes the central identity after saving. County/city remain legacy text values for this slice; the next location workstream will replace them with relational country → administrative region → city references and migrate existing values safely.
+
+
+### Relational location references — Phase 1 implementation branch
+
+Migration `1795500000000-CreateGeographicReferenceData` introduces `countries`, `administrative_regions` and `cities`. User profiles, organizations and organization-first onboarding applications retain their legacy `county`/`city` display values while gaining `region_id` and `city_id` foreign keys. Composite constraints prevent a selected city from belonging to a different country or selected region.
+
+The migration backfills country, region and city references from existing profile, organization and onboarding data before adding foreign keys. It seeds Kenya's 47 counties and a county-headquarters city reference for each. Other country/region/city selections are created on demand as unverified reference rows (`source=registration_input`); this preserves international registration without treating a user-entered location as verified administrative data. Existing registration selectors remain the source of user-facing country/region/city suggestions in this slice; their provider and legal/data provenance remain part of the Phase 1 legal/privacy review.
+
+The read-only reference endpoints are:
+- `GET /api/v1/locations/countries`
+- `GET /api/v1/locations/countries/:countryCode/regions`
+- `GET /api/v1/locations/regions/:regionId/cities`
+- `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
+
+Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.
