@@ -31,6 +31,8 @@ export class PlatformOrganizationsController {
       }
       return organization;
     });
+  }
+
   @Get(':organizationId/evidence')
   @RequirePlatformPermission('platform.organizations.review')
   listEvidence(@Param('organizationId') organizationId: string) {
@@ -55,6 +57,5 @@ export class PlatformOrganizationsController {
     @Body() body: { decision: 'accepted' | 'rejected'; note?: string },
   ) {
     return this.onboarding.reviewEvidence(organizationId, evidenceId, request.user.id, body.decision, body.note);
-  }
   }
 }
