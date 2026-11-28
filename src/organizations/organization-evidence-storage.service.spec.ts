@@ -55,6 +55,20 @@ describe('OrganizationEvidenceStorageService', () => {
     }));
   });
 
+  it('creates a short-lived private reviewer download URL with a safe attachment name', () => {
+    const service = new OrganizationEvidenceStorageService();
+    const result = service.createPresignedDownload(
+      'organization-onboarding/application-1/evidence-1',
+      'application/pdf',
+      'registration-certificate.pdf',
+    );
+    const url = new URL(result.downloadUrl);
+    expect(url.pathname).toContain('/asset-evidence/organization-onboarding/application-1/evidence-1');
+    expect(url.searchParams.get('X-Amz-Expires')).toBe('300');
+    expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe('host');
+    expect(url.searchParams.get('response-content-disposition')).toContain('attachment');
+    expect(url.searchParams.get('X-Amz-Signature')).toMatch(/^[a-f0-9]{64}$/);
+  });
   it('rejects non-Neon or non-HTTPS storage endpoints before signing credentials', () => {
     process.env.AWS_ENDPOINT_URL_S3 = 'https://example.com';
     const service = new OrganizationEvidenceStorageService();

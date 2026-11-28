@@ -44,7 +44,7 @@ describe('OrganizationOnboardingService', () => {
   };
 
   function setup() {
-    const appRepo = { save: jest.fn(async (value) => ({ ...value, id: value.id ?? 'application-1' })), findOneBy: jest.fn() };
+    const appRepo = { save: jest.fn(async (value) => ({ ...value, id: value.id ?? 'application-1' })), findOneBy: jest.fn(), find: jest.fn() };
     const orgRepo = { save: jest.fn(async (value) => ({ ...value, id: 'organization-1', status: 'pending_review' })), findOneBy: jest.fn() };
     const membershipQueryBuilder = {
       setLock: jest.fn().mockReturnThis(),
@@ -63,9 +63,10 @@ describe('OrganizationOnboardingService', () => {
     const userRepo = { findOneBy: jest.fn() };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
-    const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn(), count: jest.fn().mockResolvedValue(0) };
+    const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOne: jest.fn(), findOneBy: jest.fn(), count: jest.fn().mockResolvedValue(0) };
     const evidenceStorage = {
       createPresignedUpload: jest.fn().mockReturnValue({ uploadUrl: 'https://storage.example/upload', method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, expiresAt: new Date(Date.now() + 300_000) }),
+      createPresignedDownload: jest.fn().mockReturnValue({ downloadUrl: 'https://storage.example/download', expiresAt: new Date(Date.now() + 300_000) }),
       headObject: jest.fn(),
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
@@ -400,6 +401,59 @@ describe('OrganizationOnboardingService', () => {
     await expect(service.completeEvidenceUpload('application-1', 'evidence-2')).rejects.toThrow('The uploaded evidence file did not match the authorized upload request.');
     expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-2');
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'failed' }));
+  });
+  it('issues a private reviewer download URL only for uploaded evidence and records the reviewer', async () => {
+    const { service, appRepo, evidenceRepo, evidenceStorage, auditRepo } = setup();
+    appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/application-1/evidence-1', contentType: 'application/pdf',
+      originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
+    });
+    const result = await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1');
+    expect(result.downloadUrl).toBe('https://storage.example/download');
+    expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
+      'organization-onboarding/application-1/evidence-1', 'application/pdf', 'registration.pdf',
+    );
+    expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'reviewer-1' }));
+  });
+
+  it('records an attributable evidence decision and reviewer note atomically', async () => {
+    const { service, appRepo, evidenceRepo, auditRepo, dataSource } = setup();
+    appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
+    evidenceRepo.findOne.mockResolvedValue({
+      id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      originalFileName: 'registration.pdf', uploadStatus: 'uploaded', reviewStatus: 'pending_review',
+      reviewedAt: null, reviewedByUserId: null, reviewerNotes: null,
+    });
+    const result = await service.reviewEvidence('organization-1', 'evidence-1', 'reviewer-1', 'rejected', 'Certificate is not legible.');
+    expect(dataSource.transaction).toHaveBeenCalled();
+    expect(result).toMatchObject({ reviewStatus: 'rejected', reviewerNotes: 'Certificate is not legible.' });
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      reviewStatus: 'rejected', reviewedByUserId: 'reviewer-1', reviewerNotes: 'Certificate is not legible.',
+    }));
+    expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'reviewer-1', action: 'organization.onboarding.evidence.rejected' }));
+  });
+
+  it('requires a reason when rejecting evidence', async () => {
+    const { service, appRepo, dataSource } = setup();
+    appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
+    await expect(service.reviewEvidence('organization-1', 'evidence-1', 'reviewer-1', 'rejected')).rejects.toThrow('A rejection reason is required');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('blocks organisation approval until every required evidence type is accepted', async () => {
+    const { service, appRepo, evidenceRepo } = setup();
+    appRepo.find.mockResolvedValue([{
+      ...application, organizationId: 'organization-1', organizationData: { registrationStatus: 'registered' },
+    }]);
+    evidenceRepo.find.mockResolvedValue([{ evidenceType: 'representative_authority' }]);
+    await expect(service.assertRequiredEvidenceAccepted('organization-1')).rejects.toThrow('registration_certificate');
+    evidenceRepo.find.mockResolvedValue([
+      { evidenceType: 'representative_authority' },
+      { evidenceType: 'registration_certificate' },
+    ]);
+    await expect(service.assertRequiredEvidenceAccepted('organization-1')).resolves.toBeUndefined();
   });
   it('closes a restricted onboarding session without affecting an AssetPass account', async () => {
     const { service, sessionRepo } = setup();

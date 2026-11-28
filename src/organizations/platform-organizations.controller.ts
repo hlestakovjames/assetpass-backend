@@ -20,7 +20,10 @@ export class PlatformOrganizationsController {
   @Get() @RequirePlatformPermission('platform.organizations.read')
   list(@Query('status') status?: OrganizationStatus) { return this.service.list(status); }
   @Patch(':id/status') @RequirePlatformPermission('platform.organizations.review')
-  review(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Body() body: { status: OrganizationStatus; note?: string }) {
+  async review(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Body() body: { status: OrganizationStatus; note?: string }) {
+    if (body.status === OrganizationStatus.ACTIVE) {
+      await this.onboarding.assertRequiredEvidenceAccepted(id);
+    }
     return this.service.review(id, request.user.id, body.status, body.note).then(async (organization) => {
       if (organization.status === OrganizationStatus.ACTIVE) {
         const claimInvitation = await this.onboarding.issueClaimInvitation(id, request.user.id);
@@ -28,5 +31,31 @@ export class PlatformOrganizationsController {
       }
       return organization;
     });
+  }
+
+  @Get(':organizationId/evidence')
+  @RequirePlatformPermission('platform.organizations.review')
+  listEvidence(@Param('organizationId') organizationId: string) {
+    return this.onboarding.listOrganizationEvidence(organizationId);
+  }
+  @Get(':organizationId/evidence/:evidenceId/download-url')
+  @RequirePlatformPermission('platform.organizations.review')
+  downloadEvidence(
+    @Param('organizationId') organizationId: string,
+    @Param('evidenceId') evidenceId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.onboarding.createEvidenceDownloadUrl(organizationId, evidenceId, request.user.id);
+  }
+
+  @Patch(':organizationId/evidence/:evidenceId/review')
+  @RequirePlatformPermission('platform.organizations.review')
+  reviewEvidence(
+    @Param('organizationId') organizationId: string,
+    @Param('evidenceId') evidenceId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { decision: 'accepted' | 'rejected'; note?: string },
+  ) {
+    return this.onboarding.reviewEvidence(organizationId, evidenceId, request.user.id, body.decision, body.note);
   }
 }
