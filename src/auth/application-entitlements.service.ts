@@ -116,7 +116,7 @@ export class ApplicationEntitlementsService {
     const physicalAddress = optionalProfileText(profile.physicalAddress, 2000);
     const postalAddress = optionalProfileText(profile.postalAddress, 200);
     const occupation = optionalProfileText(profile.occupation, 160);
-    const preferredContactMethod = profile.preferredContactMethod === 'phone' ? 'phone' : profile.preferredContactMethod === 'email' ? 'email' : '';
+    const preferredContactMethod = profile.preferredContactMethod === 'phone' ? 'phone' : 'email';
     const fullName = [firstName, middleName, lastName].filter(Boolean).join(' ');
 
     if (!firstName || firstName.length > 100 || !lastName || lastName.length > 100 || middleName.length > 100 || fullName.length > 200) {
@@ -127,9 +127,6 @@ export class ApplicationEntitlementsService {
     }
     if (!/^[A-Z]{2}$/.test(countryCode)) {
       throw new BadRequestException('Select a valid country before enabling AssetPass App.');
-    }
-    if (!preferredContactMethod) {
-      throw new BadRequestException('Choose a preferred contact method before enabling AssetPass App.');
     }
     if (input?.termsAccepted !== true || input?.privacyNoticeAcknowledged !== true) {
       throw new BadRequestException('Accept the App terms and acknowledge the App privacy notice before enabling AssetPass App.');
