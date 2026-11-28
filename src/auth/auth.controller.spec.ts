@@ -34,6 +34,7 @@ describe('AuthController', () => {
   };
 
   let identityResolution: { resolve: jest.Mock };
+  let applicationEntitlements: { optInIndividualApp: jest.Mock };
   let passwordRecovery: {
     requestPasswordReset: jest.Mock;
     resetPassword: jest.Mock;
@@ -129,6 +130,7 @@ describe('AuthController', () => {
     };
 
     identityResolution = { resolve: jest.fn().mockResolvedValue(resolvedIdentity) };
+    applicationEntitlements = { optInIndividualApp: jest.fn().mockResolvedValue({ active: true }) };
     passwordRecovery = {
       requestPasswordReset: jest.fn().mockResolvedValue({ message: 'If an account exists for that email address, password reset instructions will be sent shortly.' }),
       resetPassword: jest.fn().mockResolvedValue(undefined),
@@ -164,11 +166,22 @@ describe('AuthController', () => {
       {} as never,
       {} as unknown as RegistrationService,
       passwordRecovery as unknown as PasswordRecoveryService,
-      {} as unknown as ApplicationEntitlementsService,
+      applicationEntitlements as unknown as ApplicationEntitlementsService,
       identityResolution as unknown as IdentityResolutionService,
     );
   });
 
+  describe('App entitlement activation', () => {
+    it('forwards the authenticated user and profile completion payload to the entitlement service', async () => {
+      const body = {
+        profile: { firstName: 'Test', lastName: 'User', phoneNumber: '+254712345678', countryCode: 'KE', preferredContactMethod: 'email' },
+        termsAccepted: true,
+        privacyNoticeAcknowledged: true,
+      };
+      await expect(controller.optInAssetPassApp(makeRequest({ user: identity }), body)).resolves.toEqual({ active: true });
+      expect(applicationEntitlements.optInIndividualApp).toHaveBeenCalledWith(identity.id, body);
+    });
+  });
   describe('csrf bootstrap', () => {
     it('reuses a valid CSRF cookie without resetting it', () => {
       const request = makeRequest({

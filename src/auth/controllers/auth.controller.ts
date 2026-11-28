@@ -289,6 +289,19 @@ export class AuthController {
     );
   }
 
+  @Post('application-entitlements/assetpass-app/opt-in')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  optInAssetPassApp(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: {
+      profile?: Record<string, unknown>;
+      termsAccepted?: unknown;
+      privacyNoticeAcknowledged?: unknown;
+    },
+  ) {
+    return this.applicationEntitlements.optInIndividualApp(request.user.id, body ?? {});
+  }
   @Get('me')
   @UseGuards(JwtAuthGuard)
   getCurrentUser(
