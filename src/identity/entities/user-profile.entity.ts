@@ -28,6 +28,12 @@ export class UserProfile {
   @Column({ name: 'country_code', type: 'varchar', length: 2, default: 'KE' })
   countryCode: string;
 
+  @Column({ name: 'region_id', type: 'uuid', nullable: true })
+  regionId: string | null;
+
+  @Column({ name: 'city_id', type: 'uuid', nullable: true })
+  cityId: string | null;
+
   @Column({ type: 'varchar', length: 160, nullable: true })
   county: string | null;
 

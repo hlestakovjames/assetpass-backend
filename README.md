@@ -352,3 +352,17 @@ The additive migration `1795200000000-CreateApplicationEntitlements` creates ret
 The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
 
 Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
+
+### Relational location references — Phase 1 implementation branch
+
+Migration `1795500000000-CreateGeographicReferenceData` introduces `countries`, `administrative_regions` and `cities`. User profiles, organizations and organization-first onboarding applications retain their legacy `county`/`city` display values while gaining `region_id` and `city_id` foreign keys. Composite constraints prevent a selected city from belonging to a different country or selected region.
+
+The migration backfills country, region and city references from existing profile, organization and onboarding data before adding foreign keys. It seeds Kenya's 47 counties as curated/verified regions, plus the 47 official county-government physical locations (city/urban-area entries) from the Third Schedule of the County Governments Act, marked verified. Other country/region/city selections are created on demand as unverified reference rows (`source=registration_input`); this preserves international registration without treating a user-entered location as verified administrative data. Existing registration selectors remain the source of user-facing country/region/city suggestions in this slice; their provider and legal/data provenance remain part of the Phase 1 legal/privacy review.
+
+The read-only reference endpoints are:
+- `GET /api/v1/locations/countries`
+- `GET /api/v1/locations/countries/:countryCode/regions`
+- `GET /api/v1/locations/regions/:regionId/cities`
+- `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
+
+Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.

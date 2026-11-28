@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
 import { AccessControlModule } from '../access-control/access-control.module';
+import { LocationsModule } from '../locations/locations.module';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationRolePermission } from '../access-control/entities/organization-role-permission.entity';
@@ -30,6 +31,7 @@ import { OrganizationsService } from './organizations.service';
     ]),
     AuthModule,
     AccessControlModule,
+    LocationsModule,
   ],
   controllers: [OrganizationsController, PlatformOrganizationsController, OrganizationOnboardingController],
   providers: [OrganizationsService, OrganizationOnboardingService, OrganizationOnboardingSessionGuard, OrganizationEvidenceStorageService],

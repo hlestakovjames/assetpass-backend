@@ -11,6 +11,7 @@ import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from 
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { OrganizationOnboardingEvidence } from './entities/organization-onboarding-evidence.entity';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
+import { LocationsService } from '../locations/locations.service';
 import { OrganizationEvidenceStorageService } from './organization-evidence-storage.service';
 
 describe('OrganizationOnboardingService', () => {
@@ -92,14 +93,16 @@ describe('OrganizationOnboardingService', () => {
       transaction: jest.fn(async (callback: (value: EntityManager) => unknown) => callback(manager as unknown as EntityManager)),
     };
     const email = { sendOrganizationOnboardingVerificationEmail: jest.fn().mockResolvedValue(undefined), sendOrganizationClaimInvitationEmail: jest.fn().mockResolvedValue(undefined) };
+    const locations = { resolveSelection: jest.fn(async (_manager: unknown, input: { countryCode?: string; countryName?: string; county?: string; city?: string }) => ({ countryCode: input.countryCode ?? 'KE', countryName: input.countryName ?? 'Kenya', regionId: input.county ? 'region-1' : null, cityId: input.city ? 'city-1' : null, county: input.county ?? null, city: input.city ?? null })) };
     const service = new OrganizationOnboardingService(
       dataSource as unknown as DataSource,
       appRepo as never,
       evidenceRepo as never,
       evidenceStorage as unknown as OrganizationEvidenceStorageService,
       email as never,
+      locations as unknown as LocationsService,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
   }
 
   it('submits an organization for review without requiring email verification or creating a personal user account', async () => {

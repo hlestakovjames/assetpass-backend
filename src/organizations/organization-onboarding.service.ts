@@ -15,6 +15,7 @@ import { OrganizationEvidenceStorageService } from './organization-evidence-stor
 import { EmailDeliveryService } from '../auth/email-delivery.service';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
+import { LocationsService } from '../locations/locations.service';
 import { validateOrganizationRegistrationDetails } from './organization-registration-rules';
 import type { ApplicationRegistrationSource } from '../auth/utils/application-registration-source';
 
@@ -50,6 +51,7 @@ export interface OrganizationFirstApplicationInput {
   website?: string;
   description?: string;
   countryCode?: string;
+  countryName?: string;
   county?: string;
   city?: string;
   physicalAddress: string;
@@ -75,6 +77,7 @@ export class OrganizationOnboardingService {
     private readonly evidence: Repository<OrganizationOnboardingEvidence>,
     private readonly evidenceStorage: OrganizationEvidenceStorageService,
     private readonly email: EmailDeliveryService,
+    private readonly locations: LocationsService,
   ) {}
 
   async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource) {
@@ -99,6 +102,18 @@ export class OrganizationOnboardingService {
     const sessionToken = randomBytes(32).toString('base64url');
     const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
     const submitted = await this.dataSource.transaction(async (manager) => {
+      const location = await this.locations.resolveSelection(manager, {
+        countryCode: data.organizationData.countryCode,
+        countryName: input.countryName,
+        county: data.organizationData.county,
+        city: data.organizationData.city,
+      });
+      const resolvedOrganizationData = {
+        ...data.organizationData,
+        countryCode: location.countryCode,
+        county: location.county,
+        city: location.city,
+      };
       const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
       const application: OrganizationOnboardingApplication = await applicationRepo.save({
         representativeFirstName: data.representativeFirstName,
@@ -114,7 +129,10 @@ export class OrganizationOnboardingService {
         marketplaceTermsVersion,
         marketplaceParticipationAcknowledgedAt: marketplaceAcknowledgedAt,
         marketplaceConsentVersion,
-        organizationData: data.organizationData,
+        organizationData: resolvedOrganizationData,
+        countryCode: location.countryCode,
+        regionId: location.regionId,
+        cityId: location.cityId,
         verificationTokenHash: hashToken(verificationToken),
         verificationExpiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
         emailVerifiedAt: null,
@@ -124,7 +142,7 @@ export class OrganizationOnboardingService {
         status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
       });
 
-      const organizationData = data.organizationData;
+      const organizationData = resolvedOrganizationData;
       const organization = await manager.getRepository(Organization).save({
         displayName: organizationData.displayName,
         legalName: organizationData.legalName,
@@ -143,7 +161,9 @@ export class OrganizationOnboardingService {
         contactPhone: organizationData.contactPhone,
         website: organizationData.website,
         description: organizationData.description,
-        countryCode: organizationData.countryCode,
+        countryCode: application.countryCode ?? organizationData.countryCode,
+        regionId: application.regionId,
+        cityId: application.cityId,
         county: organizationData.county,
         city: organizationData.city,
         physicalAddress: organizationData.physicalAddress,
