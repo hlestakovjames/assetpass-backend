@@ -10,6 +10,7 @@ import { Organization, OrganizationStatus } from './entities/organization.entity
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationMembershipEvent, OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
 import { OrganizationsService } from './organizations.service';
+import { LocationsService } from '../locations/locations.service';
 
 describe('OrganizationsService organization authorization and membership history', () => {
   const organizationId = '4f4b2c6d-0a32-4b5c-8f6c-b8e4c7b0a111';
@@ -41,6 +42,7 @@ describe('OrganizationsService organization authorization and membership history
       {} as Repository<OrganizationRolePermission>,
       {} as Repository<Permission>,
       users as unknown as Repository<User>,
+      { resolveSelection: jest.fn() } as unknown as LocationsService,
     );
     return { service, queryBuilder, users, organizations, memberships };
   }
