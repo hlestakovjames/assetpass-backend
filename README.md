@@ -18,7 +18,8 @@ Do not treat every documented domain as an existing module or introduce microser
 - `auth`: registration, login, email verification, access tokens, rotating refresh-token sessions, JWT strategy, CSRF/browser-origin protections, email delivery, password reset/change and session revocation (Phase 1 integration).
 - `platform-governance`: Global Administrator and Central Platform Administrator role hierarchy, plus platform governance/succession foundation. The forward migration preserves existing platform role row IDs, user IDs, grants, assignment/revocation timestamps, governance ownership references, succession history and audit records while mapping legacy role names. The existing Platform Owner becomes the top Global Administrator and retains all registered platform operational permissions. Do not rerun bootstrap or recreate the existing owner account.
 - `access-control`: platform and organisation role/permission persistence, retained organization role-assignment history with one-time revocation and platform permission guard.
-- `organizations`: organisation records, stable memberships, append-only lifecycle history, invitation/rejoin flows, member/role management and tenant-scoped member-history API.
+- `organizations`: organisation records, stable memberships, append-only lifecycle history, invitation/rejoin flows, member/role management, tenant-scoped member-history API and Marketplace participation/representation controls.
+- `auth/application-entitlements.service.ts`: independent App/Marketplace entitlements, effective-dated organisation representative grants and append-only consent attribution (the new consent ledger is in draft PR #31).
 - `assets`: asset parties, registration applications/evidence/records, ownership foundation and asset registration APIs.
 - `audit`: platform audit records.
 - `health`: health endpoint.
@@ -55,7 +56,7 @@ Copy the example environment file and set local values:
 cp .env.example .env
 ```
 
-At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Never commit real credentials or production secrets.
+At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. If `TRUSTED_ORIGINS` contains multiple origins other than `APP_ORIGIN`, set `MARKETPLACE_ORIGIN` to the exact Marketplace origin (also present in `TRUSTED_ORIGINS`) so organisation consent history can reliably attribute which application made the decision. The backend derives this value from the validated browser `Origin`; it does not trust a client-supplied application name. Never commit real credentials or production secrets.
 
 Inspect pending migrations before applying them:
 
@@ -96,6 +97,20 @@ Reset tokens are stored only as SHA-256 hashes. Email reset links carry the one-
 Password recovery does not change account approval, activation, suspension, email verification, membership, workspace or permission state. An account that remains pending, rejected, suspended or deactivated remains subject to the ordinary login eligibility checks.
 
 The additive migration `1795000000000-CreatePasswordRecoveryFoundation` creates `password_reset_tokens` and `password_reset_request_events`. It is merged to `development/architecture-alignment` and passed isolated CI migration validation. It has not been applied to production.
+
+### Organisation Marketplace participation and representation API
+
+The organisation Marketplace participation foundation uses the dedicated `organization.marketplace.manage` permission, assigned to active Organisation Owner and Organisation Administrator roles.
+
+- `GET /api/v1/organizations/:organizationId/marketplace/participation` — returns current organisation Marketplace entitlement, representative grant history, current server-evaluated representative eligibility and shared consent history.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/opt-in` — requires `acknowledgementAccepted: true` and the current `consentVersion`; the backend derives the originating application from the validated browser Origin.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/revoke` — requires a reason; revokes the organisation Marketplace entitlement and all active representative grants without changing App access or organisation membership.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives` — grants an approved, active organisation member effective-dated representation with an authority basis/reference and optional expiry.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives/:grantId/revoke` — revokes a representation grant with a reason.
+
+The draft backend PR #31 adds the append-only `organization_marketplace_consents` table. Each consent event records the actor, organisation, entitlement, trusted-origin-derived application, exact authorising membership/role, versioned notice snapshot, action and timestamp; opt-out events also record the reason. A composite foreign key binds the authorising membership to the actor and organisation. Consent events and entitlement changes are transactional. The database rejects UPDATE/DELETE of consent history.
+
+Representative grants do not confer seller, listing, ownership, disposal, transaction-signing or custody authority. Each consequential asset/Marketplace action must perform its own authorization check. App and Marketplace read the same server-side consent history but retain separate host-only sessions; no cross-origin token transfer is involved.
 
 ### Membership lifecycle and role history API
 
