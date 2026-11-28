@@ -1,7 +1,8 @@
-import { Body, Controller, ForbiddenException, Get, Header, HttpCode, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ConfigService, ForbiddenException, Get, Header, HttpCode, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { BrowserOriginGuard } from '../auth/guards/browser-origin.guard';
+import { resolveApplicationRegistrationSource } from '../auth/utils/application-registration-source';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OrganizationOnboardingSessionGuard } from './guards/organization-onboarding-session.guard';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
@@ -12,13 +13,25 @@ type OnboardingSessionRequest = Request & { organizationOnboarding: { sessionId:
 
 @Controller('organizations/onboarding')
 export class OrganizationOnboardingController {
-  constructor(private readonly service: OrganizationOnboardingService) {}
+  constructor(
+    private readonly service: OrganizationOnboardingService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Post('applications')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(BrowserOriginGuard)
-  submit(@Body() body: OrganizationFirstApplicationInput) {
-    return this.service.submit(body);
+  submit(@Body() body: OrganizationFirstApplicationInput, @Req() request: Request) {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',').map((origin) => origin.trim()).filter(Boolean);
+    const sourceApplication = resolveApplicationRegistrationSource(
+      request.headers.origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
+    );
+    return this.service.submit(body, sourceApplication);
   }
 
   @Post('resend-verification')
