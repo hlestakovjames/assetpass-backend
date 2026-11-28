@@ -785,18 +785,3 @@ function optionalProfileText(value: unknown, maximumLength: number): string | nu
   }
   return value.trim() || null;
 }
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-}
-
-function parseDate(value: unknown, field: string): Date | null {
-  if (value === undefined || value === null || value === '') return null;
-  if (typeof value !== 'string') {
-    throw new BadRequestException(`${field} must be an ISO date string.`);
-  }
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) {
-    throw new BadRequestException(`${field} must be a valid ISO date string.`);
-  }
-  return date;
-}
