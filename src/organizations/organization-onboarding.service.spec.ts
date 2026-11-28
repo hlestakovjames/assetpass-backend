@@ -349,7 +349,7 @@ describe('OrganizationOnboardingService', () => {
     });
     expect(result).toMatchObject({ evidenceId: expect.any(String), uploadUrl: 'https://storage.example/upload', method: 'PUT' });
     expect(evidenceStorage.createPresignedUpload).toHaveBeenCalledWith(
-      expect.stringMatching(/^organization-onboarding\\/application-1\\//),
+      expect.stringContaining('organization-onboarding/application-1/'),
       'application/pdf', 2048, expect.objectContaining({ applicationId: 'application-1', evidenceType: 'registration_certificate' }),
     );
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
