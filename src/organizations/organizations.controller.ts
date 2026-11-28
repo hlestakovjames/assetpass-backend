@@ -75,6 +75,17 @@ export class OrganizationsController {
   }
 
 
+  @Get(':organizationId/marketplace/participation')
+  getMarketplaceParticipation(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.applicationEntitlements.getOrganizationMarketplaceParticipation(
+      request.user.id,
+      organizationId,
+    );
+  }
+
   @Get(':organizationId/application-entitlements')
   getApplicationEntitlements(
     @Req() request: AuthenticatedRequest,
@@ -91,10 +102,13 @@ export class OrganizationsController {
   optInMarketplace(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
+    @Body() body: { acknowledgementAccepted?: unknown; consentVersion?: unknown },
   ) {
     return this.applicationEntitlements.optInOrganizationMarketplace(
       request.user.id,
       organizationId,
+      body?.acknowledgementAccepted,
+      body?.consentVersion,
     );
   }
 
