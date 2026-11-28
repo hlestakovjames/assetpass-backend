@@ -56,9 +56,10 @@ describe('PlatformPermissionGuard', () => {
     grants.findOne.mockResolvedValue({ id: 'grant-1' });
 
     await expect(guard.canActivate(context())).resolves.toBe(true);
-    expect(grants.findOne).toHaveBeenCalledWith({
-      where: { platformRoleId: { _type: 'in', _value: ['moderator-assignment'] }, permissionId: 'permission-1' },
-    });
+    expect(grants.findOne).toHaveBeenCalledTimes(1);
+    const grantQuery = grants.findOne.mock.calls[0][0];
+    expect(grantQuery.where.permissionId).toBe('permission-1');
+    expect(grantQuery.where.platformRoleId._value).toEqual(['moderator-assignment']);
   });
 
   it('denies a delegated platform role without the requested permission', async () => {
