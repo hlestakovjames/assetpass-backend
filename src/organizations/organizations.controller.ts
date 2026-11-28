@@ -102,13 +102,14 @@ export class OrganizationsController {
   optInMarketplace(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
-    @Body() body: { acknowledgementAccepted?: unknown; consentVersion?: unknown },
+    @Body() body: { acknowledgementAccepted?: unknown; consentVersion?: unknown; sourceApplication?: unknown },
   ) {
     return this.applicationEntitlements.optInOrganizationMarketplace(
       request.user.id,
       organizationId,
       body?.acknowledgementAccepted,
       body?.consentVersion,
+      body?.sourceApplication,
     );
   }
 
@@ -117,12 +118,13 @@ export class OrganizationsController {
   revokeMarketplace(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
-    @Body() body: { reason?: unknown },
+    @Body() body: { reason?: unknown; sourceApplication?: unknown },
   ) {
     return this.applicationEntitlements.revokeOrganizationMarketplace(
       request.user.id,
       organizationId,
       body?.reason,
+      body?.sourceApplication,
     );
   }
 
