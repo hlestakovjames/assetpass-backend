@@ -153,7 +153,7 @@ export class CreateGeographicReferenceData1795500000000 implements MigrationInte
         ('Kwale','Kwale'),('Laikipia','Rumuruti'),('Lamu','Lamu'),
         ('Machakos','Machakos'),('Makueni','Wote'),('Mandera','Mandera'),
         ('Marsabit','Marsabit'),('Meru','Meru'),('Migori','Migori'),
-        ('Mombasa','Mombasa'),('Murang''a','Murang''a'),('Nairobi City','Nairobi'),
+        ('Mombasa','Mombasa'),('Murang''a','Murang''a'),('Nairobi','Nairobi'),
         ('Nakuru','Nakuru'),('Nandi','Kapsabet'),('Narok','Narok'),
         ('Nyamira','Nyamira'),('Nyandarua','Ol Kalou'),('Nyeri','Nyeri'),
         ('Samburu','Maralal'),('Siaya','Siaya'),('Taita-Taveta','Mwatate'),
