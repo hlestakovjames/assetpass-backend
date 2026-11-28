@@ -57,15 +57,28 @@ export class LocationsService {
 
     let cityId: string | null = null;
     if (city) {
-      const rows = await manager.query(
+      const normalizedCity = normalizeName(city);
+      const inserted = await manager.query(
         `INSERT INTO cities
            (country_code, region_id, name, normalized_name, source)
          VALUES ($1, $2, $3, $4, 'registration_input')
-         ON CONFLICT DO UPDATE SET updated_at = NOW()
+         ON CONFLICT DO NOTHING
          RETURNING id`,
-        [countryCode, regionId, city, normalizeName(city)],
+        [countryCode, regionId, city, normalizedCity],
       ) as Array<{ id: string }>;
-      cityId = rows[0]?.id ?? null;
+      if (inserted[0]?.id) {
+        cityId = inserted[0].id;
+      } else {
+        const existingCity = await manager.query(
+          `SELECT id FROM cities
+           WHERE country_code = $1
+             AND region_id IS NOT DISTINCT FROM $2::uuid
+             AND normalized_name = $3
+           LIMIT 1`,
+          [countryCode, regionId, normalizedCity],
+        ) as Array<{ id: string }>;
+        cityId = existingCity[0]?.id ?? null;
+      }
     }
 
     return { countryCode, countryName, regionId, cityId, county, city };
