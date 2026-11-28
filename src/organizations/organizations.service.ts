@@ -23,7 +23,7 @@ export interface RegisterOrganizationInput {
 
 export interface InviteOrganizationMemberInput {
   email: string;
-  roleKey: 'organization_admin' | 'asset_manager' | 'organization_member';
+  roleKey: 'asset_manager' | 'department_manager' | 'technician' | 'asset_custodian' | 'auditor' | 'organization_admin' | 'organization_member';
 }
 
 @Injectable()
@@ -174,7 +174,7 @@ export class OrganizationsService {
 
   async inviteMember(actorUserId: string, organizationId: string, input: InviteOrganizationMemberInput) {
     await this.assertPermission(actorUserId, organizationId, 'organization.members.manage');
-    if (!input || typeof input.email !== 'string' || !['organization_admin', 'asset_manager', 'organization_member'].includes(input.roleKey)) {
+    if (!input || typeof input.email !== 'string' || !['asset_manager', 'department_manager', 'technician', 'asset_custodian', 'auditor', 'organization_admin', 'organization_member'].includes(input.roleKey)) {
       throw new BadRequestException('Provide a valid user email and organization role.');
     }
     const email = input.email.trim().toLowerCase();
@@ -399,7 +399,7 @@ export class OrganizationsService {
   }
 
   async changeMemberRole(actorUserId: string, organizationId: string, membershipId: string, roleKey: string) {
-    if (!['organization_admin', 'asset_manager', 'organization_member'].includes(roleKey)) {
+    if (!['asset_manager', 'department_manager', 'technician', 'asset_custodian', 'auditor', 'organization_admin', 'organization_member'].includes(roleKey)) {
       throw new BadRequestException('The selected role cannot be assigned through member management.');
     }
     return this.dataSource.transaction(async (manager) => {
