@@ -12,12 +12,17 @@ export class CreateOrganizationMarketplaceConsentHistory1795600000000
         "organization_id" uuid NOT NULL REFERENCES "organizations"("id") ON DELETE RESTRICT,
         "actor_user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE RESTRICT,
         "entitlement_id" uuid NOT NULL REFERENCES "organization_application_entitlements"("id") ON DELETE RESTRICT,
+        "source_application" varchar(30) NOT NULL,
+        "authority_membership_id" uuid NOT NULL REFERENCES "organization_memberships"("id") ON DELETE RESTRICT,
+        "authority_role_key" varchar(80) NOT NULL,
         "action" varchar(20) NOT NULL,
         "consent_version" varchar(40),
         "acknowledgement_accepted" boolean NOT NULL,
         "acknowledgement_text" text,
         "reason" text,
         "created_at" timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT "CHK_organization_marketplace_consent_source"
+          CHECK ("source_application" IN ('assetpass_app', 'marketplace')),
         CONSTRAINT "CHK_organization_marketplace_consent_action"
           CHECK (
             ("action" = 'opted_in'
