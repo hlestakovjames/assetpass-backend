@@ -160,9 +160,10 @@ export class RegistrationService {
           preferredContactMethod: input.preferredContactMethod === 'phone' ? 'phone' : 'email',
         }));
 
+        const coreConsentVersion = sourceApplication === 'marketplace' ? '2026-11-28' : '2026-11-09';
         const consents = [
-          { userId: created.id, consentType: 'terms_of_service', version: '2026-11-09', acceptedAt: now, source: sourceApplication },
-          { userId: created.id, consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: now, source: sourceApplication },
+          { userId: created.id, consentType: 'terms_of_service', version: coreConsentVersion, acceptedAt: now, source: sourceApplication },
+          { userId: created.id, consentType: 'privacy_notice', version: coreConsentVersion, acceptedAt: now, source: sourceApplication },
         ];
         if (sourceApplication === 'marketplace') {
           consents.push(
@@ -257,7 +258,7 @@ export class RegistrationService {
             emailVerificationRequiredForLogin: false,
             termsAccepted: true,
             privacyNoticeAccepted: true,
-            consentVersion: '2026-11-09',
+            consentVersion: coreConsentVersion,
             sourceApplication,
             marketplaceParticipationAccepted: sourceApplication === 'marketplace',
           },
