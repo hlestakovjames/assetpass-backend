@@ -163,6 +163,7 @@ describe('OrganizationOnboardingService', () => {
       registrationRelationship: 'Director',
       authorityConfirmation: 'yes',
       privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
       marketplaceParticipationAccepted: true,
       organizationDisplayName: 'Example Foundation',
       organizationType: 'NGO',
@@ -178,10 +179,34 @@ describe('OrganizationOnboardingService', () => {
     );
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       sourceApplication: 'marketplace',
+      marketplaceTermsAcceptedAt: expect.any(Date),
+      marketplaceTermsVersion: '2026-11-28.v1',
       marketplaceParticipationAcknowledgedAt: expect.any(Date),
       marketplaceConsentVersion: '2026-11-28.v1',
     }));
     expect(result.organizationId).toBe('organization-1');
+  });
+
+  it('rejects Marketplace organisation applications without accepting Marketplace terms', async () => {
+    const { service, dataSource } = setup();
+    await expect(service.submit({
+      representativeFirstName: 'Amina',
+      representativeLastName: 'Director',
+      representativeEmail: 'amina@example.org',
+      representativePosition: 'Director',
+      registrationRelationship: 'Director',
+      authorityConfirmation: 'yes',
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: false,
+      marketplaceParticipationAccepted: true,
+      organizationDisplayName: 'Example Foundation',
+      organizationType: 'NGO',
+      registrationStatus: 'not_registered',
+      contactEmail: 'info@example.org',
+      contactPhone: '+254700000000',
+      physicalAddress: 'Nairobi, Kenya',
+    }, 'marketplace')).rejects.toThrow('Accept the Marketplace terms of service');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
   it('rejects Marketplace organisation applications without explicit participation acceptance', async () => {
@@ -194,6 +219,7 @@ describe('OrganizationOnboardingService', () => {
       registrationRelationship: 'Director',
       authorityConfirmation: 'yes',
       privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
       marketplaceParticipationAccepted: false,
       organizationDisplayName: 'Example Foundation',
       organizationType: 'NGO',
