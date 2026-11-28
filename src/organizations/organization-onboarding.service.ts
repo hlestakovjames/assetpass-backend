@@ -69,9 +69,13 @@ export class OrganizationOnboardingService {
       const duplicate = await this.dataSource.getRepository(Organization).findOneBy({ registrationNumber });
       if (duplicate) throw new ConflictException('An organisation with this registration number already exists.');
     }
-    const token = randomBytes(32).toString('base64url');
-    const application = await this.dataSource.transaction(async (manager) => {
-      const record = await manager.getRepository(OrganizationOnboardingApplication).save({
+
+    const verificationToken = randomBytes(32).toString('base64url');
+    const sessionToken = randomBytes(32).toString('base64url');
+    const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
+    const submitted = await this.dataSource.transaction(async (manager) => {
+      const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
+      const application = await applicationRepo.save({
         representativeFirstName: data.representativeFirstName,
         representativeLastName: data.representativeLastName,
         representativeEmail: data.representativeEmail,
@@ -81,35 +85,111 @@ export class OrganizationOnboardingService {
         privacyNoticeAcknowledgedAt: new Date(),
         privacyNoticeVersion: '2026-11-09',
         organizationData: data.organizationData,
-        verificationTokenHash: hashToken(token),
+        verificationTokenHash: hashToken(verificationToken),
         verificationExpiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
         emailVerifiedAt: null,
         organizationId: null,
         claimedByUserId: null,
         claimedAt: null,
-        status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
+        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      });
+
+      const organizationData = data.organizationData;
+      const organization = await manager.getRepository(Organization).save({
+        displayName: organizationData.displayName,
+        legalName: organizationData.legalName,
+        category: organizationData.industrySector || organizationData.organizationType,
+        organizationType: organizationData.organizationType,
+        primaryContactPosition: application.representativePosition,
+        registrationContactRelationship: application.registrationRelationship,
+        authorityConfirmedAt: application.authorityConfirmedAt,
+        industrySector: organizationData.industrySector,
+        legalStructure: organizationData.legalStructure,
+        registrationNumber: organizationData.registrationNumber,
+        registrationAuthority: organizationData.registrationAuthority,
+        registrationDate: organizationData.registrationDate,
+        contactEmail: organizationData.contactEmail,
+        alternativeEmail: organizationData.alternativeEmail,
+        contactPhone: organizationData.contactPhone,
+        website: organizationData.website,
+        description: organizationData.description,
+        countryCode: organizationData.countryCode,
+        county: organizationData.county,
+        city: organizationData.city,
+        physicalAddress: organizationData.physicalAddress,
+        postalAddress: organizationData.postalAddress,
+        postalCode: organizationData.postalCode,
+        taxIdentifier: organizationData.taxIdentifier,
+        status: OrganizationStatus.PENDING_REVIEW,
+        createdByUserId: null,
+      } as Partial<Organization>);
+
+      await manager.query(
+        `INSERT INTO organization_application_entitlements
+           (organization_id, application_key, grant_source)
+         VALUES ($1, 'assetpass_app', 'organization_first_onboarding')`,
+        [organization.id],
+      );
+
+      application.organizationId = organization.id;
+      await applicationRepo.save(application);
+
+      const onboardingSession = await manager.getRepository(OrganizationOnboardingSession).save({
+        applicationId: application.id,
+        tokenHash: hashToken(sessionToken),
+        scopes: ['application.read'],
+        lastSeenAt: new Date(),
+        expiresAt: sessionExpiresAt,
+        revokedAt: null,
       });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId: null,
         action: 'organization.onboarding.application.submitted',
         entityType: 'organization_onboarding_application',
-        entityId: record.id,
+        entityId: application.id,
         outcome: 'success',
         reason: null,
-        metadata: { representativeEmail: data.representativeEmail, status: record.status },
+        metadata: {
+          representativeEmail: data.representativeEmail,
+          status: application.status,
+          emailVerificationRequiredForSubmission: false,
+          organizationId: organization.id,
+        },
       });
-      return record;
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.session.issued',
+        entityType: 'organization_onboarding_session',
+        entityId: onboardingSession.id,
+        outcome: 'success',
+        reason: null,
+        metadata: { applicationId: application.id, scopes: ['application.read'], expiresAt: sessionExpiresAt },
+      });
+      return { application, organization };
     });
 
-    await this.email.sendOrganizationOnboardingVerificationEmail(
-      application.representativeEmail,
-      application.representativeFirstName,
-      token,
-    );
+    let verificationEmailSent = false;
+    try {
+      await this.email.sendOrganizationOnboardingVerificationEmail(
+        submitted.application.representativeEmail,
+        submitted.application.representativeFirstName,
+        verificationToken,
+      );
+      verificationEmailSent = true;
+    } catch {
+      // Email verification is encouraged, not a prerequisite for review submission.
+    }
+
     return {
-      applicationId: application.id,
-      status: application.status,
-      message: 'Your organisation application has been received. Verify the representative email address to submit it for platform review.',
+      applicationId: submitted.application.id,
+      organizationId: submitted.organization.id,
+      status: submitted.application.status,
+      onboardingSessionToken: sessionToken,
+      onboardingSessionExpiresAt: sessionExpiresAt,
+      verificationEmailSent,
+      message: verificationEmailSent
+        ? 'Your organisation application has been submitted for Platform Administration review. We have also sent an optional email verification link.'
+        : 'Your organisation application has been submitted for Platform Administration review. Email verification is optional and does not block the review process.',
     };
   }
 
