@@ -86,7 +86,7 @@ export class LocationsService {
 
   async listCountries() {
     return this.dataSource.query(
-      `SELECT code, name FROM countries ORDER BY name ASC`,
+      `SELECT code, name FROM countries WHERE is_verified = TRUE ORDER BY name ASC`,
     ) as Promise<Array<{ code: string; name: string }>>;
   }
 
@@ -95,7 +95,7 @@ export class LocationsService {
     return this.dataSource.query(
       `SELECT id, country_code AS "countryCode", name, region_type AS "regionType", is_verified AS "isVerified"
        FROM administrative_regions
-       WHERE country_code = $1
+       WHERE country_code = $1 AND is_verified = TRUE
        ORDER BY name ASC`,
       [countryCode],
     ) as Promise<Array<{ id: string; countryCode: string; name: string; regionType: string; isVerified: boolean }>>;
@@ -108,7 +108,7 @@ export class LocationsService {
     return this.dataSource.query(
       `SELECT id, region_id AS "regionId", name, is_verified AS "isVerified"
        FROM cities
-       WHERE region_id = $1
+       WHERE region_id = $1 AND is_verified = TRUE
        ORDER BY name ASC`,
       [regionId],
     ) as Promise<Array<{ id: string; regionId: string; name: string; isVerified: boolean }>>;
@@ -119,7 +119,7 @@ export class LocationsService {
     return this.dataSource.query(
       `SELECT id, region_id AS "regionId", name, is_verified AS "isVerified"
        FROM cities
-       WHERE country_code = $1 AND region_id IS NULL
+       WHERE country_code = $1 AND region_id IS NULL AND is_verified = TRUE
        ORDER BY name ASC`,
       [countryCode],
     );
