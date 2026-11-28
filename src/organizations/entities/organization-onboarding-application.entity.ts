@@ -25,6 +25,8 @@ export class OrganizationOnboardingApplication {
   @Column({ name: 'verification_expires_at', type: 'timestamptz' }) verificationExpiresAt: Date;
   @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true }) emailVerifiedAt: Date | null;
   @Column({ name: 'source_application', type: 'varchar', length: 40, default: 'assetpass_app' }) sourceApplication: 'assetpass_app' | 'marketplace';
+  @Column({ name: 'marketplace_terms_accepted_at', type: 'timestamptz', nullable: true }) marketplaceTermsAcceptedAt: Date | null;
+  @Column({ name: 'marketplace_terms_version', type: 'varchar', length: 40, nullable: true }) marketplaceTermsVersion: string | null;
   @Column({ name: 'marketplace_participation_acknowledged_at', type: 'timestamptz', nullable: true }) marketplaceParticipationAcknowledgedAt: Date | null;
   @Column({ name: 'marketplace_consent_version', type: 'varchar', length: 40, nullable: true }) marketplaceConsentVersion: string | null;
   @Column({ name: 'organization_id', type: 'uuid', nullable: true }) organizationId: string | null;
