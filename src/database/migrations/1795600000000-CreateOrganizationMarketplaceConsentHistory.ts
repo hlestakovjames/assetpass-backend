@@ -13,7 +13,7 @@ export class CreateOrganizationMarketplaceConsentHistory1795600000000
         "actor_user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE RESTRICT,
         "entitlement_id" uuid NOT NULL REFERENCES "organization_application_entitlements"("id") ON DELETE RESTRICT,
         "source_application" varchar(30) NOT NULL,
-        "authority_membership_id" uuid NOT NULL REFERENCES "organization_memberships"("id") ON DELETE RESTRICT,
+        "authority_membership_id" uuid NOT NULL,
         "authority_role_key" varchar(80) NOT NULL,
         "action" varchar(20) NOT NULL,
         "consent_version" varchar(40),
@@ -21,6 +21,10 @@ export class CreateOrganizationMarketplaceConsentHistory1795600000000
         "acknowledgement_text" text,
         "reason" text,
         "created_at" timestamptz NOT NULL DEFAULT now(),
+        CONSTRAINT "FK_organization_marketplace_consent_authority"
+          FOREIGN KEY ("authority_membership_id", "organization_id", "actor_user_id")
+          REFERENCES "organization_memberships"("id", "organization_id", "user_id")
+          ON DELETE RESTRICT,
         CONSTRAINT "CHK_organization_marketplace_consent_source"
           CHECK ("source_application" IN ('assetpass_app', 'marketplace')),
         CONSTRAINT "CHK_organization_marketplace_consent_action"
