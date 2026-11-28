@@ -494,7 +494,7 @@ export class OrganizationOnboardingService {
     });
     return { evidenceId: saved.id, uploadStatus: saved.uploadStatus, uploadedAt: saved.uploadedAt, alreadyCompleted: false };
   }
-  async createEvidenceDownloadUrl(organizationId: string, evidenceId: string) {
+  async createEvidenceDownloadUrl(organizationId: string, evidenceId: string, reviewerUserId: string) {
     const applications = await this.applications.find({
       where: { organizationId },
       order: { createdAt: 'DESC' },
@@ -508,7 +508,7 @@ export class OrganizationOnboardingService {
     }
     const download = this.evidenceStorage.createPresignedDownload(record.objectKey, record.contentType, record.originalFileName);
     await this.dataSource.getRepository(PlatformAuditLog).save({
-      actorUserId: null,
+      actorUserId: reviewerUserId,
       action: 'organization.onboarding.evidence.review_download_url_issued',
       entityType: 'organization_onboarding_evidence',
       entityId: record.id,
@@ -536,45 +536,51 @@ export class OrganizationOnboardingService {
     });
     const application = applications[0];
     if (!application) throw new NotFoundException('Organisation onboarding application not found.');
-    const record = await this.evidence.findOneBy({ id: evidenceId, applicationId: application.id });
-    if (!record) throw new NotFoundException('Organisation evidence record not found.');
-    if (record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
-      throw new ConflictException('Evidence must be uploaded and verified before it can be reviewed.');
-    }
-    if (record.reviewStatus !== OrganizationOnboardingEvidenceReviewStatus.PENDING_REVIEW) {
-      throw new ConflictException('This evidence item has already been reviewed. Upload a new file for a further review.');
-    }
     const note = typeof noteInput === 'string' ? noteInput.trim() : '';
     if (note.length > 2000 || (decision === 'rejected' && !note)) {
       throw new BadRequestException('A rejection reason is required and must not exceed 2,000 characters.');
     }
-    record.reviewStatus = decision === 'accepted'
-      ? OrganizationOnboardingEvidenceReviewStatus.ACCEPTED
-      : OrganizationOnboardingEvidenceReviewStatus.REJECTED;
-    record.reviewedAt = new Date();
-    record.reviewedByUserId = reviewerUserId;
-    record.reviewerNotes = note || null;
-    const saved = await this.evidence.save(record);
-    await this.dataSource.getRepository(PlatformAuditLog).save({
-      actorUserId: reviewerUserId,
-      action: `organization.onboarding.evidence.${decision}`,
-      entityType: 'organization_onboarding_evidence',
-      entityId: saved.id,
-      outcome: 'success',
-      reason: note || null,
-      metadata: { organizationId, applicationId: application.id, evidenceType: saved.evidenceType },
-    });
-    return {
-      id: saved.id,
-      evidenceType: saved.evidenceType,
-      originalFileName: saved.originalFileName,
-      uploadStatus: saved.uploadStatus,
-      reviewStatus: saved.reviewStatus,
-      reviewedAt: saved.reviewedAt,
-      reviewerNotes: saved.reviewerNotes,
-    };
-  }
 
+    return this.dataSource.transaction(async (manager) => {
+      const repository = manager.getRepository(OrganizationOnboardingEvidence);
+      const record = await repository.findOne({
+        where: { id: evidenceId, applicationId: application.id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!record) throw new NotFoundException('Organisation evidence record not found.');
+      if (record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
+        throw new ConflictException('Evidence must be uploaded and verified before it can be reviewed.');
+      }
+      if (record.reviewStatus !== OrganizationOnboardingEvidenceReviewStatus.PENDING_REVIEW) {
+        throw new ConflictException('This evidence item has already been reviewed. Upload a new file for a further review.');
+      }
+      record.reviewStatus = decision === 'accepted'
+        ? OrganizationOnboardingEvidenceReviewStatus.ACCEPTED
+        : OrganizationOnboardingEvidenceReviewStatus.REJECTED;
+      record.reviewedAt = new Date();
+      record.reviewedByUserId = reviewerUserId;
+      record.reviewerNotes = note || null;
+      const saved = await repository.save(record);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: reviewerUserId,
+        action: `organization.onboarding.evidence.${decision}`,
+        entityType: 'organization_onboarding_evidence',
+        entityId: saved.id,
+        outcome: 'success',
+        reason: note || null,
+        metadata: { organizationId, applicationId: application.id, evidenceType: saved.evidenceType },
+      });
+      return {
+        id: saved.id,
+        evidenceType: saved.evidenceType,
+        originalFileName: saved.originalFileName,
+        uploadStatus: saved.uploadStatus,
+        reviewStatus: saved.reviewStatus,
+        reviewedAt: saved.reviewedAt,
+        reviewerNotes: saved.reviewerNotes,
+      };
+    });
+  }
   async assertRequiredEvidenceAccepted(organizationId: string): Promise<void> {
     const applications = await this.applications.find({
       where: { organizationId },
