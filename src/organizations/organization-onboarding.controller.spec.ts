@@ -11,7 +11,7 @@ describe('OrganizationOnboardingController evidence scope', () => {
 
   it('allows evidence uploads only when the onboarding session has the upload scope', async () => {
     const service = { createEvidenceUpload: jest.fn().mockResolvedValue({ evidenceId: 'evidence-1' }) };
-    const controller = new OrganizationOnboardingController(service as never);
+    const controller = new OrganizationOnboardingController(service as never, {} as never);
     const request = {
       organizationOnboarding: {
         sessionId: 'session-1',
@@ -25,7 +25,7 @@ describe('OrganizationOnboardingController evidence scope', () => {
 
   it('rejects read-only onboarding sessions from requesting evidence upload URLs', async () => {
     const service = { createEvidenceUpload: jest.fn() };
-    const controller = new OrganizationOnboardingController(service as never);
+    const controller = new OrganizationOnboardingController(service as never, {} as never);
     const request = {
       organizationOnboarding: {
         sessionId: 'session-1',
