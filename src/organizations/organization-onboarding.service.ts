@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
@@ -10,6 +10,8 @@ import { Organization, OrganizationStatus } from './entities/organization.entity
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
+import { OrganizationOnboardingEvidence, OrganizationOnboardingEvidenceReviewStatus, OrganizationOnboardingEvidenceType, OrganizationOnboardingEvidenceUploadStatus } from './entities/organization-onboarding-evidence.entity';
+import { OrganizationEvidenceStorageService } from './organization-evidence-storage.service';
 import { EmailDeliveryService } from '../auth/email-delivery.service';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
@@ -53,12 +55,22 @@ export interface OrganizationFirstApplicationInput {
   taxIdentifier?: string;
 }
 
+export interface CreateOrganizationEvidenceUploadInput {
+  evidenceType: string;
+  originalFileName: string;
+  contentType: string;
+  fileSizeBytes: number;
+}
+
 @Injectable()
 export class OrganizationOnboardingService {
   constructor(
     private readonly dataSource: DataSource,
     @InjectRepository(OrganizationOnboardingApplication)
     private readonly applications: Repository<OrganizationOnboardingApplication>,
+    @InjectRepository(OrganizationOnboardingEvidence)
+    private readonly evidence: Repository<OrganizationOnboardingEvidence>,
+    private readonly evidenceStorage: OrganizationEvidenceStorageService,
     private readonly email: EmailDeliveryService,
   ) {}
 
@@ -137,7 +149,7 @@ export class OrganizationOnboardingService {
       const onboardingSession = await manager.getRepository(OrganizationOnboardingSession).save({
         applicationId: application.id,
         tokenHash: hashToken(sessionToken),
-        scopes: ['application.read'],
+        scopes: ['application.read', 'application.evidence.upload'],
         lastSeenAt: new Date(),
         expiresAt: sessionExpiresAt,
         revokedAt: null,
@@ -163,7 +175,7 @@ export class OrganizationOnboardingService {
         entityId: onboardingSession.id,
         outcome: 'success',
         reason: null,
-        metadata: { applicationId: application.id, scopes: ['application.read'], expiresAt: sessionExpiresAt },
+        metadata: { applicationId: application.id, scopes: ['application.read', 'application.evidence.upload'], expiresAt: sessionExpiresAt },
       });
       return { application, organization };
     });
@@ -297,7 +309,7 @@ export class OrganizationOnboardingService {
       const onboardingSession = await sessionRepo.save(sessionRepo.create({
         applicationId: application.id,
         tokenHash: hashToken(sessionToken),
-        scopes: ['application.read'],
+        scopes: ['application.read', 'application.evidence.upload'],
         lastSeenAt: new Date(),
         expiresAt: sessionExpiresAt,
         revokedAt: null,
@@ -309,7 +321,7 @@ export class OrganizationOnboardingService {
         entityId: onboardingSession.id,
         outcome: 'success',
         reason: null,
-        metadata: { applicationId: application.id, scopes: ['application.read'], expiresAt: sessionExpiresAt },
+        metadata: { applicationId: application.id, scopes: ['application.read', 'application.evidence.upload'], expiresAt: sessionExpiresAt },
       });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId: null,
@@ -339,6 +351,7 @@ export class OrganizationOnboardingService {
     const organization = application.organizationId
       ? await this.dataSource.getRepository(Organization).findOneBy({ id: application.organizationId })
       : null;
+    const evidence = await this.evidence.find({ where: { applicationId }, order: { createdAt: 'ASC' } });
     return {
       applicationId: application.id,
       status: application.status,
@@ -354,9 +367,133 @@ export class OrganizationOnboardingService {
       } : null,
       submittedAt: application.createdAt,
       updatedAt: application.updatedAt,
+      requiredEvidenceTypes: requiredOrganizationEvidenceTypes(application.organizationData),
+      evidence: evidence.map((item) => ({
+        id: item.id,
+        evidenceType: item.evidenceType,
+        originalFileName: item.originalFileName,
+        contentType: item.contentType,
+        fileSizeBytes: item.fileSizeBytes,
+        uploadStatus: item.uploadStatus,
+        reviewStatus: item.reviewStatus,
+        uploadedAt: item.uploadedAt,
+        reviewedAt: item.reviewedAt,
+      })),
     };
   }
 
+  async createEvidenceUpload(applicationId: string, input: CreateOrganizationEvidenceUploadInput) {
+    const application = await this.applications.findOneBy({ id: applicationId });
+    if (!application || !application.organizationId) throw new NotFoundException('Organisation onboarding application not found.');
+    if (![OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION].includes(application.status)) {
+      throw new ConflictException('Evidence can only be uploaded for a pending organisation application.');
+    }
+    if (!Object.values(OrganizationOnboardingEvidenceType).includes(input?.evidenceType as OrganizationOnboardingEvidenceType)) {
+      throw new BadRequestException('Select a supported organisation evidence type.');
+    }
+    const originalFileName = sanitizeEvidenceFileName(input?.originalFileName);
+    const contentType = typeof input?.contentType === 'string' ? input.contentType.trim().toLowerCase() : '';
+    const fileSizeBytes = Number(input?.fileSizeBytes);
+    const allowedContentTypes = new Set(['application/pdf', 'image/jpeg', 'image/png']);
+    if (!originalFileName || originalFileName.length > 255) throw new BadRequestException('Enter a valid evidence file name.');
+    if (!allowedContentTypes.has(contentType)) throw new BadRequestException('Evidence files must be PDF, JPEG or PNG.');
+    if (!Number.isInteger(fileSizeBytes) || fileSizeBytes < 1 || fileSizeBytes > 10 * 1024 * 1024) {
+      throw new BadRequestException('Evidence files must be between 1 byte and 10 MB.');
+    }
+
+    const extension = originalFileName.toLowerCase().split('.').pop() ?? '';
+    const extensionMatchesContentType =
+      (contentType === 'application/pdf' && extension === 'pdf') ||
+      (contentType === 'image/jpeg' && ['jpg', 'jpeg'].includes(extension)) ||
+      (contentType === 'image/png' && extension === 'png');
+    if (!extensionMatchesContentType) throw new BadRequestException('The evidence file extension must match its selected file type.');
+    if (await this.evidence.count({ where: { applicationId } }) >= 20) {
+      throw new BadRequestException('An organisation application can contain at most 20 evidence files.');
+    }
+    const evidenceId = randomUUID();
+    const objectKey = `organization-onboarding/${applicationId}/${evidenceId}`;
+    const evidenceType = input.evidenceType as OrganizationOnboardingEvidenceType;
+    const upload = this.evidenceStorage.createPresignedUpload(objectKey, contentType, fileSizeBytes, {
+      applicationId, evidenceId, evidenceType,
+    });
+    const record = await this.evidence.save(this.evidence.create({
+      id: evidenceId,
+      applicationId,
+      evidenceType,
+      originalFileName,
+      contentType,
+      fileSizeBytes,
+      objectKey,
+      uploadStatus: OrganizationOnboardingEvidenceUploadStatus.PENDING_UPLOAD,
+      reviewStatus: OrganizationOnboardingEvidenceReviewStatus.PENDING_REVIEW,
+      uploadedAt: null,
+      reviewedAt: null,
+      reviewedByUserId: null,
+      reviewerNotes: null,
+    }));
+    await this.dataSource.getRepository(PlatformAuditLog).save({
+      actorUserId: null,
+      action: 'organization.onboarding.evidence.upload_url_issued',
+      entityType: 'organization_onboarding_evidence',
+      entityId: record.id,
+      outcome: 'success',
+      reason: null,
+      metadata: { applicationId, evidenceType, contentType, fileSizeBytes, expiresAt: upload.expiresAt },
+    });
+    return {
+      evidenceId: record.id,
+      uploadUrl: upload.uploadUrl,
+      method: upload.method,
+      headers: upload.headers,
+      expiresAt: upload.expiresAt,
+      maximumFileSizeBytes: 10 * 1024 * 1024,
+    };
+  }
+
+  async completeEvidenceUpload(applicationId: string, evidenceId: string) {
+    const record = await this.evidence.findOneBy({ id: evidenceId, applicationId });
+    if (!record) throw new NotFoundException('Organisation evidence record not found.');
+    if (record.uploadStatus === OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
+      return { evidenceId: record.id, uploadStatus: record.uploadStatus, uploadedAt: record.uploadedAt, alreadyCompleted: true };
+    }
+    if (record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.PENDING_UPLOAD) {
+      throw new ConflictException('This evidence upload can no longer be completed.');
+    }
+    const stored = await this.evidenceStorage.headObject(record.objectKey);
+    const valid = stored.contentLength === record.fileSizeBytes &&
+      stored.contentType.toLowerCase() === record.contentType &&
+      stored.metadata.applicationId === applicationId &&
+      stored.metadata.evidenceId === evidenceId &&
+      stored.metadata.evidenceType === record.evidenceType;
+    if (!valid) {
+      try { await this.evidenceStorage.deleteObject(record.objectKey); } catch { /* retain failed metadata for investigation */ }
+      record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
+      await this.evidence.save(record);
+      await this.dataSource.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.evidence.upload_rejected',
+        entityType: 'organization_onboarding_evidence',
+        entityId: record.id,
+        outcome: 'failure',
+        reason: 'Uploaded object metadata did not match the authorized upload request.',
+        metadata: { applicationId, evidenceType: record.evidenceType },
+      });
+      throw new BadRequestException('The uploaded evidence file did not match the authorized upload request. Please upload it again.');
+    }
+    record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.UPLOADED;
+    record.uploadedAt = new Date();
+    const saved = await this.evidence.save(record);
+    await this.dataSource.getRepository(PlatformAuditLog).save({
+      actorUserId: null,
+      action: 'organization.onboarding.evidence.uploaded',
+      entityType: 'organization_onboarding_evidence',
+      entityId: saved.id,
+      outcome: 'success',
+      reason: null,
+      metadata: { applicationId, evidenceType: saved.evidenceType, fileSizeBytes: saved.fileSizeBytes },
+    });
+    return { evidenceId: saved.id, uploadStatus: saved.uploadStatus, uploadedAt: saved.uploadedAt, alreadyCompleted: false };
+  }
   async closeOnboardingSession(sessionId: string) {
     const sessions = this.dataSource.getRepository(OrganizationOnboardingSession);
     const session = await sessions.findOneBy({ id: sessionId });
@@ -547,6 +684,21 @@ export class OrganizationOnboardingService {
 
 }
 
+function sanitizeEvidenceFileName(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/[\/\\\x00-\x1F\x7F]/g, '_').slice(0, 255);
+}
+
+function requiredOrganizationEvidenceTypes(organizationData: Record<string, unknown>): OrganizationOnboardingEvidenceType[] {
+  const required: OrganizationOnboardingEvidenceType[] = [OrganizationOnboardingEvidenceType.REPRESENTATIVE_AUTHORITY];
+  if (organizationData.registrationStatus === 'registered') {
+    required.push(OrganizationOnboardingEvidenceType.REGISTRATION_CERTIFICATE);
+  }
+  if (organizationData.registrationStatus === 'established_by_law') {
+    required.push(OrganizationOnboardingEvidenceType.ESTABLISHMENT_INSTRUMENT);
+  }
+  return required;
+}
 function validateApplication(input: OrganizationFirstApplicationInput) {
   if (!input || typeof input !== 'object') throw new BadRequestException('Organisation application details are required.');
   const required = (value: unknown, max: number) => typeof value === 'string' ? value.trim() : '';

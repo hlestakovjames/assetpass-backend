@@ -18,14 +18,14 @@ describe('OrganizationOnboardingSessionGuard', () => {
   });
 
   it('hashes the bearer token and attaches only the restricted application context', async () => {
-    const session = { id: 'session-1', applicationId: 'application-1', scopes: ['application.read'] };
+    const session = { id: 'session-1', applicationId: 'application-1', scopes: ['application.read', 'application.evidence.upload'] };
     const { guard, sessions, query, request, context } = setup(session);
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(query.where).toHaveBeenCalledWith('session.tokenHash = :tokenHash', {
       tokenHash: createHash('sha256').update('s'.repeat(43)).digest('hex'),
     });
     expect(sessions.update).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), expect.objectContaining({ lastSeenAt: expect.any(Date) }));
-    expect(request.organizationOnboarding).toEqual({ sessionId: 'session-1', applicationId: 'application-1', scopes: ['application.read'] });
+    expect(request.organizationOnboarding).toEqual({ sessionId: 'session-1', applicationId: 'application-1', scopes: ['application.read', 'application.evidence.upload'] });
   });
 
   it('rejects expired, idle or revoked sessions', async () => {
