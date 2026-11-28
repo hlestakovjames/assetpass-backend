@@ -179,6 +179,19 @@ Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000
 Email verification proves mailbox control only; it is not legal due diligence or proof of authority. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain outstanding. The current temporary session is read-only; no arbitrary object references are accepted as evidence.
 
 
+### Independent App and Marketplace registration channels
+
+Draft implementation: backend PR [#32](https://github.com/hlestakovjames/assetpass-backend/pull/32) builds on the pending internal-approval correction in PR #26; organisation channel handling is in dependent backend PR #33 on the type-first onboarding workflow.
+
+- `POST /api/v1/auth/register` does not accept a client-selected application channel. The backend derives the source from the validated browser `Origin`.
+- App-origin individual registration grants only the `assetpass_app` entitlement.
+- Marketplace-origin individual registration requires separate Marketplace terms acceptance and explicit Marketplace participation acknowledgement, then grants only the `marketplace` entitlement.
+- Marketplace consent is stored as distinct `user_consents` records for Marketplace terms and Marketplace participation, with version and source.
+- Both channels create the same central identity. New accounts remain pending internal Platform Administration review; email verification is optional and is not marked complete unless performed.
+- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The organisation application does not create a personal user account.
+
+Configure `MARKETPLACE_ORIGIN` to the exact Marketplace browser origin when `TRUSTED_ORIGINS` contains multiple non-App origins. The value must also be included in `TRUSTED_ORIGINS`; production requires HTTPS. The backend rejects ambiguous origin mappings. No production environment value is changed by these PRs.
+
 ### Application entitlements and Marketplace representation API — Phase 1 in development
 
 Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backend/pull/25). These routes are not part of the shared integration branch or a production deployment until the PR is reviewed and merged.
