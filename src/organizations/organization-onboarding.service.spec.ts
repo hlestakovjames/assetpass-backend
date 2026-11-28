@@ -63,7 +63,7 @@ describe('OrganizationOnboardingService', () => {
     const userRepo = { findOneBy: jest.fn() };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
-    const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn() };
+    const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOneBy: jest.fn(), count: jest.fn().mockResolvedValue(0) };
     const evidenceStorage = {
       createPresignedUpload: jest.fn().mockReturnValue({ uploadUrl: 'https://storage.example/upload', method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, expiresAt: new Date(Date.now() + 300_000) }),
       headObject: jest.fn(),
