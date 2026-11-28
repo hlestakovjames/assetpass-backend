@@ -78,6 +78,63 @@ describe('ApplicationEntitlementsService', () => {
     expect(manager.query).toHaveBeenCalledTimes(2);
   });
 
+  it('requires complete App profile details and App-specific consent before activation', async () => {
+    await expect(service.optInIndividualApp(userId, {
+      profile: { firstName: 'Test', lastName: 'User', phoneNumber: '+254712345678', countryCode: 'KE', preferredContactMethod: 'email' },
+      termsAccepted: false, privacyNoticeAcknowledged: true,
+    })).rejects.toThrow('Accept the App terms and acknowledge the App privacy notice before enabling AssetPass App.');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('requires an approved active identity before App activation', async () => {
+    manager.query.mockResolvedValueOnce([]);
+    await expect(service.optInIndividualApp(userId, {
+      profile: { firstName: 'Test', lastName: 'User', phoneNumber: '+254712345678', countryCode: 'KE', preferredContactMethod: 'email' },
+      termsAccepted: true, privacyNoticeAcknowledged: true,
+    })).rejects.toThrow('An approved, active account is required.');
+    expect(manager.query).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates the central profile, records App consent and grants only the App entitlement', async () => {
+    manager.query
+      .mockResolvedValueOnce([{ id: userId }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
+      .mockResolvedValueOnce([]);
+    const result = await service.optInIndividualApp(userId, {
+      profile: {
+        firstName: ' Test ', middleName: 'Middle', lastName: ' User ',
+        phoneNumber: '+254 712 345 678', alternativePhone: '', countryCode: 'ke',
+        county: 'Nairobi', city: 'Nairobi', physicalAddress: 'CBD',
+        postalAddress: '', occupation: 'Manager', preferredContactMethod: 'email',
+      },
+      termsAccepted: true, privacyNoticeAcknowledged: true,
+    });
+    expect(result).toEqual({ active: true, grantedAt: now, alreadyActive: false });
+    expect(manager.query.mock.calls[1][0]).toContain('INSERT INTO user_profiles');
+    expect(manager.query.mock.calls[1][1]).toEqual(expect.arrayContaining(['Test', 'Middle', 'User', '+254712345678', 'KE']));
+    expect(manager.query.mock.calls[2][0]).toContain('UPDATE users SET full_name');
+    expect(manager.query.mock.calls[3][0]).toContain('INSERT INTO user_application_consents');
+    expect(manager.query.mock.calls[4][0]).toContain("application_key = 'assetpass_app'");
+    expect(manager.query.mock.calls[5][0]).toContain("application_key = 'assetpass_app'");
+  });
+
+  it('does not create a second App entitlement when one is already active', async () => {
+    manager.query
+      .mockResolvedValueOnce([{ id: userId }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
+      .mockResolvedValueOnce([]);
+    await expect(service.optInIndividualApp(userId, {
+      profile: { firstName: 'Test', lastName: 'User', phoneNumber: '+254712345678', countryCode: 'KE', preferredContactMethod: 'email' },
+      termsAccepted: true, privacyNoticeAcknowledged: true,
+    })).resolves.toEqual({ active: true, grantedAt: now, alreadyActive: true });
+    expect(manager.query.mock.calls.some(([sql]) => String(sql).includes('INSERT INTO user_application_entitlements'))).toBe(false);
+  });
   it('revokes only the individual Marketplace entitlement and requires a reason', async () => {
     await expect(service.revokeIndividualMarketplace(userId, '  '))
       .rejects.toThrow('A revocation reason of 1 to 1000 characters is required.');
