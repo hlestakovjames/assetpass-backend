@@ -92,6 +92,114 @@ export class ApplicationEntitlementsService {
     });
   }
 
+  async optInIndividualApp(
+    userId: string,
+    input: {
+      profile?: Record<string, unknown>;
+      termsAccepted?: unknown;
+      privacyNoticeAcknowledged?: unknown;
+    },
+  ) {
+    const profile = input?.profile ?? {};
+    const firstName = typeof profile.firstName === 'string' ? profile.firstName.trim() : '';
+    const middleName = typeof profile.middleName === 'string' ? profile.middleName.trim() : '';
+    const lastName = typeof profile.lastName === 'string' ? profile.lastName.trim() : '';
+    const phoneNumber = typeof profile.phoneNumber === 'string'
+      ? profile.phoneNumber.trim().replace(/[\\s()-]/g, '')
+      : '';
+    const alternativePhone = typeof profile.alternativePhone === 'string'
+      ? profile.alternativePhone.trim().replace(/[\\s()-]/g, '')
+      : '';
+    const countryCode = typeof profile.countryCode === 'string' ? profile.countryCode.trim().toUpperCase() : '';
+    const county = optionalProfileText(profile.county, 160);
+    const city = optionalProfileText(profile.city, 160);
+    const physicalAddress = optionalProfileText(profile.physicalAddress, 2000);
+    const postalAddress = optionalProfileText(profile.postalAddress, 200);
+    const occupation = optionalProfileText(profile.occupation, 160);
+    const preferredContactMethod = profile.preferredContactMethod === 'phone' ? 'phone' : profile.preferredContactMethod === 'email' ? 'email' : '';
+    const fullName = [firstName, middleName, lastName].filter(Boolean).join(' ');
+
+    if (!firstName || firstName.length > 100 || !lastName || lastName.length > 100 || middleName.length > 100 || fullName.length > 200) {
+      throw new BadRequestException('Enter valid first and last names before enabling AssetPass App.');
+    }
+    if (!/^\\+?[0-9]{9,15}$/.test(phoneNumber) || (alternativePhone && !/^\\+?[0-9]{9,15}$/.test(alternativePhone))) {
+      throw new BadRequestException('Enter a valid primary phone number and, if provided, a valid alternative phone number.');
+    }
+    if (!/^[A-Z]{2}$/.test(countryCode)) {
+      throw new BadRequestException('Select a valid country before enabling AssetPass App.');
+    }
+    if (!preferredContactMethod) {
+      throw new BadRequestException('Choose a preferred contact method before enabling AssetPass App.');
+    }
+    if (input?.termsAccepted !== true || input?.privacyNoticeAcknowledged !== true) {
+      throw new BadRequestException('Accept the App terms and acknowledge the App privacy notice before enabling AssetPass App.');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      const users = await manager.query(
+        `SELECT id FROM users
+         WHERE id = $1 AND status = 'active'
+           AND approval_status = 'approved' AND deactivated_at IS NULL
+         FOR UPDATE`,
+        [userId],
+      );
+      if (!users.length) throw new ForbiddenException('An approved, active account is required.');
+
+      await manager.query(
+        `INSERT INTO user_profiles
+           (user_id, first_name, middle_name, last_name, phone_number, alternative_phone,
+            country_code, county, city, physical_address, postal_address, occupation, preferred_contact_method)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (user_id) DO UPDATE SET
+           first_name = EXCLUDED.first_name, middle_name = EXCLUDED.middle_name,
+           last_name = EXCLUDED.last_name, phone_number = EXCLUDED.phone_number,
+           alternative_phone = EXCLUDED.alternative_phone, country_code = EXCLUDED.country_code,
+           county = EXCLUDED.county, city = EXCLUDED.city,
+           physical_address = EXCLUDED.physical_address, postal_address = EXCLUDED.postal_address,
+           occupation = EXCLUDED.occupation, preferred_contact_method = EXCLUDED.preferred_contact_method,
+           updated_at = NOW()`,
+        [userId, firstName, middleName || null, lastName, phoneNumber, alternativePhone || null, countryCode, county, city, physicalAddress, postalAddress, occupation, preferredContactMethod],
+      );
+      await manager.query('UPDATE users SET full_name = $2, updated_at = NOW() WHERE id = $1', [userId, fullName]);
+
+      const consentVersion = '2026-11-09';
+      await manager.query(
+        `INSERT INTO user_application_consents
+           (user_id, application_key, consent_type, version, accepted_at, source)
+         VALUES
+           ($1, 'assetpass_app', 'terms_of_service', $2, NOW(), 'app_activation'),
+           ($1, 'assetpass_app', 'privacy_notice', $2, NOW(), 'app_activation')
+         ON CONFLICT (user_id, application_key, consent_type, version) DO NOTHING`,
+        [userId, consentVersion],
+      );
+
+      const existing = await manager.query(
+        `SELECT id, granted_at FROM user_application_entitlements
+         WHERE user_id = $1 AND application_key = 'assetpass_app'
+           AND revoked_at IS NULL LIMIT 1`,
+        [userId],
+      ) as Array<{ id: string; granted_at: Date | string }>;
+      if (existing.length) {
+        await this.writeAudit(manager, userId, 'assetpass_app.profile.confirmed', 'user_profile', userId, {
+          application: 'assetpass_app', consentVersion, profileConfirmed: true,
+        });
+        return { active: true, grantedAt: existing[0].granted_at, alreadyActive: true };
+      }
+
+      const inserted = await manager.query(
+        `INSERT INTO user_application_entitlements
+           (user_id, application_key, grant_source)
+         VALUES ($1, 'assetpass_app', 'explicit_individual_app_opt_in')
+         RETURNING id, granted_at`,
+        [userId],
+      ) as Array<{ id: string; granted_at: Date | string }>;
+      await this.writeAudit(manager, userId, 'assetpass_app.individual.opted_in', 'user_application_entitlement', inserted[0].id, {
+        application: 'assetpass_app', grantSource: 'explicit_individual_app_opt_in',
+        consentVersion, profileConfirmed: true,
+      });
+      return { active: true, grantedAt: inserted[0].granted_at, alreadyActive: false };
+    });
+  }
   async revokeIndividualMarketplace(userId: string, reasonInput: unknown) {
     const reason = this.requireReason(reasonInput);
     return this.dataSource.transaction(async (manager) => {
