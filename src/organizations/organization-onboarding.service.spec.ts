@@ -106,7 +106,7 @@ describe('OrganizationOnboardingService', () => {
       contactEmail: 'info@example.org',
       contactPhone: '+254700000000',
       physicalAddress: 'Nairobi, Kenya',
-    });
+    }, 'assetpass_app');
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
     expect(result.organizationId).toBe('organization-1');
     expect(result.onboardingSessionToken).toEqual(expect.any(String));
@@ -151,6 +151,59 @@ describe('OrganizationOnboardingService', () => {
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
     expect(result.verificationEmailSent).toBe(false);
     expect(result.message).toContain('Email verification is optional');
+  });
+
+  it('grants only Marketplace organisation access when the application originates from Marketplace', async () => {
+    const { service, appRepo, manager } = setup();
+    const result = await service.submit({
+      representativeFirstName: 'Amina',
+      representativeLastName: 'Director',
+      representativeEmail: 'amina@example.org',
+      representativePosition: 'Director',
+      registrationRelationship: 'Director',
+      authorityConfirmation: 'yes',
+      privacyNoticeAcknowledged: true,
+      marketplaceParticipationAccepted: true,
+      organizationDisplayName: 'Example Foundation',
+      organizationType: 'NGO',
+      registrationStatus: 'not_registered',
+      contactEmail: 'info@example.org',
+      contactPhone: '+254700000000',
+      physicalAddress: 'Nairobi, Kenya',
+    }, 'marketplace');
+
+    expect(manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO organization_application_entitlements'),
+      ['organization-1', 'marketplace', 'marketplace_organization_onboarding'],
+    );
+    expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      sourceApplication: 'marketplace',
+      marketplaceParticipationAcknowledgedAt: expect.any(Date),
+      marketplaceConsentVersion: '2026-11-28.v1',
+    }));
+    expect(result.organizationId).toBe('organization-1');
+  });
+
+  it('rejects Marketplace organisation applications without explicit participation acceptance', async () => {
+    const { service, dataSource, manager } = setup();
+    await expect(service.submit({
+      representativeFirstName: 'Amina',
+      representativeLastName: 'Director',
+      representativeEmail: 'amina@example.org',
+      representativePosition: 'Director',
+      registrationRelationship: 'Director',
+      authorityConfirmation: 'yes',
+      privacyNoticeAcknowledged: true,
+      marketplaceParticipationAccepted: false,
+      organizationDisplayName: 'Example Foundation',
+      organizationType: 'NGO',
+      registrationStatus: 'not_registered',
+      contactEmail: 'info@example.org',
+      contactPhone: '+254700000000',
+      physicalAddress: 'Nairobi, Kenya',
+    }, 'marketplace')).rejects.toThrow('Confirm Marketplace organisation participation');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 
   it('rejects email verification tokens that do not resolve to a pending application', async () => {
