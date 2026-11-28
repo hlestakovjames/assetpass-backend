@@ -83,7 +83,7 @@ describe('OrganizationOnboardingService', () => {
       transaction: jest.fn(async (callback: (value: EntityManager) => unknown) => callback(manager as unknown as EntityManager)),
     };
     const email = { sendOrganizationOnboardingVerificationEmail: jest.fn().mockResolvedValue(undefined), sendOrganizationClaimInvitationEmail: jest.fn().mockResolvedValue(undefined) };
-    const locations = { resolveSelection: jest.fn(async (_manager, input) => ({ countryCode: input.countryCode ?? 'KE', countryName: input.countryName ?? 'Kenya', regionId: input.county ? 'region-1' : null, cityId: input.city ? 'city-1' : null, county: input.county ?? null, city: input.city ?? null })) };
+    const locations = { resolveSelection: jest.fn(async (_manager: unknown, input: { countryCode?: string; countryName?: string; county?: string; city?: string }) => ({ countryCode: input.countryCode ?? 'KE', countryName: input.countryName ?? 'Kenya', regionId: input.county ? 'region-1' : null, cityId: input.city ? 'city-1' : null, county: input.county ?? null, city: input.city ?? null })) };
     const service = new OrganizationOnboardingService(
       dataSource as unknown as DataSource,
       appRepo as never,
