@@ -142,7 +142,7 @@ export class CreateGeographicReferenceData1795500000000 implements MigrationInte
     await queryRunner.query(`
       INSERT INTO "cities"
         ("country_code", "region_id", "name", "normalized_name", "is_verified", "source")
-      SELECT 'KE', region."id", city_data."name", LOWER(BTRIM(city_data."name")), TRUE, 'curated_reference'
+      SELECT 'KE', region."id", city_data."name", LOWER(BTRIM(city_data."name")), FALSE, 'provisional_reference'
       FROM (VALUES
         ('Baringo','Kabarnet'),('Bomet','Bomet'),('Bungoma','Bungoma'),
         ('Busia','Busia'),('Elgeyo-Marakwet','Iten'),('Embu','Embu'),
