@@ -8,6 +8,8 @@ export class AddOrganizationOnboardingApplicationChannel1795500000000
     await queryRunner.query(`
       ALTER TABLE "organization_onboarding_applications"
       ADD COLUMN "source_application" varchar(40) NOT NULL DEFAULT 'assetpass_app',
+      ADD COLUMN "marketplace_terms_accepted_at" timestamptz,
+      ADD COLUMN "marketplace_terms_version" varchar(40),
       ADD COLUMN "marketplace_participation_acknowledged_at" timestamptz,
       ADD COLUMN "marketplace_consent_version" varchar(40)
     `);
@@ -22,7 +24,9 @@ export class AddOrganizationOnboardingApplicationChannel1795500000000
       CHECK (
         "source_application" <> 'marketplace'
         OR (
-          "marketplace_participation_acknowledged_at" IS NOT NULL
+          "marketplace_terms_accepted_at" IS NOT NULL
+          AND "marketplace_terms_version" IS NOT NULL
+          AND "marketplace_participation_acknowledged_at" IS NOT NULL
           AND "marketplace_consent_version" IS NOT NULL
         )
       )
@@ -44,6 +48,8 @@ export class AddOrganizationOnboardingApplicationChannel1795500000000
       ALTER TABLE "organization_onboarding_applications"
       DROP COLUMN "marketplace_consent_version",
       DROP COLUMN "marketplace_participation_acknowledged_at",
+      DROP COLUMN "marketplace_terms_version",
+      DROP COLUMN "marketplace_terms_accepted_at",
       DROP COLUMN "source_application"
     `);
   }
