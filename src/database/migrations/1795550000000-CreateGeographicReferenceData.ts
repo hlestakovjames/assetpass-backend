@@ -1,7 +1,7 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
 
-export class CreateGeographicReferenceData1795500000000 implements MigrationInterface {
-  name = 'CreateGeographicReferenceData1795500000000';
+export class CreateGeographicReferenceData1795550000000 implements MigrationInterface {
+  name = 'CreateGeographicReferenceData1795550000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
