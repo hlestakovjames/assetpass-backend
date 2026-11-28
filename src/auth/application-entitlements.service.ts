@@ -142,6 +142,16 @@ export class ApplicationEntitlementsService {
       );
       if (!users.length) throw new ForbiddenException('An approved, active account is required.');
 
+      const marketplaceEntitlements = await manager.query(
+        `SELECT id FROM user_application_entitlements
+         WHERE user_id = $1 AND application_key = 'marketplace'
+           AND revoked_at IS NULL FOR SHARE`,
+        [userId],
+      );
+      if (!marketplaceEntitlements.length) {
+        throw new ConflictException('An active Marketplace entitlement is required to activate AssetPass App from Marketplace.');
+      }
+
       await manager.query(
         `INSERT INTO user_profiles
            (user_id, first_name, middle_name, last_name, phone_number, alternative_phone,
