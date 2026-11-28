@@ -16,6 +16,7 @@ import { EmailDeliveryService } from '../auth/email-delivery.service';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
 import { validateOrganizationRegistrationDetails } from './organization-registration-rules';
+import type { ApplicationRegistrationSource } from '../auth/utils/application-registration-source';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const ONBOARDING_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
@@ -29,6 +30,8 @@ export interface OrganizationFirstApplicationInput {
   registrationRelationship: string;
   authorityConfirmation: string;
   privacyNoticeAcknowledged: boolean;
+  marketplaceTermsAccepted?: boolean;
+  marketplaceParticipationAccepted?: boolean;
   organizationDisplayName: string;
   organizationType: string;
   registrationStatus: string;
@@ -74,8 +77,18 @@ export class OrganizationOnboardingService {
     private readonly email: EmailDeliveryService,
   ) {}
 
-  async submit(input: OrganizationFirstApplicationInput) {
+  async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource) {
     const data = validateApplication(input);
+    if (sourceApplication === 'marketplace' && input.marketplaceTermsAccepted !== true) {
+      throw new BadRequestException('Accept the Marketplace terms of service before submitting this organisation application.');
+    }
+    if (sourceApplication === 'marketplace' && input.marketplaceParticipationAccepted !== true) {
+      throw new BadRequestException('Confirm Marketplace organisation participation before submitting this application.');
+    }
+    const marketplaceTermsAcceptedAt = sourceApplication === 'marketplace' ? new Date() : null;
+    const marketplaceTermsVersion = sourceApplication === 'marketplace' ? '2026-11-28.v1' : null;
+    const marketplaceAcknowledgedAt = sourceApplication === 'marketplace' ? new Date() : null;
+    const marketplaceConsentVersion = sourceApplication === 'marketplace' ? '2026-11-28.v1' : null;
     const registrationNumber = data.organizationData.registrationNumber;
     if (registrationNumber) {
       const duplicate = await this.dataSource.getRepository(Organization).findOneBy({ registrationNumber });
@@ -96,6 +109,11 @@ export class OrganizationOnboardingService {
         authorityConfirmedAt: new Date(),
         privacyNoticeAcknowledgedAt: new Date(),
         privacyNoticeVersion: '2026-11-09',
+        sourceApplication,
+        marketplaceTermsAcceptedAt,
+        marketplaceTermsVersion,
+        marketplaceParticipationAcknowledgedAt: marketplaceAcknowledgedAt,
+        marketplaceConsentVersion,
         organizationData: data.organizationData,
         verificationTokenHash: hashToken(verificationToken),
         verificationExpiresAt: new Date(Date.now() + VERIFICATION_TTL_MS),
@@ -136,11 +154,14 @@ export class OrganizationOnboardingService {
         createdByUserId: null,
       } as Partial<Organization>);
 
+      const applicationKey = sourceApplication === 'marketplace' ? 'marketplace' : 'assetpass_app';
       await manager.query(
         `INSERT INTO organization_application_entitlements
            (organization_id, application_key, grant_source)
-         VALUES ($1, 'assetpass_app', 'organization_first_onboarding')`,
-        [organization.id],
+         VALUES ($1, $2, $3)`,
+        [organization.id, applicationKey, sourceApplication === 'marketplace'
+          ? 'marketplace_organization_onboarding'
+          : 'organization_first_onboarding'],
       );
 
       application.organizationId = organization.id;
@@ -166,6 +187,11 @@ export class OrganizationOnboardingService {
           status: application.status,
           emailVerificationRequiredForSubmission: false,
           organizationId: organization.id,
+          sourceApplication,
+          marketplaceTermsAccepted: sourceApplication === 'marketplace',
+          marketplaceTermsVersion,
+          marketplaceParticipationAcknowledged: sourceApplication === 'marketplace',
+          marketplaceConsentVersion,
         },
       });
       await manager.getRepository(PlatformAuditLog).save({
@@ -365,6 +391,11 @@ export class OrganizationOnboardingService {
         displayName: organization.displayName,
         status: organization.status,
       } : null,
+      sourceApplication: application.sourceApplication,
+      marketplaceTermsAcceptedAt: application.marketplaceTermsAcceptedAt,
+      marketplaceTermsVersion: application.marketplaceTermsVersion,
+      marketplaceParticipationAcknowledgedAt: application.marketplaceParticipationAcknowledgedAt,
+      marketplaceConsentVersion: application.marketplaceConsentVersion,
       submittedAt: application.createdAt,
       updatedAt: application.updatedAt,
       requiredEvidenceTypes: requiredOrganizationEvidenceTypes(application.organizationData),
