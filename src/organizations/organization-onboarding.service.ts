@@ -309,7 +309,7 @@ export class OrganizationOnboardingService {
       const onboardingSession = await sessionRepo.save(sessionRepo.create({
         applicationId: application.id,
         tokenHash: hashToken(sessionToken),
-        scopes: ['application.read'],
+        scopes: ['application.read', 'application.evidence.upload'],
         lastSeenAt: new Date(),
         expiresAt: sessionExpiresAt,
         revokedAt: null,
@@ -321,7 +321,7 @@ export class OrganizationOnboardingService {
         entityId: onboardingSession.id,
         outcome: 'success',
         reason: null,
-        metadata: { applicationId: application.id, scopes: ['application.read'], expiresAt: sessionExpiresAt },
+        metadata: { applicationId: application.id, scopes: ['application.read', 'application.evidence.upload'], expiresAt: sessionExpiresAt },
       });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId: null,
