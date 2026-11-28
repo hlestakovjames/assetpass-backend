@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, HttpCode, HttpStatus, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { BrowserOriginGuard } from '../auth/guards/browser-origin.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OrganizationOnboardingSessionGuard } from './guards/organization-onboarding-session.guard';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
-import type { OrganizationFirstApplicationInput } from './organization-onboarding.service';
+import type { CreateOrganizationEvidenceUploadInput, OrganizationFirstApplicationInput } from './organization-onboarding.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 type OnboardingSessionRequest = Request & { organizationOnboarding: { sessionId: string; applicationId: string; scopes: string[] } };
@@ -51,10 +51,37 @@ export class OrganizationOnboardingController {
     return this.service.getOnboardingSession(request.organizationOnboarding.applicationId);
   }
 
+  @Post('session/evidence/upload-url')
+  @HttpCode(HttpStatus.CREATED)
+  @UseGuards(BrowserOriginGuard, OrganizationOnboardingSessionGuard)
+  createEvidenceUpload(
+    @Req() request: OnboardingSessionRequest,
+    @Body() body: CreateOrganizationEvidenceUploadInput,
+  ) {
+    assertEvidenceUploadScope(request);
+    return this.service.createEvidenceUpload(request.organizationOnboarding.applicationId, body);
+  }
+
+  @Post('session/evidence/:evidenceId/complete')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(BrowserOriginGuard, OrganizationOnboardingSessionGuard)
+  completeEvidenceUpload(
+    @Req() request: OnboardingSessionRequest,
+    @Param('evidenceId') evidenceId: string,
+  ) {
+    assertEvidenceUploadScope(request);
+    return this.service.completeEvidenceUpload(request.organizationOnboarding.applicationId, evidenceId);
+  }
   @Post('session/close')
   @HttpCode(HttpStatus.OK)
   @UseGuards(BrowserOriginGuard, OrganizationOnboardingSessionGuard)
   closeSession(@Req() request: OnboardingSessionRequest) {
     return this.service.closeOnboardingSession(request.organizationOnboarding.sessionId);
+  }
+}
+
+function assertEvidenceUploadScope(request: OnboardingSessionRequest): void {
+  if (!request.organizationOnboarding.scopes.includes('application.evidence.upload')) {
+    throw new ForbiddenException('This organisation onboarding session does not permit evidence uploads.');
   }
 }
