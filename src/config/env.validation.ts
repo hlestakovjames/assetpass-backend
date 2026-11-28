@@ -165,6 +165,31 @@ export function validateEnvironment(config: Environment): Environment {
     nodeEnv === 'production',
   );
 
+  const marketplaceOrigin = String(config.MARKETPLACE_ORIGIN ?? '').trim();
+  if (marketplaceOrigin) {
+    let parsedMarketplaceOrigin: URL;
+    try {
+      parsedMarketplaceOrigin = new URL(marketplaceOrigin);
+    } catch {
+      throw new Error('MARKETPLACE_ORIGIN must be a valid URL.');
+    }
+    if (
+      !['http:', 'https:'].includes(parsedMarketplaceOrigin.protocol) ||
+      parsedMarketplaceOrigin.origin !== marketplaceOrigin ||
+      parsedMarketplaceOrigin.username ||
+      parsedMarketplaceOrigin.password ||
+      marketplaceOrigin === appOrigin
+    ) {
+      throw new Error('MARKETPLACE_ORIGIN must be a distinct origin without a path, query, or credentials.');
+    }
+    if (nodeEnv === 'production' && parsedMarketplaceOrigin.protocol !== 'https:') {
+      throw new Error('MARKETPLACE_ORIGIN must use HTTPS in production.');
+    }
+    if (!trustedOrigins.includes(marketplaceOrigin)) {
+      throw new Error('MARKETPLACE_ORIGIN must also be included in TRUSTED_ORIGINS.');
+    }
+  }
+
   const jwtAccessTtlSeconds = parseInteger(
     config.JWT_ACCESS_TTL_SECONDS,
     900,
@@ -194,6 +219,7 @@ export function validateEnvironment(config: Environment): Environment {
     JWT_ACCESS_AUDIENCE: jwtAccessAudience,
     APP_ORIGIN: appOrigin,
     TRUSTED_ORIGINS: trustedOrigins.join(','),
+    MARKETPLACE_ORIGIN: marketplaceOrigin || undefined,
     JWT_ACCESS_TTL_SECONDS: jwtAccessTtlSeconds,
     REFRESH_TOKEN_TTL_DAYS: refreshTokenTtlDays,
   };
