@@ -190,6 +190,7 @@ describe('OrganizationOnboardingService', () => {
     );
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       sourceApplication: 'marketplace',
+      privacyNoticeVersion: '2026-11-28',
       marketplaceTermsAcceptedAt: expect.any(Date),
       marketplaceTermsVersion: '2026-11-28.v1',
       marketplaceParticipationAcknowledgedAt: expect.any(Date),
