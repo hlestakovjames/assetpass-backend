@@ -1,0 +1,45 @@
+import { PlatformOrganizationsController } from './platform-organizations.controller';
+import { OrganizationStatus } from './entities/organization.entity';
+
+describe('PlatformOrganizationsController evidence review', () => {
+  const reviewer = { user: { id: 'reviewer-1' } };
+
+  it('requires accepted mandatory evidence before activating an organisation', async () => {
+    const organizations = { review: jest.fn().mockResolvedValue({ id: 'organization-1', status: OrganizationStatus.ACTIVE }) };
+    const onboarding = {
+      assertRequiredEvidenceAccepted: jest.fn().mockResolvedValue(undefined),
+      issueClaimInvitation: jest.fn().mockResolvedValue({ invitationId: 'invitation-1' }),
+    };
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never);
+    const result = await controller.review('organization-1', reviewer as never, { status: OrganizationStatus.ACTIVE });
+    expect(onboarding.assertRequiredEvidenceAccepted).toHaveBeenCalledWith('organization-1');
+    expect(organizations.review).toHaveBeenCalledWith('organization-1', 'reviewer-1', OrganizationStatus.ACTIVE, undefined);
+    expect(result).toMatchObject({ id: 'organization-1', claimInvitation: { invitationId: 'invitation-1' } });
+  });
+
+  it('does not activate an organisation when required evidence has not been accepted', async () => {
+    const organizations = { review: jest.fn() };
+    const onboarding = {
+      assertRequiredEvidenceAccepted: jest.fn().mockRejectedValue(new Error('Required evidence is missing.')),
+      issueClaimInvitation: jest.fn(),
+    };
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never);
+    await expect(controller.review('organization-1', reviewer as never, { status: OrganizationStatus.ACTIVE })).rejects.toThrow('Required evidence is missing.');
+    expect(organizations.review).not.toHaveBeenCalled();
+  });
+
+  it('exposes evidence list, private download and attributed review operations to the controller layer', async () => {
+    const organizations = { review: jest.fn() };
+    const onboarding = {
+      listOrganizationEvidence: jest.fn().mockResolvedValue({ applicationId: 'application-1', requiredEvidenceTypes: [], evidence: [] }),
+      createEvidenceDownloadUrl: jest.fn().mockResolvedValue({ downloadUrl: 'https://private.example/download' }),
+      reviewEvidence: jest.fn().mockResolvedValue({ id: 'evidence-1', reviewStatus: 'accepted' }),
+    };
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never);
+    await expect(controller.listEvidence('organization-1')).resolves.toMatchObject({ applicationId: 'application-1' });
+    await expect(controller.downloadEvidence('organization-1', 'evidence-1', reviewer as never)).resolves.toMatchObject({ downloadUrl: 'https://private.example/download' });
+    await expect(controller.reviewEvidence('organization-1', 'evidence-1', reviewer as never, { decision: 'accepted' })).resolves.toMatchObject({ reviewStatus: 'accepted' });
+    expect(onboarding.createEvidenceDownloadUrl).toHaveBeenCalledWith('organization-1', 'evidence-1', 'reviewer-1');
+    expect(onboarding.reviewEvidence).toHaveBeenCalledWith('organization-1', 'evidence-1', 'reviewer-1', 'accepted', undefined);
+  });
+});
