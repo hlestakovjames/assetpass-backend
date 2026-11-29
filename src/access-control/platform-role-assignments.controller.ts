@@ -181,15 +181,17 @@ export class PlatformRoleAssignmentsController {
   async replaceAssignmentPermissions(
     @Param('roleId') roleId: string,
     @Req() request: AuthenticatedRequest,
-    @Body() body: { permissionKeys?: unknown },
+    @Body() body: { permissionKeys?: unknown; reason?: unknown },
   ) {
     if (
       !body ||
       !Array.isArray(body.permissionKeys) ||
       body.permissionKeys.length > 100 ||
-      body.permissionKeys.some((key) => typeof key !== 'string')
+      body.permissionKeys.some((key) => typeof key !== 'string') ||
+      typeof body.reason !== 'string' ||
+      !body.reason.trim()
     ) {
-      throw new BadRequestException('Provide a valid permissionKeys array.');
+      throw new BadRequestException('Provide a valid permissionKeys array and a reason for the permission change.');
     }
     const role = await this.roles.findOneBy({ id: roleId, revokedAt: IsNull() });
     if (!role) throw new NotFoundException('Active platform role assignment not found.');
@@ -202,6 +204,15 @@ export class PlatformRoleAssignmentsController {
       : [];
     if (permissions.length !== keys.length) {
       throw new BadRequestException('One or more permission keys are invalid or not platform-scoped.');
+    }
+    if (role.role === PlatformRoleName.DEPARTMENT_BUSINESS_UNIT_MANAGER) {
+      const safeDepartmentPermissions = new Set([
+        'platform.overview.view',
+        'platform.analytics.assets.view',
+      ]);
+      if (keys.some((key) => !safeDepartmentPermissions.has(key))) {
+        throw new BadRequestException('Department/Business Unit Managers are limited to aggregate overview permissions until platform department scoping is implemented.');
+      }
     }
     await this.grants.manager.transaction(async (manager) => {
       await manager.getRepository(PlatformRolePermission).delete({ platformRoleId: role.id });
@@ -218,7 +229,7 @@ export class PlatformRoleAssignmentsController {
         entityType: 'platform_role',
         entityId: role.id,
         outcome: 'success',
-        reason: null,
+        reason: (body.reason as string).trim(),
         metadata: { targetUserId: role.userId, role: role.role, permissionKeys: keys },
       });
     });
