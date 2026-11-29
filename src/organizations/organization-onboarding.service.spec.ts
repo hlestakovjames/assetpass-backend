@@ -80,6 +80,7 @@ describe('OrganizationOnboardingService', () => {
       createPresignedDownload: jest.fn().mockReturnValue({ downloadUrl: 'https://storage.example/download', expiresAt: new Date(Date.now() + 300_000) }),
       headObject: jest.fn(),
       readObjectPrefix: jest.fn().mockResolvedValue(Buffer.from('%PDF-1.7\\n', 'ascii')),
+      copyObject: jest.fn().mockResolvedValue(undefined),
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
     const repos = new Map<unknown, unknown>([
@@ -491,7 +492,7 @@ describe('OrganizationOnboardingService', () => {
     });
     expect(result).toMatchObject({ evidenceId: expect.any(String), uploadUrl: 'https://storage.example/upload', method: 'PUT' });
     expect(evidenceStorage.createPresignedUpload).toHaveBeenCalledWith(
-      expect.stringContaining('organization-onboarding/application-1/'),
+      expect.stringContaining('organization-onboarding/pending/application-1/'),
       'application/pdf', 2048, expect.objectContaining({ applicationId: 'application-1', evidenceType: 'registration_certificate' }),
     );
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -516,7 +517,7 @@ describe('OrganizationOnboardingService', () => {
     const { service, evidenceRepo, evidenceStorage } = setup();
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      objectKey: 'organization-onboarding/application-1/evidence-1', contentType: 'application/pdf',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-1', contentType: 'application/pdf',
       fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
     });
     evidenceStorage.headObject.mockResolvedValue({
@@ -526,14 +527,22 @@ describe('OrganizationOnboardingService', () => {
     const result = await service.completeEvidenceUpload('application-1', 'evidence-1');
     expect(result).toMatchObject({ evidenceId: 'evidence-1', uploadStatus: 'uploaded', alreadyCompleted: false });
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'uploaded', uploadedAt: expect.any(Date) }));
-    expect(evidenceStorage.readObjectPrefix).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-1');
+    expect(evidenceStorage.readObjectPrefix).toHaveBeenCalledWith('organization-onboarding/pending/application-1/evidence-1');
+    expect(evidenceStorage.copyObject).toHaveBeenCalledWith(
+      'organization-onboarding/pending/application-1/evidence-1',
+      expect.stringMatching(/^organization-onboarding\\/verified\\/application-1\\/evidence-1\\//),
+    );
+    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/pending/application-1/evidence-1');
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      objectKey: expect.stringMatching(/^organization-onboarding\\/verified\\/application-1\\/evidence-1\\//),
+    }));
   });
 
   it('deletes and marks an evidence object failed when file bytes do not match the declared content type', async () => {
     const { service, evidenceRepo, evidenceStorage } = setup();
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-3', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      objectKey: 'organization-onboarding/application-1/evidence-3', contentType: 'image/png',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-3', contentType: 'image/png',
       fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
     });
     evidenceStorage.headObject.mockResolvedValue({
@@ -544,7 +553,7 @@ describe('OrganizationOnboardingService', () => {
 
     await expect(service.completeEvidenceUpload('application-1', 'evidence-3'))
       .rejects.toThrow('The uploaded evidence file did not match the authorized upload request.');
-    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-3');
+    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/pending/application-1/evidence-3');
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'failed' }));
   });
 
@@ -552,7 +561,7 @@ describe('OrganizationOnboardingService', () => {
     const { service, evidenceRepo, evidenceStorage } = setup();
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-2', applicationId: 'application-1', evidenceType: 'representative_authority',
-      objectKey: 'organization-onboarding/application-1/evidence-2', contentType: 'application/pdf',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-2', contentType: 'application/pdf',
       fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
     });
     evidenceStorage.headObject.mockResolvedValue({
@@ -560,7 +569,7 @@ describe('OrganizationOnboardingService', () => {
       metadata: { applicationId: 'application-1', evidenceId: 'evidence-2', evidenceType: 'representative_authority' },
     });
     await expect(service.completeEvidenceUpload('application-1', 'evidence-2')).rejects.toThrow('The uploaded evidence file did not match the authorized upload request.');
-    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-2');
+    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/pending/application-1/evidence-2');
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'failed' }));
   });
   it('issues a private reviewer download URL only for uploaded evidence and records the reviewer', async () => {
@@ -568,13 +577,13 @@ describe('OrganizationOnboardingService', () => {
     appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      objectKey: 'organization-onboarding/application-1/evidence-1', contentType: 'application/pdf',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-1', contentType: 'application/pdf',
       originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
     });
     const result = await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1');
     expect(result.downloadUrl).toBe('https://storage.example/download');
     expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
-      'organization-onboarding/application-1/evidence-1', 'application/pdf', 'registration.pdf', 300,
+      'organization-onboarding/pending/application-1/evidence-1', 'application/pdf', 'registration.pdf', 300,
     );
     expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'reviewer-1' }));
   });
@@ -584,12 +593,12 @@ describe('OrganizationOnboardingService', () => {
     appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      objectKey: 'organization-onboarding/application-1/evidence-1', contentType: 'application/pdf',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-1', contentType: 'application/pdf',
       originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
     });
     await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1', 23);
     expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
-      'organization-onboarding/application-1/evidence-1', 'application/pdf', 'registration.pdf', 23,
+      'organization-onboarding/pending/application-1/evidence-1', 'application/pdf', 'registration.pdf', 23,
     );
   });
 
