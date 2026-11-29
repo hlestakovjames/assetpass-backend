@@ -20,7 +20,7 @@ export enum PlatformRoleName {
 export const PLATFORM_ROLE_DEFINITIONS = [
   { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, level: 1, description: 'Highest platform authority with the complete registered platform operational permission set; sensitive private-record access remains purpose-bound.' },
   { role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, level: 2, description: 'Central platform administration through explicitly delegated platform permissions.' },
-  { role: PlatformRoleName.EXECUTIVE_CORPORATE_MANAGEMENT, level: 3, description: 'Executive and corporate management responsibilities with explicitly delegated oversight permissions.' },
+  { role: PlatformRoleName.EXECUTIVE_CORPORATE_MANAGEMENT, level: 3, description: 'AssetPass product/platform executive oversight within delegated Nexus Hub authority; does not confer Nexus Hub corporate office, shareholder/director status or independent legal authority.' },
   { role: PlatformRoleName.DEPARTMENT_BUSINESS_UNIT_MANAGER, level: 4, description: 'Management of assigned platform departments or business units; scope must be enforced by the backend.' },
   { role: PlatformRoleName.APPLICATION_ADMINISTRATOR, level: 5, description: 'Administration of explicitly assigned AssetPass applications and their configuration.' },
   { role: PlatformRoleName.FUNCTIONAL_MANAGER, level: 6, description: 'Management of explicitly assigned platform functional areas.' },
