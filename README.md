@@ -41,6 +41,8 @@ The Marketplace, Central Intelligence, Central Security, Cyber Defence, document
 
 Database schema synchronization is disabled. Schema changes must be delivered through reviewed TypeORM migrations.
 
+The Nest API runtime connects through `DATABASE_URL`. TypeORM CLI migration commands and the one-time initial Global Administrator bootstrap command connect through `MIGRATION_DATABASE_URL`. Configure these as distinct PostgreSQL principals in production: the runtime principal must not own protected governance tables or have direct write privileges over the Global Administrator appointment/current-owner state; the migration principal is kept out of the application runtime and used only by controlled operator workflows. Local development may point both variables at the same disposable local database, and CI currently does so against disposable PostgreSQL only. This credential split is an architectural prerequisite, not proof that production database privileges have already been provisioned or that the succession stored procedure boundary is complete.
+
 ## Local development
 
 Requires Node.js 22, npm and a PostgreSQL database.
