@@ -160,6 +160,36 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('checks a separate approved grant for the platform organization directory', async () => {
+    const directoryId = '00000000-0000-4000-8000-000000000002';
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'organization-directory-grant-1',
+        requesterUserId: actorId,
+        resourceType: 'platform_organization_directory',
+        resourceId: directoryId,
+        organizationId: null,
+        purpose: 'legal_compliance',
+        caseReference: 'REG-2026-0042',
+        reason: 'Review the documented organization registration case.',
+        status: PlatformSensitiveAccessStatus.APPROVED,
+        expiresAt: new Date(Date.now() + 5 * 60_000),
+      }),
+    };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    const grant = await service.assertActiveGrant(
+      actorId, 'platform_organization_directory', directoryId, null,
+    );
+
+    expect(grant.id).toBe('organization-directory-grant-1');
+  });
+
   it('audits each use of an active, approved, purpose-bound grant', async () => {
     const auditSave = jest.fn().mockResolvedValue({});
     const grantRepository = {
