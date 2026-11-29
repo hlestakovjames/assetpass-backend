@@ -181,8 +181,13 @@ jobs:
             SELECT pg_get_constraintdef(oid) INTO role_constraint
             FROM pg_constraint WHERE conname = 'CHK_platform_roles_role';
             IF role_constraint IS NULL
+              OR role_constraint NOT LIKE '%Global Administrator%'
+              OR role_constraint NOT LIKE '%Central Platform Administrator%'
               OR role_constraint NOT LIKE '%Executive/Corporate Management%'
               OR role_constraint NOT LIKE '%Department/Business Unit Manager%'
+              OR role_constraint NOT LIKE '%Application Administrator%'
+              OR role_constraint NOT LIKE '%Functional Manager%'
+              OR role_constraint NOT LIKE '%Platform Officer/Staff%'
               OR role_constraint NOT LIKE '%Moderator%' THEN
               RAISE EXCEPTION 'The complete platform role constraint is missing or incomplete.';
             END IF;
@@ -301,6 +306,21 @@ jobs:
                 AND p.key = 'organization.repairs.manage'
             ) THEN
               RAISE EXCEPTION 'Technician is missing one or more technical-duty permissions.';
+            END IF;
+            IF EXISTS (
+              SELECT 1 FROM organization_role_permissions rp
+              JOIN organization_roles r ON r.id = rp.role_id
+              JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'technician'
+                AND p.key IN (
+                  'organization.members.manage', 'organization.roles.manage',
+                  'organization.roles.permissions.manage', 'organization.assets.review',
+                  'organization.custody.manage', 'organization.departments.manage',
+                  'organization.departments.assign', 'organization.marketplace.participation.manage',
+                  'organization.marketplace.representatives.manage'
+                )
+            ) THEN
+              RAISE EXCEPTION 'Technician must not receive custody or organization administration permissions.';
             END IF;
             IF NOT EXISTS (
               SELECT 1 FROM organization_role_permissions rp
