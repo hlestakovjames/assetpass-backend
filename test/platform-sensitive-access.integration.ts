@@ -177,6 +177,8 @@ async function run() {
         { id: request.id },
         { id: expiredRequest.id },
         { id: deniedRequest.id },
+        { id: ids.organization },
+        { id: PLATFORM_USER_DIRECTORY_RESOURCE_ID },
       ],
     });
     assert.equal(grantRows.length, 3);
