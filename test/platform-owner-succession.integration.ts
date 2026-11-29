@@ -91,7 +91,7 @@ async function run() {
       roleRepository.findOneBy({ userId: successorId, role: PlatformRoleName.GLOBAL_ADMINISTRATOR }),
       stateRepository.findOneByOrFail({ id: 1 }),
       successionRepository.findOneByOrFail({ id: invitation.id }),
-      roleRepository.count({ where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: null } }),
+      roleRepository.count({ where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: IsNull() } }),
     ]);
 
     assert.ok(ownerRole?.revokedAt, 'Outgoing Global Administrator appointment must be retired.');
