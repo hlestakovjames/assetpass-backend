@@ -743,6 +743,20 @@ export class OrganizationsService {
       await assignmentRepo.save(
         assignmentRepo.create({ membershipId, roleId: role.id, assignedByUserId: actorUserId }),
       );
+      await appendOrganizationMembershipEvent(manager, {
+        membershipId,
+        eventType: OrganizationMembershipEventType.MEMBERSHIP_ROLE_CHANGED,
+        previousStatus: OrganizationMembershipStatus.ACTIVE,
+        newStatus: OrganizationMembershipStatus.ACTIVE,
+        actorUserId,
+        reason: reason.trim(),
+        metadata: {
+          organizationId,
+          targetUserId: membership.userId,
+          previousRoleKeys: currentRoles.map((item) => item.key),
+          newRoleKey: role.key,
+        },
+      });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId, action: 'organization.member.role.changed', entityType: 'organization_membership',
         entityId: membershipId, outcome: 'success', reason: reason.trim(),
