@@ -11,6 +11,7 @@ import type { Request } from 'express';
 import request = require('supertest');
 
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../src/auth/guards/cookie-csrf.guard';
 import { ApplicationEntitlementsService } from '../src/auth/application-entitlements.service';
 import { OrganizationsController } from '../src/organizations/organizations.controller';
 import { OrganizationsService } from '../src/organizations/organizations.service';
@@ -85,6 +86,11 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
   const permissionAuditSave = jest.fn().mockResolvedValue({});
   const organizationsService = {
     listRoles: jest.fn(),
+    getFoundingOwnerSuccession: jest.fn(),
+    initiateFoundingOwnerSuccession: jest.fn(),
+    approveFoundingOwnerSuccession: jest.fn(),
+    acceptFoundingOwnerSuccession: jest.fn(),
+    cancelFoundingOwnerSuccession: jest.fn(),
   };
   const applicationEntitlements = {};
   const configService = {
@@ -113,6 +119,8 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
       .useClass(IntegrationIdentityGuard)
       .overrideGuard(PlatformPermissionGuard)
       .useClass(AllowPlatformPermissionGuard)
+      .overrideGuard(CookieCsrfGuard)
+      .useClass(AllowPlatformPermissionGuard)
       .compile();
 
     app = moduleRef.createNestApplication();
@@ -137,6 +145,11 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
         : { save: permissionAuditSave },
     }));
     auditRepository.save.mockResolvedValue({});
+    organizationsService.getFoundingOwnerSuccession.mockResolvedValue({ currentAppointment: null, history: [] });
+    organizationsService.initiateFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_approval' });
+    organizationsService.approveFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_acceptance' });
+    organizationsService.acceptFoundingOwnerSuccession.mockResolvedValue({ successionId: 'succession-1', status: 'completed' });
+    organizationsService.cancelFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'cancelled' });
   });
 
   afterAll(async () => {
@@ -256,6 +269,55 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
 
     expect(response.body.message).toContain('not platform-scoped');
     expect(roleGrantsRepository.manager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('exposes Founding Owner succession history through the organization governance route', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession`)
+      .expect(200);
+
+    expect(organizationsService.getFoundingOwnerSuccession).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID);
+    expect(response.body).toEqual({ currentAppointment: null, history: [] });
+  });
+
+  it('routes routine Founding Owner succession initiation with a reason', async () => {
+    const response = await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession`)
+      .send({ successorUserId: TARGET_ID, reason: 'Planned governance transition.' })
+      .expect(201);
+
+    expect(organizationsService.initiateFoundingOwnerSuccession).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, TARGET_ID, 'Planned governance transition.',
+    );
+    expect(response.body.status).toBe('pending_approval');
+  });
+
+  it('routes independent Asset Manager approval and successor acceptance', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession/succession-1/approve`)
+      .send({ reason: 'Independent Asset Manager approval.' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession/succession-1/accept`)
+      .expect(201);
+
+    expect(organizationsService.approveFoundingOwnerSuccession).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'succession-1', 'Independent Asset Manager approval.',
+    );
+    expect(organizationsService.acceptFoundingOwnerSuccession).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'succession-1',
+    );
+  });
+
+  it('routes outgoing Founding Owner cancellation with a documented reason', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession/succession-1/cancel`)
+      .send({ reason: 'The transition is no longer required.' })
+      .expect(201);
+
+    expect(organizationsService.cancelFoundingOwnerSuccession).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'succession-1', 'The transition is no longer required.',
+    );
   });
 
   it('exposes the organization role catalogue and permission mapping endpoint', async () => {
