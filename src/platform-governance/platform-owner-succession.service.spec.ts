@@ -42,6 +42,84 @@ describe('PlatformOwnerSuccessionService', () => {
     return { service: new PlatformOwnerSuccessionService(dataSource as unknown as DataSource), state, succession, outgoing, incoming, stateRepo, successionRepo, roleRepo, userRepo, auditRepo, manager };
   }
 
+  it('records routine succession only when initiated by the current Global Administrator', async () => {
+    const ctx = setup();
+    ctx.successionRepo.findOne.mockResolvedValueOnce(null);
+
+    const result = await ctx.service.initiateRoutineSuccession(
+      currentId,
+      successorId,
+      'Planned voluntary transition.',
+    );
+
+    expect(result).toMatchObject({
+      successionType: SuccessionType.ROUTINE,
+      status: SuccessionStatus.APPROVED,
+      initiatedByUserId: currentId,
+      outgoingOwnerUserId: currentId,
+      proposedSuccessorUserId: successorId,
+      approvedByUserId: currentId,
+      reason: 'Planned voluntary transition.',
+    });
+    expect(ctx.auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'platform.global_administrator.succession.initiated',
+      metadata: expect.objectContaining({
+        authorityTransferred: false,
+        outgoingOwnerUserId: currentId,
+        proposedSuccessorUserId: successorId,
+      }),
+    }));
+    expect(ctx.state.currentOwnerUserId).toBe(currentId);
+    expect(ctx.roleRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects routine initiation by any account other than the current Global Administrator', async () => {
+    const ctx = setup();
+    await expect(ctx.service.initiateRoutineSuccession(
+      successorId,
+      currentId,
+      'Attempted unauthorized transition.',
+    )).rejects.toThrow('Only the current Global Administrator can authorize routine succession.');
+    expect(ctx.successionRepo.save).not.toHaveBeenCalled();
+    expect(ctx.roleRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects routine initiation when the current-owner pointer has no active Global Administrator role', async () => {
+    const ctx = setup();
+    ctx.roleRepo.findOne.mockResolvedValueOnce(null);
+    await expect(ctx.service.initiateRoutineSuccession(
+      currentId,
+      successorId,
+      'Planned voluntary transition.',
+    )).rejects.toThrow('The current Global Administrator appointment is inconsistent with governance state.');
+    expect(ctx.successionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects routine initiation when another protected succession is already pending', async () => {
+    const ctx = setup();
+    await expect(ctx.service.initiateRoutineSuccession(
+      currentId,
+      successorId,
+      'Planned voluntary transition.',
+    )).rejects.toThrow('A protected Global Administrator succession is already in progress.');
+    expect(ctx.successionRepo.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid or same-account successor nominations before opening a case', async () => {
+    const ctx = setup();
+    await expect(ctx.service.initiateRoutineSuccession(
+      currentId,
+      currentId,
+      'Planned voluntary transition.',
+    )).rejects.toThrow('A different successor account is required.');
+    await expect(ctx.service.initiateRoutineSuccession(
+      currentId,
+      successorId,
+      'no',
+    )).rejects.toThrow('A succession reason of 5 to 2000 characters is required.');
+    expect(ctx.successionRepo.save).not.toHaveBeenCalled();
+  });
+
   it('completes an authorized transfer only after the proposed successor accepts', async () => {
     const ctx = setup();
     const result = await ctx.service.acceptRoutineSuccession(successorId, successionId);
