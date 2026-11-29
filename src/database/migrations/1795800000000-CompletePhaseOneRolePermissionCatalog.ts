@@ -459,7 +459,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
         'platform.owned_assets.read', 'platform.owned_assets.manage',
         'organization.overview.read', 'organization.assets.review', 'organization.governance.read', 'organization.governance.manage',
         'organization.departments.read', 'organization.departments.manage',
-        'organization.roles.read', 'organization.assignments.read',
+        'organization.roles.read', 'organization.roles.permissions.manage', 'organization.assignments.read',
         'organization.assignments.manage', 'organization.custody.read',
         'organization.custody.manage', 'organization.transfers.read',
         'organization.transfers.initiate', 'organization.transfers.acknowledge',
