@@ -82,6 +82,14 @@ async function seed() {
     `INSERT INTO organization_role_permissions (id, role_id, permission_id) VALUES ($1, $2, $3)`,
     [randomUUID(), scopedRoleId, reviewPermission[0].id],
   );
+  const assetReadPermission = await dataSource.query(
+    `SELECT id FROM permissions WHERE key = 'organization.assets.read' AND scope = 'organization'`,
+  );
+  assert.ok(assetReadPermission[0]?.id, 'The organization asset read permission must exist.');
+  await dataSource.query(
+    `INSERT INTO organization_role_permissions (id, role_id, permission_id) VALUES ($1, $2, $3)`,
+    [randomUUID(), scopedRoleId, assetReadPermission[0].id],
+  );
   await dataSource.query(
     `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
      VALUES ($1, $2, $3, $4)`,
@@ -239,6 +247,27 @@ async function run() {
     );
     assert.equal(approvalAudit[0].count, 1);
     console.log('PASS: approval atomically creates the asset, ownership and registration record, verifies evidence and audits.');
+
+    const outsideApproval = await assets.reviewOrganizationRegistration(ids.users[0], ids.organizations[0], outsideDepartment.id, {
+      decision: 'approve',
+      reason: 'Approved by organization-wide Asset Manager for inventory scope test.',
+    });
+    assert.ok(outsideApproval.asset?.id, 'The unassigned-department application should be approved by the organization-wide Asset Manager.');
+    const scopedInventory = await assets.listOrganizationAssets(ids.users[3], ids.organizations[0]);
+    assert.ok(scopedInventory.some((item) => item.id === approvalResult.asset!.id), 'Department reviewer must see an asset in the assigned department.');
+    assert.ok(!scopedInventory.some((item) => item.id === outsideApproval.asset!.id), 'Department reviewer must not see an asset in an unassigned department.');
+    await expectException(
+      assets.getOrganizationAsset(ids.users[3], ids.organizations[0], outsideApproval.asset!.id),
+      'NotFoundException',
+    );
+    assert.ok(
+      (await assets.getOrganizationAsset(ids.users[3], ids.organizations[0], approvalResult.asset!.id)).id === approvalResult.asset!.id,
+      'Department reviewer must be able to open an asset in the assigned department.',
+    );
+    const managerInventory = await assets.listOrganizationAssets(ids.users[0], ids.organizations[0]);
+    assert.ok(managerInventory.some((item) => item.id === approvalResult.asset!.id));
+    assert.ok(managerInventory.some((item) => item.id === outsideApproval.asset!.id));
+    console.log('PASS: PostgreSQL organization inventory list/detail enforces assigned-department visibility and preserves organization-wide Asset Manager access.');
 
     const rejectedApplication = await assets.createOrganizationRegistration(ids.users[0], ids.organizations[0], {
       name: 'Rejected integration asset',
