@@ -159,9 +159,9 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT ("role_id", "permission_id") DO NOTHING
     `);
 
-    -- Department Manager receives only organization-wide overview/report visibility here.
-    -- Department-sensitive grants are intentionally withheld until department membership
-    -- and resource-level enforcement are implemented and tested.
+    // Department Manager receives only workspace/department/report visibility here.
+    // Department-sensitive grants are withheld until membership and resource-level scope
+    // enforcement are implemented and tested.
     await queryRunner.query(`
       INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
       SELECT r.id, p.id
