@@ -32,6 +32,12 @@ export class PlatformSensitiveAccessController {
     return this.service.requestAccess(request.user.id, body);
   }
 
+  @Get('requests/mine')
+  @RequirePlatformPermission('platform.sensitive_access.request')
+  listMyRequests(@Req() request: AuthenticatedRequest) {
+    return this.service.listMyRequests(request.user.id);
+  }
+
   @Get('requests')
   @RequirePlatformPermission('platform.sensitive_access.audit')
   listRequests() {
