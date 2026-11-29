@@ -7,6 +7,11 @@ import { User } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership } from './entities/organization-membership.entity';
 import { OrganizationMembershipEvent } from './entities/organization-membership-event.entity';
+import {
+  OrganizationGovernanceAppointment,
+  OrganizationGovernanceAppointmentStatus,
+  OrganizationGovernanceAppointmentType,
+} from './entities/organization-governance-appointment.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { OrganizationOnboardingEvidence } from './entities/organization-onboarding-evidence.entity';
@@ -60,7 +65,11 @@ describe('OrganizationOnboardingService', () => {
     };
     const membershipRoleRepo = { save: jest.fn(), update: jest.fn(), delete: jest.fn() };
     const membershipEventRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value) };
-    const roleRepo = { findOne: jest.fn().mockResolvedValue({ id: 'owner-role' }) };
+    const appointmentRepo = {
+      create: jest.fn((value) => value),
+      findOneBy: jest.fn().mockResolvedValue(null),
+      save: jest.fn(async (value) => ({ ...value, id: 'founding-owner-appointment-1' })),
+    };
     const userRepo = { findOneBy: jest.fn() };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
@@ -79,7 +88,7 @@ describe('OrganizationOnboardingService', () => {
       [OrganizationMembership, membershipRepo],
       [OrganizationMembershipRole, membershipRoleRepo],
       [OrganizationMembershipEvent, membershipEventRepo],
-      [OrganizationRole, roleRepo],
+      [OrganizationGovernanceAppointment, appointmentRepo],
       [User, userRepo],
       [PlatformAuditLog, auditRepo],
     ]);
@@ -102,7 +111,7 @@ describe('OrganizationOnboardingService', () => {
       email as never,
       locations as unknown as LocationsService,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
   }
 
   it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
@@ -313,8 +322,8 @@ describe('OrganizationOnboardingService', () => {
     expect(membershipRepo.save).not.toHaveBeenCalled();
   });
 
-  it('links the verified representative account as Organization Owner after platform approval', async () => {
-    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, membershipRoleRepo, auditRepo } = setup();
+  it('appoints the verified representative as Founding Owner without assigning an operational role', async () => {
+    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, membershipRoleRepo, appointmentRepo, auditRepo } = setup();
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application, status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, organizationId: 'organization-1', emailVerifiedAt: new Date() });
@@ -325,9 +334,15 @@ describe('OrganizationOnboardingService', () => {
     expect(membershipRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       organizationId: 'organization-1', userId: 'user-1', status: 'active',
     }));
-    expect(membershipRoleRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      membershipId: 'membership-1', roleId: 'owner-role', assignedByUserId: 'user-1',
+    expect(appointmentRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: 'organization-1',
+      userId: 'user-1',
+      appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+      status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      appointedByUserId: null,
+      reason: expect.stringContaining('platform approval'),
     }));
+    expect(membershipRoleRepo.save).not.toHaveBeenCalled();
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       status: OrganizationOnboardingStatus.CLAIMED, claimedByUserId: 'user-1',
     }));
@@ -337,7 +352,7 @@ describe('OrganizationOnboardingService', () => {
     expect(result.status).toBe('active');
   });
   it('preserves the original joined_at and revokes old grants when a removed membership rejoins through claim', async () => {
-    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipQueryBuilder, membershipRoleRepo, auditRepo, repos } = setup();
+    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipQueryBuilder, membershipRoleRepo, appointmentRepo, auditRepo, repos } = setup();
     const firstJoinedAt = new Date('2023-09-14T00:00:00.000Z');
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
     manager.query.mockResolvedValue([{ id: application.id }]);
@@ -377,13 +392,13 @@ describe('OrganizationOnboardingService', () => {
       }),
     );
     expect(membershipRoleRepo.delete).not.toHaveBeenCalled();
-    expect(membershipRoleRepo.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        membershipId: 'membership-1',
-        roleId: 'owner-role',
-        assignedByUserId: 'user-1',
-      }),
-    );
+    expect(membershipRoleRepo.save).not.toHaveBeenCalled();
+    expect(appointmentRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId: 'organization-1',
+      userId: 'user-1',
+      appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+      status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+    }));
     expect((repos.get(OrganizationMembershipEvent) as { save: jest.Mock }).save).toHaveBeenCalledWith(
       expect.objectContaining({
         membershipId: 'membership-1',
