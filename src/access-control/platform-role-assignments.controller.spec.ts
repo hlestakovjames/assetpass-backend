@@ -170,4 +170,24 @@ describe('PlatformRoleAssignmentsController protected Global Administrator', () 
     expect(grants.manager.transaction).not.toHaveBeenCalled();
     expect(permissions.find).not.toHaveBeenCalled();
   });
+  it('rejects permission grants outside a delegated role ceiling before writing grants', async () => {
+    roles.findOneBy.mockResolvedValue({
+      id: 'moderator-assignment',
+      userId: 'target-user',
+      role: PlatformRoleName.MODERATOR,
+      revokedAt: null,
+    });
+    permissions.find.mockResolvedValue([
+      { id: 'permission-users-read', key: 'platform.users.read', scope: 'platform' },
+    ]);
+
+    await expect(controller.replaceAssignmentPermissions(
+      'moderator-assignment',
+      { user: { id: 'global-admin-1' } } as never,
+      { permissionKeys: ['platform.users.read'], reason: 'Attempted out-of-scope grant.' },
+    )).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(grants.manager.transaction).not.toHaveBeenCalled();
+  });
+
 });

@@ -24,7 +24,7 @@ describe('PlatformPermissionGuard', () => {
     platformRoles = { find: jest.fn().mockResolvedValue([]) };
     grants = { findOne: jest.fn().mockResolvedValue(null) };
     permissions = { find: jest.fn().mockResolvedValue([
-      { id: 'permission-1', key: 'platform.users.read', scope: PermissionScope.PLATFORM },
+      { id: 'permission-1', key: 'platform.marketplace.moderate', scope: PermissionScope.PLATFORM },
     ]) };
     guard = new PlatformPermissionGuard(
       reflector as unknown as Reflector,
@@ -36,7 +36,7 @@ describe('PlatformPermissionGuard', () => {
 
   it('allows Global Administrator platform operational access without delegated grants', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
-      key === 'platform_permission' ? 'platform.users.read' : false,
+      key === 'platform_permission' ? 'platform.marketplace.moderate' : false,
     );
     platformRoles.find.mockResolvedValue([
       { id: 'ga-assignment', role: PlatformRoleName.GLOBAL_ADMINISTRATOR },
@@ -48,7 +48,7 @@ describe('PlatformPermissionGuard', () => {
 
   it('allows a non-central platform role only when its own assignment has the permission', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
-      key === 'platform_permission' ? 'platform.users.read' : false,
+      key === 'platform_permission' ? 'platform.marketplace.moderate' : false,
     );
     platformRoles.find.mockResolvedValue([
       { id: 'moderator-assignment', role: PlatformRoleName.MODERATOR },
@@ -59,12 +59,12 @@ describe('PlatformPermissionGuard', () => {
     expect(grants.findOne).toHaveBeenCalledTimes(1);
     const grantQuery = grants.findOne.mock.calls[0][0];
     expect(grantQuery.where.permissionId._value).toEqual(['permission-1']);
-    expect(grantQuery.where.platformRoleId._value).toEqual(['moderator-assignment']);
+    expect(grantQuery.where.platformRoleId).toBe('moderator-assignment');
   });
 
   it('denies a delegated platform role without the requested permission', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
-      key === 'platform_permission' ? 'platform.users.read' : false,
+      key === 'platform_permission' ? 'platform.marketplace.moderate' : false,
     );
     platformRoles.find.mockResolvedValue([
       { id: 'staff-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
@@ -84,48 +84,23 @@ describe('PlatformPermissionGuard', () => {
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('allows a delegated approver with either sensitive-access approval or audit permission to view the queue', async () => {
+  it('denies delegated staff access to sensitive-access approval and audit permissions outside their role ceiling', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'platform_any_permissions'
         ? ['platform.sensitive_access.audit', 'platform.sensitive_access.approve']
         : undefined,
     );
     platformRoles.find.mockResolvedValue([
-      { id: 'security-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
-    ]);
-    permissions.find.mockResolvedValue([
-      { id: 'approve-permission', key: 'platform.sensitive_access.approve', scope: PermissionScope.PLATFORM },
-    ]);
-    grants.findOne.mockResolvedValue({ id: 'grant-1' });
-
-    await expect(guard.canActivate(context())).resolves.toBe(true);
-    const permissionQuery = permissions.find.mock.calls[0][0];
-    expect(permissionQuery.where.key._value).toEqual([
-      'platform.sensitive_access.audit',
-      'platform.sensitive_access.approve',
-    ]);
-    expect(permissionQuery.where.scope).toBe(PermissionScope.PLATFORM);
-    expect(grants.findOne.mock.calls[0][0].where.permissionId._value).toEqual([
-      'approve-permission',
-    ]);
-  });
-
-  it('also allows a delegated auditor with only sensitive-access audit permission to view the queue', async () => {
-    reflector.getAllAndOverride.mockImplementation((key: string) =>
-      key === 'platform_any_permissions'
-        ? ['platform.sensitive_access.audit', 'platform.sensitive_access.approve']
-        : undefined,
-    );
-    platformRoles.find.mockResolvedValue([
-      { id: 'auditor-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+      { id: 'staff-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
     ]);
     permissions.find.mockResolvedValue([
       { id: 'audit-permission', key: 'platform.sensitive_access.audit', scope: PermissionScope.PLATFORM },
+      { id: 'approve-permission', key: 'platform.sensitive_access.approve', scope: PermissionScope.PLATFORM },
     ]);
-    grants.findOne.mockResolvedValue({ id: 'grant-audit' });
 
-    await expect(guard.canActivate(context())).resolves.toBe(true);
-    expect(grants.findOne.mock.calls[0][0].where.permissionId._value).toEqual(['audit-permission']);
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(permissions.find).toHaveBeenCalled();
+    expect(grants.findOne).not.toHaveBeenCalled();
   });
 
   it('denies a delegated role when it has neither permission in an any-of requirement', async () => {
@@ -148,7 +123,7 @@ describe('PlatformPermissionGuard', () => {
 
   it('queries only active platform role appointments so revoked grants cannot authorize requests', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
-      key === 'platform_permission' ? 'platform.users.read' : false,
+      key === 'platform_permission' ? 'platform.marketplace.moderate' : false,
     );
     platformRoles.find.mockResolvedValue([]);
 
@@ -162,7 +137,7 @@ describe('PlatformPermissionGuard', () => {
 
   it('rejects a permission that is not platform-scoped', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
-      key === 'platform_permission' ? 'organization.assets.read' : false,
+      key === 'platform_permission' ? 'platform.users.read' : false,
     );
     platformRoles.find.mockResolvedValue([
       { id: 'admin-assignment', role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR },
@@ -171,7 +146,40 @@ describe('PlatformPermissionGuard', () => {
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
     const permissionQuery = permissions.find.mock.calls[0][0];
-    expect(permissionQuery.where.key._value).toEqual(['organization.assets.read']);
+    expect(permissionQuery.where.key._value).toEqual(['platform.users.read']);
     expect(permissionQuery.where.scope).toBe(PermissionScope.PLATFORM);
   });
+  it('does not cross-match a grant from one role against another role ceiling in an any-of check', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_any_permissions'
+        ? ['platform.marketplace.moderate', 'platform.users.approve']
+        : undefined,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'moderator-assignment', role: PlatformRoleName.MODERATOR },
+      { id: 'central-assignment', role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR },
+    ]);
+    permissions.find.mockResolvedValue([
+      { id: 'moderate-permission', key: 'platform.marketplace.moderate', scope: PermissionScope.PLATFORM },
+      { id: 'approve-permission', key: 'platform.users.approve', scope: PermissionScope.PLATFORM },
+    ]);
+    grants.findOne
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'central-approve-grant' });
+
+    await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(grants.findOne).toHaveBeenNthCalledWith(1, {
+      where: {
+        platformRoleId: 'moderator-assignment',
+        permissionId: expect.objectContaining({ _value: ['moderate-permission'] }),
+      },
+    });
+    expect(grants.findOne).toHaveBeenNthCalledWith(2, {
+      where: {
+        platformRoleId: 'central-assignment',
+        permissionId: expect.objectContaining({ _value: ['approve-permission'] }),
+      },
+    });
+  });
+
 });

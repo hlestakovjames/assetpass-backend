@@ -475,7 +475,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
       .send({ permissionKeys: ['platform.users.read'], reason: 'Attempted broad department grant.' })
       .expect(400);
 
-    expect(response.body.message).toContain('Department/Business Unit Managers are limited');
+    expect(response.body.message).toContain('outside the Department/Business Unit Manager authority ceiling');
     expect(roleGrantsRepository.manager.transaction).not.toHaveBeenCalled();
   });
 

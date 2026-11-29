@@ -13,6 +13,7 @@ import {
 } from '../platform-governance/entities/platform-role.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
+import { isPermissionWithinPlatformRoleCeiling } from './platform-role-permission-ceilings';
 import {
   PLATFORM_GLOBAL_ADMIN_ONLY_KEY,
   PLATFORM_PERMISSION_KEY,
@@ -87,12 +88,26 @@ export class PlatformPermissionGuard implements CanActivate {
       throw new ForbiddenException('Platform permission is not registered.');
     }
 
-    const grant = await this.grants.findOne({
-      where: {
-        platformRoleId: In(roles.map((role) => role.id)),
-        permissionId: In(permissions.map((permission) => permission.id)),
-      },
-    });
+    // Keep each grant paired with the exact role whose ceiling permits it.
+    // A cross-product query here could let one role's grant authorize a key
+    // that is only permitted by another role held by the same user.
+    let grant: PlatformRolePermission | null = null;
+    for (const role of roles) {
+      const rolePermissionIds = permissions
+        .filter((permission) =>
+          isPermissionWithinPlatformRoleCeiling(role.role, permission.key),
+        )
+        .map((permission) => permission.id);
+      if (!rolePermissionIds.length) continue;
+
+      grant = await this.grants.findOne({
+        where: {
+          platformRoleId: role.id,
+          permissionId: In(rolePermissionIds),
+        },
+      });
+      if (grant) break;
+    }
 
     if (!grant) {
       throw new ForbiddenException(
