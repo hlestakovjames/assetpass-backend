@@ -78,4 +78,23 @@ describe('PlatformAccessController legacy administrator routes', () => {
 
     expect(platformRoles.findOne).not.toHaveBeenCalled();
   });
+  it('rejects legacy Central Administrator grants outside its approved ceiling', async () => {
+    platformRoles.findOne.mockResolvedValue({
+      id: 'central-admin-assignment',
+      userId: 'target-user',
+      role: 'Central Platform Administrator',
+      revokedAt: null,
+    });
+    const permissionRepository = (controller as any).permissions;
+    permissionRepository.find.mockResolvedValue([
+      { id: 'security-permission', key: 'platform.security.manage', scope: 'platform' },
+    ]);
+
+    await expect(controller.replaceAdministratorPermissions(
+      'target-user',
+      { user: { id: actorId } } as never,
+      { permissionKeys: ['platform.security.manage'], reason: 'Attempted sensitive grant.' },
+    )).rejects.toBeInstanceOf(BadRequestException);
+  });
+
 });
