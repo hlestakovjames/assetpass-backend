@@ -63,7 +63,7 @@ export class PlatformUsersController {
   }
 
   @Patch(':userId/approval')
-  @RequirePlatformPermission('platform.users.review')
+  @RequirePlatformPermission('platform.users.approve')
   async review(
     @Param('userId') userId: string,
     @Req() request: AuthenticatedRequest,
