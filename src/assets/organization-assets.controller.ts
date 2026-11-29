@@ -12,6 +12,23 @@ type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 export class OrganizationAssetsController {
   constructor(private readonly service: AssetsService) {}
 
+  @Get()
+  listAssets(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.service.listOrganizationAssets(request.user.id, organizationId);
+  }
+
+  @Get(':assetId')
+  getAsset(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('assetId') assetId: string,
+  ) {
+    return this.service.getOrganizationAsset(request.user.id, organizationId, assetId);
+  }
+
   @Post('registrations')
   @UseGuards(CookieCsrfGuard)
   create(
