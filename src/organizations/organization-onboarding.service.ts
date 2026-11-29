@@ -547,23 +547,23 @@ export class OrganizationOnboardingService {
     // presigned PUT URL can be reused until expiry, so it must never point at
     // the object that reviewers will later download.
     const uploadObjectKey = record.objectKey;
-    const verifiedObjectKey = `organization-onboarding/verified/${applicationId}/${evidenceId}/${randomUUID()}`;
-    await this.evidenceStorage.copyObject(uploadObjectKey, verifiedObjectKey);
+    const immutableObjectKey = `organization-onboarding/immutable/${applicationId}/${evidenceId}/${randomUUID()}`;
+    await this.evidenceStorage.copyObject(uploadObjectKey, immutableObjectKey);
 
-    let verifiedObject: Awaited<ReturnType<OrganizationEvidenceStorageService['headObject']>>;
+    let immutableObject: Awaited<ReturnType<OrganizationEvidenceStorageService['headObject']>>;
     try {
-      verifiedObject = await this.evidenceStorage.headObject(verifiedObjectKey);
+      immutableObject = await this.evidenceStorage.headObject(immutableObjectKey);
     } catch (error) {
-      try { await this.evidenceStorage.deleteObject(verifiedObjectKey); } catch { /* retain upload intent for safe retry */ }
+      try { await this.evidenceStorage.deleteObject(immutableObjectKey); } catch { /* retain upload intent for safe retry */ }
       throw error;
     }
-    const promotedObjectValid = verifiedObject.contentLength === record.fileSizeBytes &&
-      verifiedObject.contentType.toLowerCase() === record.contentType &&
-      verifiedObject.metadata.applicationId === applicationId &&
-      verifiedObject.metadata.evidenceId === evidenceId &&
-      verifiedObject.metadata.evidenceType === record.evidenceType;
+    const promotedObjectValid = immutableObject.contentLength === record.fileSizeBytes &&
+      immutableObject.contentType.toLowerCase() === record.contentType &&
+      immutableObject.metadata.applicationId === applicationId &&
+      immutableObject.metadata.evidenceId === evidenceId &&
+      immutableObject.metadata.evidenceType === record.evidenceType;
     if (!promotedObjectValid) {
-      try { await this.evidenceStorage.deleteObject(verifiedObjectKey); } catch { /* retain failed metadata for investigation */ }
+      try { await this.evidenceStorage.deleteObject(immutableObjectKey); } catch { /* retain failed metadata for investigation */ }
       try { await this.evidenceStorage.deleteObject(uploadObjectKey); } catch { /* retain failed metadata for investigation */ }
       record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
       await this.evidence.save(record);
@@ -593,7 +593,7 @@ export class OrganizationOnboardingService {
       });
     }
 
-    record.objectKey = verifiedObjectKey;
+    record.objectKey = immutableObjectKey;
     record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.UPLOADED;
     record.uploadedAt = new Date();
     const saved = await this.evidence.save(record);
