@@ -10,7 +10,7 @@ describe('PlatformPermissionGuard', () => {
   let reflector: jest.Mocked<Pick<Reflector, 'getAllAndOverride'>>;
   let platformRoles: { find: jest.Mock };
   let grants: { findOne: jest.Mock };
-  let permissions: { findOne: jest.Mock };
+  let permissions: { find: jest.Mock };
   let guard: PlatformPermissionGuard;
 
   const context = (userId = 'user-1') => ({
@@ -23,9 +23,9 @@ describe('PlatformPermissionGuard', () => {
     reflector = { getAllAndOverride: jest.fn() };
     platformRoles = { find: jest.fn().mockResolvedValue([]) };
     grants = { findOne: jest.fn().mockResolvedValue(null) };
-    permissions = { findOne: jest.fn().mockResolvedValue({
-      id: 'permission-1', key: 'platform.users.read', scope: PermissionScope.PLATFORM,
-    }) };
+    permissions = { find: jest.fn().mockResolvedValue([
+      { id: 'permission-1', key: 'platform.users.read', scope: PermissionScope.PLATFORM },
+    ]) };
     guard = new PlatformPermissionGuard(
       reflector as unknown as Reflector,
       platformRoles as never,
@@ -84,6 +84,51 @@ describe('PlatformPermissionGuard', () => {
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('allows a delegated approver with either sensitive-access approval or audit permission to view the queue', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_any_permissions'
+        ? ['platform.sensitive_access.audit', 'platform.sensitive_access.approve']
+        : undefined,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'security-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+    ]);
+    permissions.find.mockResolvedValue([
+      { id: 'audit-permission', key: 'platform.sensitive_access.audit', scope: PermissionScope.PLATFORM },
+      { id: 'approve-permission', key: 'platform.sensitive_access.approve', scope: PermissionScope.PLATFORM },
+    ]);
+    grants.findOne.mockResolvedValue({ id: 'grant-1' });
+
+    await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(permissions.find).toHaveBeenCalledWith({
+      where: {
+        key: { _type: 'in', _value: ['platform.sensitive_access.audit', 'platform.sensitive_access.approve'] },
+        scope: PermissionScope.PLATFORM,
+      },
+    });
+    expect(grants.findOne.mock.calls[0][0].where.permissionId._value).toEqual([
+      'audit-permission', 'approve-permission',
+    ]);
+  });
+
+  it('denies a delegated role when it has neither permission in an any-of requirement', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_any_permissions'
+        ? ['platform.sensitive_access.audit', 'platform.sensitive_access.approve']
+        : undefined,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'staff-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+    ]);
+    permissions.find.mockResolvedValue([
+      { id: 'audit-permission', key: 'platform.sensitive_access.audit', scope: PermissionScope.PLATFORM },
+      { id: 'approve-permission', key: 'platform.sensitive_access.approve', scope: PermissionScope.PLATFORM },
+    ]);
+    grants.findOne.mockResolvedValue(null);
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('queries only active platform role appointments so revoked grants cannot authorize requests', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'platform_permission' ? 'platform.users.read' : false,
@@ -108,8 +153,8 @@ describe('PlatformPermissionGuard', () => {
     permissions.findOne.mockResolvedValue(null);
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
-    expect(permissions.findOne).toHaveBeenCalledWith({
-      where: { key: 'organization.assets.read', scope: PermissionScope.PLATFORM },
+    expect(permissions.find).toHaveBeenCalledWith({
+      where: { key: { _type: 'in', _value: ['organization.assets.read'] }, scope: PermissionScope.PLATFORM },
     });
   });
 });
