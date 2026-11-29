@@ -69,6 +69,27 @@ describe('OrganizationEvidenceStorageService', () => {
     expect(url.searchParams.get('response-content-disposition')).toContain('attachment');
     expect(url.searchParams.get('X-Amz-Signature')).toMatch(/^[a-f0-9]{64}$/);
   });
+  it('caps a reviewer download URL to the remaining approved access window', () => {
+    const service = new OrganizationEvidenceStorageService();
+    const result = service.createPresignedDownload(
+      'organization-onboarding/application-1/evidence-1',
+      'application/pdf',
+      'registration-certificate.pdf',
+      37,
+    );
+    const url = new URL(result.downloadUrl);
+    expect(url.searchParams.get('X-Amz-Expires')).toBe('37');
+    expect(result.expiresAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('rejects download URL lifetimes outside the supported bound', () => {
+    const service = new OrganizationEvidenceStorageService();
+    expect(() => service.createPresignedDownload('key', 'application/pdf', 'evidence.pdf', 0))
+      .toThrow(ServiceUnavailableException);
+    expect(() => service.createPresignedDownload('key', 'application/pdf', 'evidence.pdf', 301))
+      .toThrow(ServiceUnavailableException);
+  });
+
   it('rejects non-Neon or non-HTTPS storage endpoints before signing credentials', () => {
     process.env.AWS_ENDPOINT_URL_S3 = 'https://example.com';
     const service = new OrganizationEvidenceStorageService();
