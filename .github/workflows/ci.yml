@@ -167,7 +167,10 @@ jobs:
             FROM (VALUES
               ('organization.governance.manage', 'organization'),
               ('organization.assets.review', 'organization'),
+              ('platform.users.read', 'platform'),
               ('platform.users.approve', 'platform'),
+              ('platform.organizations.read', 'platform'),
+              ('platform.organizations.review', 'platform'),
               ('platform.assets.review', 'platform'),
               ('platform.analytics.assets.view', 'platform')
             ) AS expected(permission_key, permission_scope)
@@ -616,6 +619,8 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back platform directory permissions migration
+        run: npm run migration:revert
       - name: Roll back purpose-bound sensitive access migration
         run: npm run migration:revert
       - name: Roll back organization department scope migration
