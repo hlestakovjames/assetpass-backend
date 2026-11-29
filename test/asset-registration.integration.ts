@@ -258,7 +258,7 @@ async function run() {
     assert.ok(scopedInventory.some((item) => item.id === approvalResult.asset!.id), 'Department reviewer must see an asset in the assigned department.');
     assert.ok(!scopedInventory.some((item) => item.id === outsideApprovalResult.asset!.id), 'Department reviewer must not see an asset in an unassigned department.');
     await expectException(
-      assets.getOrganizationAsset(ids.users[3], ids.organizations[0], outsideApproval.asset!.id),
+      assets.getOrganizationAsset(ids.users[3], ids.organizations[0], outsideApprovalResult.asset!.id),
       'NotFoundException',
     );
     assert.ok(
