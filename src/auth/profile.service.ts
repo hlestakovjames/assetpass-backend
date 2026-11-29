@@ -113,8 +113,10 @@ export class ProfileService {
       const profile = repository.create({
         ...merged,
         userId,
-        regionId: location?.regionId ?? existing?.regionId ?? null,
-        cityId: location?.cityId ?? existing?.cityId ?? null,
+        // A resolved null is intentional when a country/region selection is cleared.
+        // Do not fall back to identifiers belonging to the previous location.
+        regionId: location ? location.regionId : existing?.regionId ?? null,
+        cityId: location ? location.cityId : existing?.cityId ?? null,
         profilePhotoUrl: existing?.profilePhotoUrl ?? null,
       });
       await repository.save(profile);
