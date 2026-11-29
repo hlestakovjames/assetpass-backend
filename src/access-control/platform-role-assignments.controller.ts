@@ -29,6 +29,7 @@ import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformOwner } from './platform-permission.decorator';
+import { isPermissionWithinPlatformRoleCeiling } from './platform-role-permission-ceilings';
 import { PlatformSensitiveAccessService, PLATFORM_USER_DIRECTORY_RESOURCE_ID } from './platform-sensitive-access.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
@@ -231,14 +232,13 @@ export class PlatformRoleAssignmentsController {
     if (permissions.length !== keys.length) {
       throw new BadRequestException('One or more permission keys are invalid or not platform-scoped.');
     }
-    if (role.role === PlatformRoleName.DEPARTMENT_BUSINESS_UNIT_MANAGER) {
-      const safeDepartmentPermissions = new Set([
-        'platform.overview.view',
-        'platform.analytics.assets.view',
-      ]);
-      if (keys.some((key) => !safeDepartmentPermissions.has(key))) {
-        throw new BadRequestException('Department/Business Unit Managers are limited to aggregate overview permissions until platform department scoping is implemented.');
-      }
+    const outsideRoleCeiling = keys.filter((key) =>
+      !isPermissionWithinPlatformRoleCeiling(role.role, key),
+    );
+    if (outsideRoleCeiling.length) {
+      throw new BadRequestException(
+        `Permission(s) outside the ${role.role} authority ceiling: ${outsideRoleCeiling.join(', ')}.`,
+      );
     }
     await this.grants.manager.transaction(async (manager) => {
       await manager.getRepository(PlatformRolePermission).delete({ platformRoleId: role.id });
