@@ -123,6 +123,8 @@ jobs:
         run: npm run migration:run
       - name: Verify applied migrations
         run: npm run migration:show
+      - name: Verify existing Global Administrator identity and grant migration continuity
+        run: npx ts-node -r tsconfig-paths/register test/global-administrator-role-continuity.integration.ts
       - name: Verify department-scoped asset inventory permission
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
