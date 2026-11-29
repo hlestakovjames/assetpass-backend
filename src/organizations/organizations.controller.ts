@@ -36,6 +36,21 @@ export class OrganizationsController {
     return this.service.getWorkspace(request.user.id, organizationId);
   }
 
+  @Patch(':organizationId/profile')
+  @UseGuards(CookieCsrfGuard)
+  updateOrganizationProfile(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Body() body: {
+      displayName?: unknown; category?: unknown; contactEmail?: unknown;
+      contactPhone?: unknown; website?: unknown; description?: unknown;
+      countryCode?: unknown; countryName?: unknown; county?: unknown; city?: unknown;
+      physicalAddress?: unknown; postalAddress?: unknown; postalCode?: unknown;
+    },
+  ) {
+    return this.service.updateOrganizationProfile(request.user.id, organizationId, body);
+  }
+
   @Get(':organizationId/roles')
   listRoles(@Req() request: AuthenticatedRequest, @Param('organizationId') organizationId: string) {
     return this.service.listRoles(request.user.id, organizationId);
