@@ -76,6 +76,7 @@ describe('PlatformSensitiveAccessService', () => {
     const grant = { id: 'directory-grant-1', resourceType: 'platform_user_directory', resourceId: directoryId, organizationId: null, status: PlatformSensitiveAccessStatus.PENDING };
     const grantRepository = {
       findOneBy: jest.fn().mockResolvedValue(null),
+      findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((value) => value),
       save: jest.fn().mockResolvedValue(grant),
     };
