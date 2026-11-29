@@ -173,7 +173,7 @@ jobs:
             ) AS expected(permission_key, permission_scope)
             WHERE NOT EXISTS (
               SELECT 1 FROM permissions actual
-              WHERE actual.key = expected.permission_key AND actual.scope = expected.permission_scope
+              WHERE actual.key = expected.permission_key AND actual.scope::text = expected.permission_scope
             );
             IF missing_permissions IS NOT NULL THEN
               RAISE EXCEPTION 'Expected Phase 1 RBAC permissions are missing: %', missing_permissions;
