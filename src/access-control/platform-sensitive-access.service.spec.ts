@@ -160,6 +160,61 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('denies an expired user-directory grant before any protected record can be exposed', async () => {
+    const directoryId = '00000000-0000-4000-8000-000000000001';
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.assertActiveGrant(actorId, 'platform_user_directory', directoryId, null))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    const lookup = grantRepository.findOne.mock.calls[0][0];
+    expect(lookup.where).toEqual(expect.objectContaining({
+      requesterUserId: actorId,
+      resourceType: 'platform_user_directory',
+      resourceId: directoryId,
+      organizationId: expect.anything(),
+      status: PlatformSensitiveAccessStatus.APPROVED,
+      expiresAt: expect.anything(),
+    }));
+    expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'platform.sensitive_access.denied',
+      outcome: 'denied',
+    }));
+  });
+
+  it('denies a user-directory grant that belongs to a different requester', async () => {
+    const directoryId = '00000000-0000-4000-8000-000000000001';
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.assertActiveGrant(actorId, 'platform_user_directory', directoryId, null))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grantRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        requesterUserId: actorId,
+        resourceType: 'platform_user_directory',
+        resourceId: directoryId,
+        status: PlatformSensitiveAccessStatus.APPROVED,
+      }),
+    }));
+    expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: actorId,
+      action: 'platform.sensitive_access.denied',
+    }));
+  });
+
   it('checks a separate approved grant for the platform organization directory', async () => {
     const directoryId = '00000000-0000-4000-8000-000000000002';
     const auditSave = jest.fn().mockResolvedValue({});
