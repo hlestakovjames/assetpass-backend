@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   INestApplication,
   Injectable,
   UnauthorizedException,
@@ -188,14 +189,18 @@ describe('Protected Global Administrator succession HTTP integration (e2e)', () 
     );
   });
 
-  it('does not allow the outgoing owner to accept on behalf of the named successor', async () => {
+  it('rejects outgoing-owner acceptance when the protected service denies the wrong actor', async () => {
+    successionService.acceptRoutineSuccession.mockRejectedValue(
+      new ForbiddenException('Only the named successor can accept this invitation.'),
+    );
+
     await request(app.getHttpServer())
       .post(`/api/v1/platform/governance/succession/${SUCCESSION_ID}/accept`)
       .set('Authorization', 'Bearer owner-token')
       .set('Origin', ORIGIN)
       .set('Cookie', `assetpass_csrf=${CSRF}`)
       .set('X-CSRF-Token', CSRF)
-      .expect(201);
+      .expect(403);
 
     expect(successionService.acceptRoutineSuccession).toHaveBeenCalledWith(
       OWNER_ID,
