@@ -85,6 +85,7 @@ jobs:
     env:
       NODE_ENV: test
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/assetpass_ci
+      MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/assetpass_ci
       JWT_ACCESS_SECRET: ci-only-secret-for-migration-validation-that-is-at-least-64-characters-long
       JWT_ACCESS_ISSUER: assetpass-api
       JWT_ACCESS_AUDIENCE: assetpass-app
