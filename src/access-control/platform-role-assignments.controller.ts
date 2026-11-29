@@ -17,6 +17,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import {
@@ -97,6 +98,7 @@ export class PlatformRoleAssignmentsController {
   }
 
   @Post('role-assignments')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async assignRole(
     @Req() request: AuthenticatedRequest,
@@ -146,6 +148,7 @@ export class PlatformRoleAssignmentsController {
   }
 
   @Delete('role-assignments/:roleId')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async revokeRole(
     @Param('roleId') roleId: string,
@@ -191,6 +194,7 @@ export class PlatformRoleAssignmentsController {
   }
 
   @Put('role-assignments/:roleId/permissions')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async replaceAssignmentPermissions(
     @Param('roleId') roleId: string,
