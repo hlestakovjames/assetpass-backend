@@ -6,9 +6,10 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  * platform roles receive no implicit grants; the Global Administrator must
  * explicitly delegate platform permissions.
  *
- * The legacy organization_owner / organization_admin keys remain available
- * for existing onboarding and membership flows until the separate governance
- * appointment transition is completed and validated.
+ * The legacy organization_admin / organization_member rows remain active only
+ * to preserve historical membership assignments and retain minimal workspace
+ * overview access. organization_owner is deactivated and backfilled to the
+ * separate Founding Owner governance appointment.
  */
 export class CompletePhaseOneRolePermissionCatalog1795800000000
   implements MigrationInterface {
@@ -179,22 +180,6 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT ("key") WHERE "organization_id" IS NULL DO NOTHING
     `);
 
-    // Legacy Organization Administrator retains its established delegated
-    // administration role and receives explicit Marketplace governance permissions.
-    await queryRunner.query(`
-      INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
-      SELECT r.id, p.id
-      FROM "organization_roles" r
-      JOIN "permissions" p ON p.key IN (
-        'organization.roles.read',
-        'organization.assets.review',
-        'organization.marketplace.participation.manage',
-        'organization.marketplace.representatives.manage'
-      )
-      WHERE r.organization_id IS NULL AND r.key = 'organization_admin'
-      ON CONFLICT ("role_id", "permission_id") DO NOTHING
-    `);
-
     // Every operational role may open its organization workspace shell. This
     // does not grant asset, membership, custody or other operational access.
     await queryRunner.query(`
@@ -207,6 +192,26 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
           'organization_owner', 'organization_admin', 'organization_member',
           'asset_manager', 'department_manager', 'technician', 'asset_custodian', 'auditor'
         )
+      ON CONFLICT ("role_id", "permission_id") DO NOTHING
+    `);
+
+    // Retain legacy assignments for history/transition, but remove their
+    // former broad permissions. Legacy accounts keep only the minimal
+    // workspace summary permission and must be migrated to a baseline role
+    // before receiving operational access again.
+    await queryRunner.query(`
+      DELETE FROM "organization_role_permissions"
+      WHERE "role_id" IN (
+        SELECT id FROM "organization_roles"
+        WHERE "organization_id" IS NULL AND "key" IN ('organization_admin', 'organization_member')
+      )
+    `);
+    await queryRunner.query(`
+      INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
+      SELECT r.id, p.id
+      FROM "organization_roles" r
+      JOIN "permissions" p ON p.key = 'organization.overview.read'
+      WHERE r.organization_id IS NULL AND r.key IN ('organization_admin', 'organization_member')
       ON CONFLICT ("role_id", "permission_id") DO NOTHING
     `);
 
@@ -415,6 +420,27 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
           'organization.assets.read',
           'organization.assets.manage'
         )
+      ON CONFLICT ("role_id", "permission_id") DO NOTHING
+    `);
+    await queryRunner.query(`
+      INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
+      SELECT r.id, p.id
+      FROM "organization_roles" r
+      CROSS JOIN "permissions" p
+      WHERE r.organization_id IS NULL AND r.key = 'organization_admin'
+        AND p.key IN (
+          'organization.members.read', 'organization.members.manage',
+          'organization.roles.manage', 'organization.assets.read', 'organization.assets.manage'
+        )
+      ON CONFLICT ("role_id", "permission_id") DO NOTHING
+    `);
+    await queryRunner.query(`
+      INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
+      SELECT r.id, p.id
+      FROM "organization_roles" r
+      CROSS JOIN "permissions" p
+      WHERE r.organization_id IS NULL AND r.key = 'organization_member'
+        AND p.key = 'organization.assets.read'
       ON CONFLICT ("role_id", "permission_id") DO NOTHING
     `);
     await queryRunner.query(`
