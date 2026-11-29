@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformRole, PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
@@ -62,6 +63,7 @@ export class PlatformAccessController {
   }
 
   @Post('administrators')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async assignAdministrator(@Req() request: AuthenticatedRequest, @Body() body: { userId: string; reason: string }) {
     if (!body || typeof body.userId !== 'string' || typeof body.reason !== 'string' || !body.reason.trim()) {
@@ -96,6 +98,7 @@ export class PlatformAccessController {
   }
 
   @Delete('administrators/:userId')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async revokeAdministrator(@Param('userId') userId: string, @Req() request: AuthenticatedRequest) {
     const role = await this.platformRoles.findOne({
@@ -132,6 +135,7 @@ export class PlatformAccessController {
   }
 
   @Put('administrators/:userId/permissions')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async replaceAdministratorPermissions(
     @Param('userId') userId: string,
