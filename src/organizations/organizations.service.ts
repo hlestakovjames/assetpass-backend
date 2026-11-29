@@ -254,7 +254,7 @@ export class OrganizationsService {
       await this.assertPermission(actorUserId, organizationId, 'organization.members.manage', manager);
       await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
       if (input.roleKey === 'asset_manager') {
-        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager, true);
         if (managerCount >= 3) throw new ConflictException('An organization may have at most three active or pending Asset Manager appointments.');
       }
       const membershipRepo = manager.getRepository(OrganizationMembership);
@@ -529,9 +529,13 @@ export class OrganizationsService {
     });
   }
 
-  private async countActiveAssetManagers(organizationId: string, manager?: EntityManager): Promise<number> {
+  private async countActiveAssetManagers(
+    organizationId: string,
+    manager?: EntityManager,
+    includePending = false,
+  ): Promise<number> {
     const membershipRepository = manager?.getRepository(OrganizationMembership) ?? this.memberships;
-    return membershipRepository.createQueryBuilder('membership')
+    const query = membershipRepository.createQueryBuilder('membership')
       .innerJoin(
         OrganizationMembershipRole,
         'assignment',
@@ -543,11 +547,14 @@ export class OrganizationsService {
         'role.id = assignment.role_id AND role.is_active = true AND role.key = :roleKey AND (role.organization_id IS NULL OR role.organization_id = membership.organization_id)',
         { roleKey: 'asset_manager' },
       )
-      .where('membership.organization_id = :organizationId', { organizationId })
-      .andWhere('membership.status IN (:...statuses)', {
-        statuses: [OrganizationMembershipStatus.ACTIVE, OrganizationMembershipStatus.PENDING],
-      })
-      .getCount();
+      .where('membership.organization_id = :organizationId', { organizationId });
+    query.andWhere(
+      includePending ? 'membership.status IN (:...statuses)' : 'membership.status = :activeStatus',
+      includePending
+        ? { statuses: [OrganizationMembershipStatus.ACTIVE, OrganizationMembershipStatus.PENDING] }
+        : { activeStatus: OrganizationMembershipStatus.ACTIVE },
+    );
+    return query.getCount();
   }
 
   private async assertPermission(
