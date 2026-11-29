@@ -46,6 +46,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ('platform.analytics.export', 'Export platform analytics', 'Export authorized platform analytics with disclosure controls.', 'platform'),
       ('platform.users.manage', 'Manage platform users', 'Perform explicitly authorized platform account administration.', 'platform'),
       ('platform.users.approve', 'Review user approval', 'Approve or reject internal user account applications.', 'platform'),
+      ('platform.assets.review', 'Review platform asset registrations', 'Review individual asset registration applications within platform review authority.', 'platform'),
       ('platform.roles.read', 'View platform roles and grants', 'View platform role assignments and delegated permission grants.', 'platform'),
       ('platform.access.assign', 'Assign platform roles', 'Assign eligible non-Global-Administrator platform roles with a documented reason.', 'platform'),
       ('platform.access.revoke', 'Revoke platform roles', 'Revoke eligible platform role assignments and record the reason.', 'platform'),
@@ -67,6 +68,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ('platform.owned_assets.manage', 'Manage AssetPass-owned assets', 'Manage AssetPass-owned assets under platform asset lifecycle controls.', 'platform'),
 
       ('organization.overview.read', 'View organization overview', 'View organization workspace summaries within the active organization.', 'organization'),
+      ('organization.assets.review', 'Review organization asset registrations', 'Review asset registration applications submitted in the active organization.', 'organization'),
       ('organization.governance.read', 'View organization governance', 'View organization governance records where separately authorized.', 'organization'),
       ('organization.governance.manage', 'Manage organization governance', 'Manage protected organization governance appointments and delegate operational roles without inheriting asset-operation permissions.', 'organization'),
       ('organization.departments.read', 'View departments', 'View department records within the active organization; department-level data access must remain scoped.', 'organization'),
@@ -184,6 +186,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       FROM "organization_roles" r
       JOIN "permissions" p ON p.key IN (
         'organization.roles.read',
+        'organization.assets.review',
         'organization.marketplace.participation.manage',
         'organization.marketplace.representatives.manage'
       )
@@ -221,6 +224,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
         'organization.departments.manage',
         'organization.assets.read',
         'organization.assets.manage',
+        'organization.assets.review',
         'organization.assignments.read',
         'organization.assignments.manage',
         'organization.custody.read',
@@ -366,7 +370,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       DELETE FROM "organization_role_permissions"
       WHERE "permission_id" IN (
         SELECT id FROM "permissions" WHERE "key" IN (
-          'organization.overview.read', 'organization.governance.read', 'organization.governance.manage',
+          'organization.overview.read', 'organization.assets.review', 'organization.governance.read', 'organization.governance.manage',
           'organization.departments.read', 'organization.departments.manage',
           'organization.roles.read', 'organization.assignments.read',
           'organization.assignments.manage', 'organization.custody.read',
@@ -394,7 +398,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       WHERE "key" IN (
         'platform.overview.view', 'platform.analytics.assets.view',
         'platform.analytics.assets.drilldown', 'platform.analytics.export',
-        'platform.users.manage', 'platform.users.approve', 'platform.roles.read',
+        'platform.users.manage', 'platform.users.approve', 'platform.assets.review', 'platform.roles.read',
         'platform.access.assign', 'platform.access.revoke', 'platform.settings.manage',
         'platform.localization.manage', 'platform.communications.manage',
         'platform.product.manage', 'platform.marketplace.moderate',
