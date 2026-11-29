@@ -224,6 +224,105 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('requires a grant scoped to the exact organization and resource', async () => {
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.assertActiveGrant(
+      actorId, 'organization_evidence', organizationId, '33333333-3333-4333-8333-333333333333',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grantRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        requesterUserId: actorId,
+        resourceType: 'organization_evidence',
+        resourceId: organizationId,
+        organizationId: '33333333-3333-4333-8333-333333333333',
+        status: PlatformSensitiveAccessStatus.APPROVED,
+      }),
+    }));
+  });
+
+  it('does not grant a Global Administrator implicit access to private evidence', async () => {
+    const globalAdministratorId = '44444444-4444-4444-8444-444444444444';
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.assertActiveGrant(
+      globalAdministratorId, 'organization_evidence', organizationId, organizationId,
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grantRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        requesterUserId: globalAdministratorId,
+        resourceType: 'organization_evidence',
+        resourceId: organizationId,
+        organizationId,
+        status: PlatformSensitiveAccessStatus.APPROVED,
+      }),
+    }));
+  });
+
+  it('allows a separately authorized non-Global-Administrator to approve a Global Administrator request', async () => {
+    const requesterId = '55555555-5555-4555-8555-555555555555';
+    const grant = {
+      id: 'grant-global-request',
+      requesterUserId: requesterId,
+      status: PlatformSensitiveAccessStatus.PENDING,
+      requestedDurationMinutes: 10,
+      resourceType: 'platform_user_directory',
+      resourceId: '00000000-0000-4000-8000-000000000001',
+      organizationId: null,
+      purpose: 'security_incident',
+      caseReference: 'SEC-2026-0099',
+      reason: 'Investigate the documented security incident.',
+    };
+    const grantRepository = {
+      findOne: jest.fn().mockResolvedValue(grant),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const userRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: actorId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: null,
+      }),
+    };
+    const auditSave = jest.fn().mockResolvedValue({});
+    const query = jest.fn(async (_sql: string, parameters?: unknown[]) => {
+      if (parameters?.[0] === requesterId && parameters?.[1] === 'Global Administrator') return [{ id: 'global-role' }];
+      if (parameters?.[0] === actorId && parameters?.[1] === 'Global Administrator') return [];
+      if (parameters?.[0] === actorId && parameters?.[2] === 'platform.sensitive_access.approve') return [{ id: 'approval-permission' }];
+      return [];
+    });
+    const dataSource = {
+      transaction: jest.fn(async (callback: (manager: unknown) => Promise<unknown>) => callback({
+        getRepository: (entity: unknown) => entity === PlatformSensitiveAccessGrant
+          ? grantRepository : entity === User ? userRepository : { save: auditSave },
+        query,
+      })),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    const result = await service.approve(actorId, grant.id, 'Independent security approval.');
+
+    expect(result.status).toBe(PlatformSensitiveAccessStatus.APPROVED);
+    expect(result.approverUserId).toBe(actorId);
+    expect(result.expiresAt).toBeInstanceOf(Date);
+    expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'platform.sensitive_access.approved',
+      actorUserId: actorId,
+    }));
+  });
+
   it('allows the original requester to revoke their own approved sensitive access grant', async () => {
     const grant = {
       id: 'grant-1',
