@@ -33,6 +33,35 @@ describe('PlatformUsersController sensitive directory access', () => {
     expect(result).toHaveLength(1);
   });
 
+  it('requires the same user-directory grant before approving or rejecting a registration', async () => {
+    const users = { find: jest.fn(), findOne: jest.fn() };
+    const platformRoles = { find: jest.fn() };
+    const dataSource = { transaction: jest.fn() };
+    const sensitiveAccess = {
+      assertActiveGrant: jest.fn().mockRejectedValue(new Error('Sensitive access grant required.')),
+    };
+    const controller = new PlatformUsersController(
+      users as never,
+      platformRoles as never,
+      dataSource as never,
+      sensitiveAccess as never,
+    );
+
+    await expect(controller.review(
+      'registration-user',
+      { user: { id: 'global-admin-1' } } as never,
+      { decision: 'approve' },
+    )).rejects.toThrow('Sensitive access grant required.');
+
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith(
+      'global-admin-1',
+      'platform_user_directory',
+      PLATFORM_USER_DIRECTORY_RESOURCE_ID,
+      null,
+    );
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
   it('does not query user records when sensitive directory access is denied', async () => {
     const users = { find: jest.fn() };
     const platformRoles = { find: jest.fn() };
