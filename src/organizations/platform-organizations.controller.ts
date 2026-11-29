@@ -3,7 +3,7 @@ import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
-import { PlatformSensitiveAccessService } from '../access-control/platform-sensitive-access.service';
+import { PlatformSensitiveAccessService, PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID } from '../access-control/platform-sensitive-access.service';
 import { RequirePlatformPermission } from '../access-control/platform-permission.decorator';
 import { PlatformPermissionGuard } from '../access-control/platform-permission.guard';
 import { OrganizationStatus } from './entities/organization.entity';
@@ -21,9 +21,17 @@ export class PlatformOrganizationsController {
     private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
   @Get() @RequirePlatformPermission('platform.organizations.read')
-  list(@Query('status') status?: OrganizationStatus) { return this.service.list(status); }
+  async list(@Req() request: AuthenticatedRequest, @Query('status') status?: OrganizationStatus) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_organization_directory', PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID, null,
+    );
+    return this.service.list(status);
+  }
   @Patch(':id/status') @RequirePlatformPermission('platform.organizations.review')
   async review(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Body() body: { status: OrganizationStatus; note?: string }) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_organization_directory', PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID, null,
+    );
     if (body.status === OrganizationStatus.ACTIVE) {
       await this.onboarding.assertRequiredEvidenceAccepted(id);
     }
