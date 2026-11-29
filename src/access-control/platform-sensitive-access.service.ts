@@ -99,6 +99,14 @@ export class PlatformSensitiveAccessService {
     return grant;
   }
 
+  async listMyRequests(actorUserId: string) {
+    return this.dataSource.getRepository(PlatformSensitiveAccessGrant).find({
+      where: { requesterUserId: actorUserId },
+      order: { requestedAt: 'DESC' },
+      take: 100,
+    });
+  }
+
   async listRequests() {
     return this.dataSource.getRepository(PlatformSensitiveAccessGrant).find({
       order: { requestedAt: 'DESC' },
