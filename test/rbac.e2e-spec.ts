@@ -221,6 +221,30 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     }));
     expect(response.body[0]).toMatchObject({ id: TARGET_ID, fullName: 'Eligible Candidate' });
     expect(response.body[0].email).toBeUndefined();
+    expect(sensitiveAccessService.assertActiveGrant).toHaveBeenCalledWith(
+      ACTOR_ID, 'platform_user_directory',
+      '00000000-0000-4000-8000-000000000001', null,
+    );
+  });
+
+  it('protects platform role assignment identity lists with the user-directory grant', async () => {
+    rolesRepository.find.mockResolvedValue([{
+      id: ASSIGNMENT_ID, userId: TARGET_ID, role: PlatformRoleName.MODERATOR,
+      assignedAt: new Date('2026-11-29T00:00:00.000Z'), reason: 'Moderation duties.', revokedAt: null,
+    }]);
+    usersRepository.find.mockResolvedValue([{
+      id: TARGET_ID, fullName: 'Eligible Candidate', status: UserStatus.ACTIVE,
+    }]);
+    roleGrantsRepository.find.mockResolvedValue([]);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/platform/role-assignments')
+      .expect(200);
+
+    expect(sensitiveAccessService.assertActiveGrant).toHaveBeenCalledWith(
+      ACTOR_ID, 'platform_user_directory',
+      '00000000-0000-4000-8000-000000000001', null,
+    );
   });
 
   it('protects the legacy administrator directory with the purpose-bound user-directory grant', async () => {
