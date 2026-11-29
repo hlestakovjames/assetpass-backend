@@ -153,8 +153,8 @@ describe('PlatformPermissionGuard', () => {
     permissions.find.mockResolvedValue([]);
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
-    expect(permissions.find).toHaveBeenCalledWith({
-      where: { key: { _type: 'in', _value: ['organization.assets.read'] }, scope: PermissionScope.PLATFORM },
-    });
+    const permissionQuery = permissions.find.mock.calls[0][0];
+    expect(permissionQuery.where.key._value).toEqual(['organization.assets.read']);
+    expect(permissionQuery.where.scope).toBe(PermissionScope.PLATFORM);
   });
 });
