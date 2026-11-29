@@ -27,6 +27,13 @@ async function createApprovedUser(id: string, label: string) {
   });
 }
 
+async function expectProtectedMutationDenied(operation: Promise<unknown>, label: string) {
+  await assert.rejects(operation, (error: unknown) => {
+    const failure = error as { code?: string; driverError?: { code?: string } };
+    return (failure?.driverError?.code ?? failure?.code) === '42501';
+  }, label);
+}
+
 async function run() {
   assert.equal(process.env.CI, 'true', 'This integration test must run only against a disposable CI database.');
   await dataSource.initialize();
@@ -71,6 +78,33 @@ async function run() {
     governanceState.initialOwnerUserId ??= ownerId;
     governanceState.currentOwnerUserId ??= ownerId;
     await stateRepository.save(governanceState);
+
+    // Even the isolated migration principal must not directly change or add
+    // owner records after the one-time bootstrap state has been established.
+    await expectProtectedMutationDenied(
+      dataSource.query(
+        'UPDATE platform_governance_state SET current_owner_user_id = $1 WHERE id = 1',
+        [successorId],
+      ),
+      'Migration principal must not directly replace the current owner.',
+    );
+    await expectProtectedMutationDenied(
+      dataSource.query(
+        'UPDATE platform_roles SET revoked_at = now() WHERE id = $1',
+        [existingOwnerRole.id],
+      ),
+      'Migration principal must not directly revoke the Global Administrator appointment.',
+    );
+    await expectProtectedMutationDenied(
+      dataSource.query(
+        `INSERT INTO platform_owner_successions
+           (succession_type, status, initiated_by_user_id, outgoing_owner_user_id,
+            proposed_successor_user_id, approved_by_user_id, reason)
+         VALUES ('routine', 'approved', $1, $1, $2, $1, 'direct migration SQL attempt')`,
+        [ownerId, successorId],
+      ),
+      'Migration principal must not directly create a succession case.',
+    );
 
     const service = new PlatformOwnerSuccessionService(dataSource, successionExecutor);
     const invitation = await service.initiateRoutineSuccession(
