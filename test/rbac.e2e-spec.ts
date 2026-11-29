@@ -192,18 +192,50 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
   it('replaces permission grants only with platform-scoped permission keys', async () => {
     const response = await request(app.getHttpServer())
       .put(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}/permissions`)
-      .send({ permissionKeys: ['platform.marketplace.moderate'] })
+      .send({ permissionKeys: ['platform.marketplace.moderate'], reason: 'Required moderation duties.' })
       .expect(200);
 
     expect(response.body).toEqual({ id: ASSIGNMENT_ID, permissionKeys: ['platform.marketplace.moderate'] });
     expect(roleGrantsRepository.manager.transaction).toHaveBeenCalledTimes(1);
   });
 
+  it('records the reason for delegated permission changes', async () => {
+    await request(app.getHttpServer())
+      .put(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}/permissions`)
+      .send({ permissionKeys: ['platform.marketplace.moderate'], reason: 'Required moderation duties.' })
+      .expect(200);
+
+    expect(roleGrantsRepository.manager.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('restricts Department/Business Unit Manager to aggregate overview grants until department scoping exists', async () => {
+    rolesRepository.findOneBy.mockResolvedValue({
+      id: ASSIGNMENT_ID,
+      role: PlatformRoleName.DEPARTMENT_BUSINESS_UNIT_MANAGER,
+      userId: TARGET_ID,
+      revokedAt: null,
+    });
+    permissionsRepository.find.mockResolvedValue([{
+      id: 'permission-users-read',
+      key: 'platform.users.read',
+      name: 'Read users',
+      scope: PermissionScope.PLATFORM,
+    }]);
+
+    const response = await request(app.getHttpServer())
+      .put(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}/permissions`)
+      .send({ permissionKeys: ['platform.users.read'], reason: 'Attempted broad department grant.' })
+      .expect(400);
+
+    expect(response.body.message).toContain('Department/Business Unit Managers are limited');
+    expect(roleGrantsRepository.manager.transaction).not.toHaveBeenCalled();
+  });
+
   it('rejects organization-scoped keys from a platform assignment grant', async () => {
     permissionsRepository.find.mockResolvedValue([]);
     const response = await request(app.getHttpServer())
       .put(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}/permissions`)
-      .send({ permissionKeys: ['organization.assets.read'] })
+      .send({ permissionKeys: ['organization.assets.read'], reason: 'Attempted cross-scope grant.' })
       .expect(400);
 
     expect(response.body.message).toContain('not platform-scoped');
