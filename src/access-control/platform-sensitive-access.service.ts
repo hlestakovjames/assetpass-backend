@@ -35,7 +35,8 @@ export class PlatformSensitiveAccessService {
       || typeof input.purpose !== 'string' || !PURPOSES.includes(input.purpose as (typeof PURPOSES)[number])
       || typeof input.caseReference !== 'string' || input.caseReference.trim().length < 3 || input.caseReference.trim().length > 150
       || typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 2000
-      || !Number.isInteger(input.durationMinutes) || (input.durationMinutes as number) < 5 || (input.durationMinutes as number) > 30) {
+      || typeof input.durationMinutes !== 'number' || !Number.isInteger(input.durationMinutes)
+      || input.durationMinutes < 5 || input.durationMinutes > 30) {
       throw new BadRequestException('Provide an organization evidence resource, approved purpose, case reference, reason and a duration between 5 and 30 minutes.');
     }
     const actor = await this.dataSource.getRepository(User).findOne({
