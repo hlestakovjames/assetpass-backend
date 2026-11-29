@@ -4,6 +4,7 @@ import { PlatformGovernanceState } from './entities/platform-governance-state.en
 import { PlatformOwnerSuccession } from './entities/platform-owner-succession.entity';
 import { PlatformRole } from './entities/platform-role.entity';
 import { PlatformOwnerSuccessionService } from './platform-owner-succession.service';
+import { PlatformOwnerSuccessionController } from './platform-owner-succession.controller';
 
 @Module({
   imports: [
@@ -13,6 +14,7 @@ import { PlatformOwnerSuccessionService } from './platform-owner-succession.serv
       PlatformRole,
     ]),
   ],
+  controllers: [PlatformOwnerSuccessionController],
   providers: [PlatformOwnerSuccessionService],
   exports: [TypeOrmModule, PlatformOwnerSuccessionService],
 })
