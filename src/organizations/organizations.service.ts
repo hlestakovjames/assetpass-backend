@@ -954,6 +954,13 @@ export class OrganizationsService {
   }
 
   private async assertDepartmentScope(actorUserId: string, organizationId: string, departmentId: string) {
+    const department = await this.dataSource.getRepository(OrganizationDepartment).findOneBy({
+      id: departmentId,
+      organizationId,
+      status: OrganizationDepartmentStatus.ACTIVE,
+    });
+    if (!department) throw new NotFoundException('Active department not found in this organization.');
+
     if (await this.isActiveAssetManager(this.dataSource.manager, actorUserId, organizationId)) return;
     const membership = await this.memberships.findOneBy({
       organizationId, userId: actorUserId, status: OrganizationMembershipStatus.ACTIVE,
