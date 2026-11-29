@@ -58,7 +58,7 @@ export class PlatformRoleAssignmentsController {
     if (!roles.length) return [];
     const users = await this.users.find({
       where: { id: In(roles.map((role) => role.userId)) },
-      select: { id: true, fullName: true, email: true, status: true },
+      select: { id: true, fullName: true, status: true },
     });
     const grants = await this.grants.find({
       where: { platformRoleId: In(roles.map((role) => role.id)) },
@@ -80,6 +80,20 @@ export class PlatformRoleAssignmentsController {
         .map((grant) => permissionKeys.get(grant.permissionId))
         .filter((key): key is string => Boolean(key)),
     }));
+  }
+
+  @Get('role-candidates')
+  @RequirePlatformOwner()
+  async listRoleCandidates() {
+    return this.users.find({
+      where: {
+        status: UserStatus.ACTIVE,
+        approvalStatus: UserApprovalStatus.APPROVED,
+        deactivatedAt: IsNull(),
+      },
+      select: { id: true, fullName: true, status: true, approvalStatus: true },
+      order: { fullName: 'ASC' },
+    });
   }
 
   @Post('role-assignments')
