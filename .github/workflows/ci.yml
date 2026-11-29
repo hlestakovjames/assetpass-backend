@@ -84,8 +84,9 @@ jobs:
           --health-retries 5
     env:
       NODE_ENV: test
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/assetpass_ci
-      MIGRATION_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/assetpass_ci
+      DATABASE_URL: postgresql://assetpass_runtime:assetpass_runtime_ci@localhost:5432/assetpass_ci
+      MIGRATION_DATABASE_URL: postgresql://assetpass_migrator:assetpass_migrator_ci@localhost:5432/assetpass_ci
+      SUCCESSION_DATABASE_URL: postgresql://assetpass_succession_executor:assetpass_succession_ci@localhost:5432/assetpass_ci
       JWT_ACCESS_SECRET: ci-only-secret-for-migration-validation-that-is-at-least-64-characters-long
       JWT_ACCESS_ISSUER: assetpass-api
       JWT_ACCESS_AUDIENCE: assetpass-app
@@ -101,6 +102,21 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Provision distinct PostgreSQL principals
+        run: |
+          psql postgresql://postgres:postgres@localhost:5432/assetpass_ci -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE assetpass_runtime LOGIN PASSWORD 'assetpass_runtime_ci'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+          CREATE ROLE assetpass_migrator LOGIN PASSWORD 'assetpass_migrator_ci'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+          CREATE ROLE assetpass_succession_executor LOGIN PASSWORD 'assetpass_succession_ci'
+            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+          GRANT CONNECT ON DATABASE assetpass_ci
+            TO assetpass_runtime, assetpass_migrator, assetpass_succession_executor;
+          ALTER DATABASE assetpass_ci OWNER TO assetpass_migrator;
+          ALTER SCHEMA public OWNER TO assetpass_migrator;
+          GRANT USAGE, CREATE ON SCHEMA public TO assetpass_migrator;
+          SQL
       - name: Show pending migrations
         run: npm run migration:show
       - name: Apply all migrations
@@ -128,6 +144,8 @@ jobs:
           END;
           $department_asset_read$;
           SQL
+      - name: Verify protected Global Administrator database privileges
+        run: npx ts-node -r tsconfig-paths/register test/platform-owner-succession-privileges.integration.ts
       - name: Verify protected platform succession schema
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -662,6 +680,21 @@ jobs:
           $representation_revoke_guard$;
 
           ROLLBACK;
+          SQL
+      - name: Roll back protected Global Administrator database boundary migration
+        run: npm run migration:revert
+      - name: Verify protected database boundary rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $protected_boundary_rollback$
+          BEGIN
+            IF to_regprocedure('public.assetpass_initiate_global_administrator_succession(uuid,uuid,text)') IS NOT NULL
+              OR to_regprocedure('public.assetpass_accept_global_administrator_succession(uuid,uuid)') IS NOT NULL
+              OR to_regclass('public.trg_protect_global_administrator_role') IS NOT NULL THEN
+              RAISE EXCEPTION 'Protected Global Administrator database boundary did not fully roll back.';
+            END IF;
+          END;
+          $protected_boundary_rollback$;
           SQL
       - name: Roll back department-scoped asset inventory read permission migration
         run: npm run migration:revert
