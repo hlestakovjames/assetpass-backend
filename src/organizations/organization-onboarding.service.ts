@@ -467,7 +467,7 @@ export class OrganizationOnboardingService {
       throw new BadRequestException('An organisation application can contain at most 20 evidence files.');
     }
     const evidenceId = randomUUID();
-    const objectKey = `organization-onboarding/${applicationId}/${evidenceId}`;
+    const objectKey = `organization-onboarding/pending/${applicationId}/${evidenceId}`;
     const evidenceType = input.evidenceType as OrganizationOnboardingEvidenceType;
     const upload = this.evidenceStorage.createPresignedUpload(objectKey, contentType, fileSizeBytes, {
       applicationId, evidenceId, evidenceType,
@@ -543,6 +543,57 @@ export class OrganizationOnboardingService {
       });
       throw new BadRequestException('The uploaded evidence file did not match the authorized upload request. Please upload it again.');
     }
+    // Promote the validated upload to a fresh server-only key. The browser's
+    // presigned PUT URL can be reused until expiry, so it must never point at
+    // the object that reviewers will later download.
+    const uploadObjectKey = record.objectKey;
+    const verifiedObjectKey = `organization-onboarding/verified/${applicationId}/${evidenceId}/${randomUUID()}`;
+    await this.evidenceStorage.copyObject(uploadObjectKey, verifiedObjectKey);
+
+    let verifiedObject: Awaited<ReturnType<OrganizationEvidenceStorageService['headObject']>>;
+    try {
+      verifiedObject = await this.evidenceStorage.headObject(verifiedObjectKey);
+    } catch (error) {
+      try { await this.evidenceStorage.deleteObject(verifiedObjectKey); } catch { /* retain upload intent for safe retry */ }
+      throw error;
+    }
+    const promotedObjectValid = verifiedObject.contentLength === record.fileSizeBytes &&
+      verifiedObject.contentType.toLowerCase() === record.contentType &&
+      verifiedObject.metadata.applicationId === applicationId &&
+      verifiedObject.metadata.evidenceId === evidenceId &&
+      verifiedObject.metadata.evidenceType === record.evidenceType;
+    if (!promotedObjectValid) {
+      try { await this.evidenceStorage.deleteObject(verifiedObjectKey); } catch { /* retain failed metadata for investigation */ }
+      try { await this.evidenceStorage.deleteObject(uploadObjectKey); } catch { /* retain failed metadata for investigation */ }
+      record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
+      await this.evidence.save(record);
+      await this.dataSource.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.evidence.upload_rejected',
+        entityType: 'organization_onboarding_evidence',
+        entityId: record.id,
+        outcome: 'failure',
+        reason: 'The immutable evidence copy did not preserve the verified object metadata.',
+        metadata: { applicationId, evidenceType: record.evidenceType },
+      });
+      throw new BadRequestException('The uploaded evidence file could not be safely isolated. Please upload it again.');
+    }
+
+    try {
+      await this.evidenceStorage.deleteObject(uploadObjectKey);
+    } catch {
+      await this.dataSource.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.evidence.pending_object_cleanup_failed',
+        entityType: 'organization_onboarding_evidence',
+        entityId: record.id,
+        outcome: 'failure',
+        reason: 'The verified immutable copy is available, but the temporary upload object could not be deleted.',
+        metadata: { applicationId, evidenceType: record.evidenceType },
+      });
+    }
+
+    record.objectKey = verifiedObjectKey;
     record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.UPLOADED;
     record.uploadedAt = new Date();
     const saved = await this.evidence.save(record);
