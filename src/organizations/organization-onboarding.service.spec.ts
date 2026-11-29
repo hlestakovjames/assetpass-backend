@@ -509,9 +509,23 @@ describe('OrganizationOnboardingService', () => {
     const result = await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1');
     expect(result.downloadUrl).toBe('https://storage.example/download');
     expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
-      'organization-onboarding/application-1/evidence-1', 'application/pdf', 'registration.pdf',
+      'organization-onboarding/application-1/evidence-1', 'application/pdf', 'registration.pdf', 300,
     );
     expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'reviewer-1' }));
+  });
+
+  it('forwards the grant-bounded expiry when preparing a private evidence download', async () => {
+    const { service, appRepo, evidenceRepo, evidenceStorage } = setup();
+    appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/application-1/evidence-1', contentType: 'application/pdf',
+      originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
+    });
+    await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1', 23);
+    expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
+      'organization-onboarding/application-1/evidence-1', 'application/pdf', 'registration.pdf', 23,
+    );
   });
 
   it('records an attributable evidence decision and reviewer note atomically', async () => {
