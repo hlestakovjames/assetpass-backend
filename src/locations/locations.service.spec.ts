@@ -32,6 +32,36 @@ describe('LocationsService', () => {
     expect(manager.query.mock.calls[2][1]).toEqual(['KE', 'region-id', 'Nairobi', 'nairobi']);
   });
 
+  it('supports non-Kenyan administrative regions and city names through the manual fallback', async () => {
+    const manager = {
+      query: jest.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 'california-region-id' }])
+        .mockResolvedValueOnce([{ id: 'san-francisco-city-id' }]),
+    };
+    const result = await service.resolveSelection(manager as unknown as EntityManager, {
+      countryCode: 'us',
+      countryName: 'United States',
+      county: 'California',
+      city: 'San Francisco',
+    });
+
+    expect(result).toEqual({
+      countryCode: 'US',
+      countryName: 'United States',
+      regionId: 'california-region-id',
+      cityId: 'san-francisco-city-id',
+      county: 'California',
+      city: 'San Francisco',
+    });
+    expect(manager.query.mock.calls[1][1]).toEqual([
+      'US', 'California', 'california', 'administrative_region',
+    ]);
+    expect(manager.query.mock.calls[2][1]).toEqual([
+      'US', 'california-region-id', 'San Francisco', 'san francisco',
+    ]);
+  });
+
   it('reuses an existing city reference after a concurrent insert wins', async () => {
     const manager = {
       query: jest.fn()
