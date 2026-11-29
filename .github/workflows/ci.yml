@@ -132,6 +132,12 @@ jobs:
             IF NOT EXISTS (
               SELECT 1 FROM permissions WHERE key = 'organization.governance.manage' AND scope = 'organization'
             ) OR NOT EXISTS (
+              SELECT 1 FROM permissions WHERE key = 'organization.assets.review' AND scope = 'organization'
+            ) OR NOT EXISTS (
+              SELECT 1 FROM permissions WHERE key = 'platform.users.approve' AND scope = 'platform'
+            ) OR NOT EXISTS (
+              SELECT 1 FROM permissions WHERE key = 'platform.assets.review' AND scope = 'platform'
+            ) OR NOT EXISTS (
               SELECT 1 FROM permissions WHERE key = 'platform.analytics.assets.view' AND scope = 'platform'
             ) THEN
               RAISE EXCEPTION 'Expected Phase 1 RBAC permissions are missing.';
