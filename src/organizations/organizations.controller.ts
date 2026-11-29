@@ -99,6 +99,7 @@ export class OrganizationsController {
   }
 
   @Post(':organizationId/invitations')
+  @UseGuards(CookieCsrfGuard)
   inviteMember(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
@@ -117,6 +118,7 @@ export class OrganizationsController {
   }
 
   @Patch(':organizationId/members/:membershipId/status')
+  @UseGuards(CookieCsrfGuard)
   changeMemberStatus(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
@@ -365,6 +367,7 @@ export class OrganizationsController {
   }
 
   @Put(':organizationId/members/:membershipId/role')
+  @UseGuards(CookieCsrfGuard)
   changeMemberRole(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
