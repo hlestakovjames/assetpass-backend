@@ -33,6 +33,8 @@ describe('ProfileService', () => {
       phoneNumber: '+254712345678',
       alternativePhone: null,
       countryCode: 'KE',
+      regionId: 'old-region-id',
+      cityId: 'old-city-id',
       county: 'Nairobi',
       city: 'Nairobi',
       physicalAddress: null,
@@ -125,6 +127,73 @@ describe('ProfileService', () => {
       cityId: 'city-1',
     }));
     expect(result).toMatchObject({ regionId: 'region-1', cityId: 'city-1' });
+  });
+
+  it('clears previous region and city IDs when the country changes without a new region or city', async () => {
+    locations.resolveSelection.mockResolvedValueOnce({
+      countryCode: 'US',
+      countryName: 'United States',
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    });
+
+    const result = await service.updateProfile(userId, {
+      countryCode: 'US',
+      countryName: 'United States',
+    });
+
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      countryCode: 'US',
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    }));
+    expect(result).toMatchObject({ regionId: null, cityId: null });
+  });
+
+  it('replaces the region ID and clears the previous city ID when the region changes', async () => {
+    locations.resolveSelection.mockResolvedValueOnce({
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      regionId: 'new-region-id',
+      cityId: null,
+      county: 'Mombasa',
+      city: null,
+    });
+
+    const result = await service.updateProfile(userId, { county: 'Mombasa' });
+
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      regionId: 'new-region-id',
+      cityId: null,
+      county: 'Mombasa',
+      city: null,
+    }));
+    expect(result).toMatchObject({ regionId: 'new-region-id', cityId: null });
+  });
+
+  it('clears both relational IDs when the administrative region is removed', async () => {
+    locations.resolveSelection.mockResolvedValueOnce({
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    });
+
+    const result = await service.updateProfile(userId, { county: null });
+
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    }));
+    expect(result).toMatchObject({ regionId: null, cityId: null });
   });
 
   it('rejects an empty update', async () => {
