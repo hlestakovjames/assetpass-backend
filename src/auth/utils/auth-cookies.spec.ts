@@ -1,0 +1,62 @@
+import { AuthCookies } from './auth-cookies';
+
+describe('AuthCookies host-only browser session contract', () => {
+  function createCookies(nodeEnv: 'development' | 'production') {
+    const config = {
+      get: jest.fn((key: string) => key === 'NODE_ENV' ? nodeEnv : undefined),
+      getOrThrow: jest.fn((key: string) => key === 'REFRESH_TOKEN_TTL_DAYS' ? 30 : 900),
+    };
+    return new AuthCookies(config as never);
+  }
+
+  it('uses secure, host-only cookies in production', () => {
+    const cookies = createCookies('production');
+
+    expect(cookies.refreshCookieName).toBe('__Secure-assetpass_refresh');
+    expect(cookies.csrfCookieName).toBe('assetpass_csrf');
+    expect(cookies.refreshCookieOptions).toMatchObject({
+      httpOnly: true,
+      secure: true,
+      sameSite: 'lax',
+      path: '/api/v1/auth',
+    });
+    expect(cookies.csrfCookieOptions).toMatchObject({
+      httpOnly: false,
+      secure: true,
+      sameSite: 'lax',
+      path: '/api/v1/auth',
+    });
+    expect(cookies.refreshCookieOptions).not.toHaveProperty('domain');
+    expect(cookies.csrfCookieOptions).not.toHaveProperty('domain');
+  });
+
+  it('keeps local development cookies host-only without requiring HTTPS', () => {
+    const cookies = createCookies('development');
+
+    expect(cookies.refreshCookieName).toBe('assetpass_refresh');
+    expect(cookies.refreshCookieOptions.secure).toBe(false);
+    expect(cookies.csrfCookieOptions.secure).toBe(false);
+    expect(cookies.refreshCookieOptions).not.toHaveProperty('domain');
+    expect(cookies.csrfCookieOptions).not.toHaveProperty('domain');
+  });
+
+  it('sets refresh and CSRF cookies with independent host-only options', () => {
+    const cookies = createCookies('production');
+    const response = { cookie: jest.fn() } as never;
+
+    cookies.setAuthCookies(response, 'opaque-refresh-token', 'a'.repeat(43));
+
+    expect(response.cookie).toHaveBeenNthCalledWith(
+      1,
+      '__Secure-assetpass_refresh',
+      'opaque-refresh-token',
+      cookies.refreshCookieOptions,
+    );
+    expect(response.cookie).toHaveBeenNthCalledWith(
+      2,
+      'assetpass_csrf',
+      'a'.repeat(43),
+      cookies.csrfCookieOptions,
+    );
+  });
+});
