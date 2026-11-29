@@ -7,6 +7,7 @@ import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.
 import { PlatformSensitiveAccessGrant, PlatformSensitiveAccessStatus } from './entities/platform-sensitive-access-grant.entity';
 
 export const PLATFORM_USER_DIRECTORY_RESOURCE_ID = '00000000-0000-4000-8000-000000000001';
+export const PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID = '00000000-0000-4000-8000-000000000002';
 
 const PURPOSES = [
   'security_incident',
@@ -37,7 +38,10 @@ export class PlatformSensitiveAccessService {
     const isPlatformUserDirectory = input?.resourceType === 'platform_user_directory'
       && input.resourceId === PLATFORM_USER_DIRECTORY_RESOURCE_ID
       && (input.organizationId === null || input.organizationId === undefined);
-    if (!input || (!isOrganizationEvidence && !isPlatformUserDirectory)
+    const isPlatformOrganizationDirectory = input?.resourceType === 'platform_organization_directory'
+      && input.resourceId === PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID
+      && (input.organizationId === null || input.organizationId === undefined);
+    if (!input || (!isOrganizationEvidence && !isPlatformUserDirectory && !isPlatformOrganizationDirectory)
       || typeof input.purpose !== 'string' || !PURPOSES.includes(input.purpose as (typeof PURPOSES)[number])
       || typeof input.caseReference !== 'string' || input.caseReference.trim().length < 3 || input.caseReference.trim().length > 150
       || typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 2000
@@ -63,7 +67,7 @@ export class PlatformSensitiveAccessService {
       if (!organization) throw new NotFoundException('Organization evidence is available only for an organization under review or active.');
     }
     const repository = this.dataSource.getRepository(PlatformSensitiveAccessGrant);
-    const resourceType = input.resourceType as 'organization_evidence' | 'platform_user_directory';
+    const resourceType = input.resourceType as 'organization_evidence' | 'platform_user_directory' | 'platform_organization_directory';
     const resourceId = input.resourceId as string;
     const pending = await repository.findOneBy({
       requesterUserId: actorUserId,
@@ -239,7 +243,7 @@ export class PlatformSensitiveAccessService {
     });
   }
 
-  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence' | 'platform_user_directory', resourceId: string, organizationId: string | null) {
+  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence' | 'platform_user_directory' | 'platform_organization_directory', resourceId: string, organizationId: string | null) {
     const now = new Date();
     const grant = await this.dataSource.getRepository(PlatformSensitiveAccessGrant).findOne({
       where: {
