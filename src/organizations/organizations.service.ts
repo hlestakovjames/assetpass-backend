@@ -201,7 +201,7 @@ export class OrganizationsService {
   async createCustomRole(
     actorUserId: string,
     organizationId: string,
-    input: { key?: unknown; name?: unknown; description?: unknown },
+    input: { key?: unknown; name?: unknown; description?: unknown; reason?: unknown },
   ) {
     if (!input || typeof input.key !== 'string' || typeof input.name !== 'string') {
       throw new BadRequestException('A custom role key and display name are required.');
@@ -210,6 +210,9 @@ export class OrganizationsService {
     const name = input.name.trim();
     if (!/^[a-z][a-z0-9_]{1,79}$/.test(key) || name.length < 2 || name.length > 120) {
       throw new BadRequestException('Use a role key of 2 to 80 lowercase letters, numbers or underscores and a name of 2 to 120 characters.');
+    }
+    if (typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 1000) {
+      throw new BadRequestException('A custom role creation reason of 5 to 1000 characters is required.');
     }
     const description = typeof input.description === 'string' ? input.description.trim().slice(0, 1000) || null : null;
     return this.dataSource.transaction(async (manager) => {
@@ -237,7 +240,7 @@ export class OrganizationsService {
         entityType: 'organization_role',
         entityId: role.id,
         outcome: 'success',
-        reason: null,
+        reason: (input.reason as string).trim(),
         metadata: { organizationId, key, name },
       });
       return { id: role.id, key: role.key, name: role.name, description: role.description, isSystem: false, permissions: [] };
