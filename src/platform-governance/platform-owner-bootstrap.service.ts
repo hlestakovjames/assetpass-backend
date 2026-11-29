@@ -113,6 +113,7 @@ export async function completePlatformOwnerBootstrap(
         {
           bootstrapCompletedAt: new Date(),
           initialOwnerUserId: savedOwner.id,
+          currentOwnerUserId: savedOwner.id,
         },
       );
 
