@@ -41,7 +41,6 @@ export const PLATFORM_ROLE_PERMISSION_CEILINGS: Readonly<Record<PlatformRoleName
     'platform.users.approve',
     'platform.organizations.read',
     'platform.organizations.review',
-    'platform.assets.review',
     'platform.marketplace.moderate',
     'platform.support.manage',
     'platform.disputes.manage',
