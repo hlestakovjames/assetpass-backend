@@ -10,6 +10,7 @@ import type { Request } from 'express';
 import request = require('supertest');
 import type { AuthenticatedIdentity } from '../src/auth/auth.service';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../src/auth/guards/cookie-csrf.guard';
 import { OrganizationAssetsController } from '../src/assets/organization-assets.controller';
 import { AssetsService } from '../src/assets/assets.service';
 
@@ -48,6 +49,8 @@ describe('Organization asset inventory HTTP integration (e2e)', () => {
     })
       .overrideGuard(JwtAuthGuard)
       .useClass(OrganizationAssetsTestJwtGuard)
+      .overrideGuard(CookieCsrfGuard)
+      .useValue({ canActivate: () => true })
       .compile();
 
     app = moduleRef.createNestApplication();
