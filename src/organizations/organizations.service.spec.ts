@@ -295,6 +295,8 @@ describe('OrganizationsService organization authorization and membership history
         previousStatus: OrganizationMembershipStatus.ACTIVE,
         newStatus: OrganizationMembershipStatus.REMOVED,
         actorUserId: userId,
+        reason: 'Membership removed after the member left the organization.',
+        metadata: { organizationId, targetUserId: membership.userId },
       }),
     );
   });
