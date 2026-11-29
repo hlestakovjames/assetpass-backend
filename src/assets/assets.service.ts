@@ -179,6 +179,31 @@ export class AssetsService {
     return applications.map((item) => this.toApplicationSummary(item));
   }
 
+  async listOrganizationAssets(userId: string, organizationId: string) {
+    await this.assertOrganizationPermission(this.dataSource.manager, userId, organizationId, 'organization.assets.read');
+    const departmentScope = await this.getDepartmentScope(this.dataSource.manager, userId, organizationId);
+    if (departmentScope !== null && departmentScope.length === 0) return [];
+
+    const assets = await this.dataSource.getRepository(Asset).find({
+      where: departmentScope === null
+        ? { organizationId }
+        : { organizationId, departmentId: In(departmentScope) },
+      order: { createdAt: 'DESC' },
+    });
+    return assets.map((asset) => this.toAssetSummary(asset));
+  }
+
+  async getOrganizationAsset(userId: string, organizationId: string, assetId: string) {
+    await this.assertOrganizationPermission(this.dataSource.manager, userId, organizationId, 'organization.assets.read');
+    const departmentScope = await this.getDepartmentScope(this.dataSource.manager, userId, organizationId);
+    const asset = await this.dataSource.getRepository(Asset).findOneBy({ id: assetId, organizationId });
+    if (!asset) throw new NotFoundException('Asset not found in this organization.');
+    if (departmentScope !== null && (!asset.departmentId || !departmentScope.includes(asset.departmentId))) {
+      throw new NotFoundException('Asset not found in this organization.');
+    }
+    return this.toAssetSummary(asset);
+  }
+
   async listIndividualRegistrations() {
     return (await this.dataSource.getRepository(AssetRegistrationApplication).createQueryBuilder('application')
       .innerJoin('asset_parties', 'party', 'party.id = application.registration_context_party_id')
@@ -332,6 +357,29 @@ export class AssetsService {
       LIMIT 1
     `, [membership.id, organizationId, permissionKey]);
     if (!rows.length) throw new ForbiddenException('You do not have permission to perform this asset operation.');
+  }
+
+  private toAssetSummary(asset: Asset) {
+    return {
+      id: asset.id,
+      assetpassId: asset.assetpassId,
+      organizationId: asset.organizationId,
+      departmentId: asset.departmentId,
+      assetTag: asset.assetTag,
+      name: asset.name,
+      description: asset.description,
+      serialNumber: asset.serialNumber,
+      manufacturer: asset.manufacturer,
+      model: asset.model,
+      acquisitionDate: asset.acquisitionDate,
+      acquisitionCost: asset.acquisitionCost,
+      currencyCode: asset.currencyCode,
+      status: asset.status,
+      condition: asset.conditionLabel,
+      registeredByUserId: asset.registeredByUserId,
+      createdAt: asset.createdAt,
+      updatedAt: asset.updatedAt,
+    };
   }
 
   private toApplicationSummary(item: AssetRegistrationApplication) {
