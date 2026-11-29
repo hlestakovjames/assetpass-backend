@@ -320,6 +320,15 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
+      DO $rbac_down_guard$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM "organization_governance_appointments") THEN
+          RAISE EXCEPTION 'Cannot roll back Founding Owner governance appointments after appointment history exists.';
+        END IF;
+      END;
+      $rbac_down_guard$;
+    `);
+    await queryRunner.query(`
       DELETE FROM "organization_role_permissions"
       WHERE "role_id" IN (
         SELECT id FROM "organization_roles"
