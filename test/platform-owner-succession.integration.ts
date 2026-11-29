@@ -80,6 +80,8 @@ async function run() {
     );
 
     assert.equal(invitation.status, SuccessionStatus.APPROVED);
+    assert.equal(typeof invitation.id, 'string');
+    const invitationId = invitation.id as string;
     const ownerBeforeAcceptance = await stateRepository.findOneByOrFail({ id: 1 });
     assert.equal(ownerBeforeAcceptance.currentOwnerUserId, ownerId);
     assert.equal(await roleRepository.count({
@@ -87,11 +89,11 @@ async function run() {
     }), 1, 'Initiation must not change the active Global Administrator.');
 
     await assert.rejects(
-      service.acceptRoutineSuccession(ownerId, invitation.id),
+      service.acceptRoutineSuccession(ownerId, invitationId),
       /Only the named successor can accept this invitation/,
     );
 
-    const result = await service.acceptRoutineSuccession(successorId, invitation.id);
+    const result = await service.acceptRoutineSuccession(successorId, invitationId);
     assert.deepEqual(result, {
       successionId: invitation.id,
       status: SuccessionStatus.COMPLETED,
@@ -102,7 +104,7 @@ async function run() {
       roleRepository.findOneBy({ userId: ownerId, role: PlatformRoleName.GLOBAL_ADMINISTRATOR }),
       roleRepository.findOneBy({ userId: successorId, role: PlatformRoleName.GLOBAL_ADMINISTRATOR }),
       stateRepository.findOneByOrFail({ id: 1 }),
-      successionRepository.findOneByOrFail({ id: invitation.id }),
+      successionRepository.findOneByOrFail({ id: invitationId }),
       roleRepository.count({ where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: IsNull() } }),
     ]);
 
@@ -116,7 +118,7 @@ async function run() {
     assert.equal(activeOwnerCount, 1, 'Exactly one active Global Administrator must remain.');
 
     const audits = await auditRepository.find({
-      where: { entityId: invitation.id },
+      where: { entityId: invitationId },
       order: { occurredAt: 'ASC' },
     });
     assert.ok(audits.some((entry) => entry.action === 'platform.global_administrator.succession.initiated'));
