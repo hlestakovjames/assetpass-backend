@@ -213,6 +213,11 @@ export class OrganizationsService {
     }
     return this.dataSource.transaction(async (manager) => {
       await this.assertPermission(actorUserId, organizationId, 'organization.members.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
+      if (input.roleKey === 'asset_manager') {
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        if (managerCount >= 3) throw new ConflictException('An organization may have at most three active or pending Asset Manager appointments.');
+      }
       const membershipRepo = manager.getRepository(OrganizationMembership);
       const membership = await membershipRepo.createQueryBuilder('membership')
         .setLock('pessimistic_write')
@@ -445,31 +450,22 @@ export class OrganizationsService {
             .andWhere('(role.organization_id IS NULL OR role.organization_id = :organizationId)', { organizationId })
             .getMany()
         : [];
-      if (currentRoles.some((item) => item.key === 'organization_owner' && item.isActive)) {
-        const otherOwners = await manager.getRepository(OrganizationMembership).createQueryBuilder('membership')
-          .innerJoin(
-            OrganizationMembershipRole,
-            'assignment',
-            'assignment.membership_id = membership.id AND assignment.revoked_at IS NULL',
-          )
-          .innerJoin(
-            OrganizationRole,
-            'ownerRole',
-            'ownerRole.id = assignment.role_id AND ownerRole.is_active = true AND ownerRole.key = :owner AND (ownerRole.organization_id IS NULL OR ownerRole.organization_id = membership.organization_id)',
-            { owner: 'organization_owner' },
-          )
-          .where('membership.organization_id = :organizationId', { organizationId })
-          .andWhere('membership.status = :active', { active: OrganizationMembershipStatus.ACTIVE })
-          .andWhere('membership.id != :membershipId', { membershipId })
-          .getCount();
-        if (otherOwners === 0) throw new ConflictException('The last Organization Owner cannot be demoted.');
-      }
       const role = await manager.getRepository(OrganizationRole).findOne({ where: [
         { organizationId: IsNull(), key: roleKey, isActive: true },
         { organizationId, key: roleKey, isActive: true },
       ] });
       if (!role || (role.organizationId !== null && role.organizationId !== organizationId)) {
         throw new BadRequestException('The selected organization role is not available.');
+      }
+      await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
+      const currentlyAssetManager = currentRoles.some((item) => item.key === 'asset_manager' && item.isActive);
+      if (role.key === 'asset_manager' && !currentlyAssetManager) {
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        if (managerCount >= 3) throw new ConflictException('An organization may have at most three active Asset Managers.');
+      }
+      if (currentlyAssetManager && role.key !== 'asset_manager') {
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        if (managerCount <= 1) throw new ConflictException('The organization must retain at least one active Asset Manager.');
       }
       if (currentAssignments.length === 1 && currentAssignments[0].roleId === role.id) {
         return { membershipId, role: { key: role.key, name: role.name } };
@@ -492,6 +488,27 @@ export class OrganizationsService {
       });
       return { membershipId, role: { key: role.key, name: role.name } };
     });
+  }
+
+  private async countActiveAssetManagers(organizationId: string, manager?: EntityManager): Promise<number> {
+    const membershipRepository = manager?.getRepository(OrganizationMembership) ?? this.memberships;
+    return membershipRepository.createQueryBuilder('membership')
+      .innerJoin(
+        OrganizationMembershipRole,
+        'assignment',
+        'assignment.membership_id = membership.id AND assignment.revoked_at IS NULL',
+      )
+      .innerJoin(
+        OrganizationRole,
+        'role',
+        'role.id = assignment.role_id AND role.is_active = true AND role.key = :roleKey AND (role.organization_id IS NULL OR role.organization_id = membership.organization_id)',
+        { roleKey: 'asset_manager' },
+      )
+      .where('membership.organization_id = :organizationId', { organizationId })
+      .andWhere('membership.status IN (:...statuses)', {
+        statuses: [OrganizationMembershipStatus.ACTIVE, OrganizationMembershipStatus.PENDING],
+      })
+      .getCount();
   }
 
   private async assertPermission(
