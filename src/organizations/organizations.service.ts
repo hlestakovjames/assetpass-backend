@@ -213,7 +213,7 @@ export class OrganizationsService {
     }
     const description = typeof input.description === 'string' ? input.description.trim().slice(0, 1000) || null : null;
     return this.dataSource.transaction(async (manager) => {
-      await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await this.assertPermission(actorUserId, organizationId, 'organization.roles.permissions.manage', manager);
       await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
         organizationId, OrganizationStatus.ACTIVE,
       ]);
@@ -261,7 +261,7 @@ export class OrganizationsService {
     }
     const keys = permissionKeys as string[];
     const nonDelegable = new Set([
-      'organization.roles.manage',
+      'organization.roles.permissions.manage',
       'organization.governance.manage',
       'organization.members.manage',
       'organization.departments.manage',
@@ -284,7 +284,7 @@ export class OrganizationsService {
       throw new BadRequestException('The selected permissions violate separation-of-duties rules. Split request, approval, completion and exception-review duties across different roles.');
     }
     return this.dataSource.transaction(async (manager) => {
-      await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await this.assertPermission(actorUserId, organizationId, 'organization.roles.permissions.manage', manager);
       await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
         organizationId, OrganizationStatus.ACTIVE,
       ]);
@@ -329,7 +329,7 @@ export class OrganizationsService {
       throw new BadRequestException('A role deactivation reason of 5 to 1000 characters is required.');
     }
     return this.dataSource.transaction(async (manager) => {
-      await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await this.assertPermission(actorUserId, organizationId, 'organization.roles.permissions.manage', manager);
       await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
         organizationId, OrganizationStatus.ACTIVE,
       ]);
