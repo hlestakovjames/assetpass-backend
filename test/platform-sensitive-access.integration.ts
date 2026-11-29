@@ -177,8 +177,6 @@ async function run() {
         { id: request.id },
         { id: expiredRequest.id },
         { id: deniedRequest.id },
-        { id: ids.organization },
-        { id: PLATFORM_USER_DIRECTORY_RESOURCE_ID },
       ],
     });
     assert.equal(grantRows.length, 3);
@@ -188,6 +186,8 @@ async function run() {
         { entityId: request.id },
         { entityId: expiredRequest.id },
         { entityId: deniedRequest.id },
+        { entityId: ids.organization },
+        { entityId: PLATFORM_USER_DIRECTORY_RESOURCE_ID },
       ],
       order: { occurredAt: 'ASC' },
     });
