@@ -32,6 +32,7 @@ describe('OrganizationsService organization authorization and membership history
     };
     const memberships = {
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
+      findOneBy: jest.fn().mockResolvedValue(null),
     };
     const users = { findOne: jest.fn() };
     const dataSource = {
