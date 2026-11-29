@@ -362,6 +362,35 @@ describe('OrganizationOnboardingService', () => {
     }));
     expect(result.status).toBe('active');
   });
+  it('fails the organization claim atomically when the system Asset Manager role is unavailable', async () => {
+    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, organizationRoleRepo, appointmentRepo } = setup();
+    dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
+    manager.query.mockResolvedValue([{ id: application.id }]);
+    appRepo.findOneBy.mockResolvedValue({
+      ...application,
+      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      organizationId: 'organization-1',
+      emailVerifiedAt: new Date(),
+    });
+    userRepo.findOneBy.mockResolvedValue({
+      id: 'user-1',
+      email: 'amina@example.org',
+      status: 'active',
+      approvalStatus: 'approved',
+    });
+    orgRepo.findOneBy.mockResolvedValue({ id: 'organization-1', status: 'active' });
+    membershipRepo.findOneBy.mockResolvedValue(null);
+    organizationRoleRepo.findOneBy.mockResolvedValue(null);
+
+    await expect(service.claimWithToken('user-1', 'c'.repeat(43))).rejects.toBeInstanceOf(ConflictException);
+
+    expect(organizationRoleRepo.findOneBy).toHaveBeenCalledWith({
+      organizationId: expect.anything(), key: 'asset_manager', isActive: true,
+    });
+    expect(appointmentRepo.save).not.toHaveBeenCalled();
+    expect(appRepo.save).not.toHaveBeenCalled();
+  });
+
   it('preserves the original joined_at, revokes old grants and assigns the initial Asset Manager role when a removed membership rejoins through claim', async () => {
     const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, auditRepo, repos } = setup();
     const firstJoinedAt = new Date('2023-09-14T00:00:00.000Z');
