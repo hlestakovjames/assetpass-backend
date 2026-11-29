@@ -521,6 +521,7 @@ export class OrganizationsService {
         previousStatus,
         newStatus: OrganizationMembershipStatus.PENDING,
         actorUserId,
+        reason: input.reason.trim(),
         metadata: { organizationId, invitedUserId: user.id, roleKey: currentRole.key },
       });
       await manager.getRepository(PlatformAuditLog).save({
@@ -666,6 +667,8 @@ export class OrganizationsService {
         previousStatus,
         newStatus: status,
         actorUserId,
+        reason: reason.trim(),
+        metadata: { organizationId, targetUserId: membership.userId },
       });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId,
