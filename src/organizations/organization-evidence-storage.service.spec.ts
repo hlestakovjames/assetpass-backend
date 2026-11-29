@@ -100,6 +100,25 @@ describe('OrganizationEvidenceStorageService', () => {
     })).toThrow(ServiceUnavailableException);
   });
 
+  it('server-side copies an uploaded object to a new immutable key while preserving metadata', async () => {
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 200,
+    } as Response);
+    const service = new OrganizationEvidenceStorageService();
+    await service.copyObject(
+      'organization-onboarding/pending/application-1/evidence-1',
+      'organization-onboarding/verified/application-1/evidence-1/version-1',
+    );
+    const [requestUrl, requestOptions] = fetchMock.mock.calls[0];
+    expect(String(requestUrl)).toContain('/asset-evidence/organization-onboarding/verified/application-1/evidence-1/version-1');
+    expect(requestOptions?.method).toBe('PUT');
+    const requestHeaders = requestOptions?.headers as Record<string, string>;
+    expect(requestHeaders['x-amz-copy-source']).toBe('/asset-evidence/organization-onboarding/pending/application-1/evidence-1');
+    expect(requestHeaders['x-amz-metadata-directive']).toBe('COPY');
+    expect(requestHeaders.Authorization).toContain('SignedHeaders=host;x-amz-content-sha256;x-amz-copy-source;x-amz-date;x-amz-metadata-directive');
+  });
+
   it('signs a bounded GET range request to inspect the uploaded file signature', async () => {
     const bytes = Buffer.from('%PDF-1.7\\n', 'ascii');
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
