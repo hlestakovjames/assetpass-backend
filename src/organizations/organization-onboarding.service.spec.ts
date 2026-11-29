@@ -362,8 +362,8 @@ describe('OrganizationOnboardingService', () => {
     }));
     expect(result.status).toBe('active');
   });
-  it('preserves the original joined_at and revokes old grants when a removed membership rejoins through claim', async () => {
-    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipQueryBuilder, membershipRoleRepo, appointmentRepo, auditRepo, repos } = setup();
+  it('preserves the original joined_at, revokes old grants and assigns the initial Asset Manager role when a removed membership rejoins through claim', async () => {
+    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, auditRepo, repos } = setup();
     const firstJoinedAt = new Date('2023-09-14T00:00:00.000Z');
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
     manager.query.mockResolvedValue([{ id: application.id }]);
@@ -403,7 +403,10 @@ describe('OrganizationOnboardingService', () => {
       }),
     );
     expect(membershipRoleRepo.delete).not.toHaveBeenCalled();
-    expect(membershipRoleRepo.save).not.toHaveBeenCalled();
+    expect(organizationRoleRepo.findOneBy).toHaveBeenCalledWith({ organizationId: expect.anything(), key: 'asset_manager', isActive: true });
+    expect(membershipRoleRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      membershipId: 'membership-1', roleId: 'asset-manager-role-1', assignedByUserId: 'user-1',
+    }));
     expect(appointmentRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       organizationId: 'organization-1',
       userId: 'user-1',
