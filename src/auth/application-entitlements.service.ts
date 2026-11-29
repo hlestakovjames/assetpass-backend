@@ -710,7 +710,7 @@ export class ApplicationEntitlementsService {
          AND user_account.deactivated_at IS NULL
        LIMIT 1`,
       [organizationId, actorUserId],
-    ) as MembershipPermissionRow[];
+    ) as MembershipPermissionRow[] | undefined ?? [];
     if (foundingOwnerRows.length) return foundingOwnerRows[0];
 
     const rows = await manager.query(
@@ -746,7 +746,7 @@ export class ApplicationEntitlementsService {
        END
        LIMIT 1`,
       [organizationId, actorUserId],
-    ) as MembershipPermissionRow[];
+    ) as MembershipPermissionRow[] | undefined ?? [];
     if (!rows.length) {
       throw new ForbiddenException('Current organization membership and Marketplace management permission are required.');
     }
