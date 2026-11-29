@@ -141,7 +141,10 @@ export class PlatformAccessController {
 
   @Get('administrators/:userId/permissions')
   @RequirePlatformOwner()
-  async getAdministratorPermissions(@Param('userId') userId: string) {
+  async getAdministratorPermissions(@Param('userId') userId: string, @Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const role = await this.platformRoles.findOne({
       where: { userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
     });
