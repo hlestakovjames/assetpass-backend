@@ -123,7 +123,7 @@ export class OrganizationsController {
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
     @Param('membershipId') membershipId: string,
-    @Body() body: { status: OrganizationMembershipStatus },
+    @Body() body: { status: OrganizationMembershipStatus; reason?: string },
   ) {
     return this.service.changeMemberStatus(request.user.id, organizationId, membershipId, body?.status);
   }
