@@ -12,19 +12,23 @@ import { PlatformAccessController } from './platform-access.controller';
 import { PlatformRoleAssignmentsController } from './platform-role-assignments.controller';
 import { PlatformUsersController } from './platform-users.controller';
 import { PlatformPermissionGuard } from './platform-permission.guard';
+import { PlatformSensitiveAccessGrant } from './entities/platform-sensitive-access-grant.entity';
+import { PlatformSensitiveAccessController } from './platform-sensitive-access.controller';
+import { PlatformSensitiveAccessService } from './platform-sensitive-access.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([
     PlatformRole, PlatformRolePermission, OrganizationRole,
     OrganizationMembershipRole, OrganizationRolePermission, Permission,
-    User, PlatformAuditLog,
+    User, PlatformAuditLog, PlatformSensitiveAccessGrant,
   ])],
   controllers: [
     PlatformAccessController,
     PlatformRoleAssignmentsController,
     PlatformUsersController,
+    PlatformSensitiveAccessController,
   ],
-  providers: [PlatformPermissionGuard],
-  exports: [TypeOrmModule, PlatformPermissionGuard],
+  providers: [PlatformPermissionGuard, PlatformSensitiveAccessService],
+  exports: [TypeOrmModule, PlatformPermissionGuard, PlatformSensitiveAccessService],
 })
 export class AccessControlModule {}
