@@ -690,7 +690,14 @@ jobs:
           BEGIN
             IF to_regprocedure('public.assetpass_initiate_global_administrator_succession(uuid,uuid,text)') IS NOT NULL
               OR to_regprocedure('public.assetpass_accept_global_administrator_succession(uuid,uuid)') IS NOT NULL
-              OR to_regclass('public.trg_protect_global_administrator_role') IS NOT NULL THEN
+              OR EXISTS (
+                SELECT 1 FROM pg_trigger
+                WHERE tgname IN (
+                  'trg_protect_global_administrator_role',
+                  'trg_protect_platform_governance_state',
+                  'trg_protect_platform_owner_successions'
+                ) AND NOT tgisinternal
+              ) THEN
               RAISE EXCEPTION 'Protected Global Administrator database boundary did not fully roll back.';
             END IF;
           END;
