@@ -9,6 +9,7 @@ import { User } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationMembershipEvent, OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
+import { OrganizationGovernanceAppointment } from './entities/organization-governance-appointment.entity';
 import { OrganizationsService } from './organizations.service';
 import { LocationsService } from '../locations/locations.service';
 
@@ -33,8 +34,11 @@ describe('OrganizationsService organization authorization and membership history
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
     };
     const users = { findOne: jest.fn() };
+    const dataSource = {
+      getRepository: jest.fn().mockReturnValue({ findOneBy: jest.fn().mockResolvedValue(null) }),
+    } as unknown as DataSource;
     const service = new OrganizationsService(
-      {} as DataSource,
+      dataSource,
       organizations as unknown as Repository<Organization>,
       memberships as unknown as Repository<OrganizationMembership>,
       {} as Repository<OrganizationRole>,
@@ -44,7 +48,7 @@ describe('OrganizationsService organization authorization and membership history
       users as unknown as Repository<User>,
       { resolveSelection: jest.fn() } as unknown as LocationsService,
     );
-    return { service, queryBuilder, users, organizations, memberships };
+    return { service, queryBuilder, users, organizations, memberships, dataSource };
   }
 
   it('denies workspace access when the user has no active organization permission', async () => {
@@ -118,8 +122,10 @@ describe('OrganizationsService organization authorization and membership history
     };
     const auditRepository = { save: jest.fn().mockResolvedValue(undefined) };
     const manager = {
+      query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => {
         if (entity === Organization) return organizationRepository;
+        if (entity === OrganizationGovernanceAppointment) return { findOneBy: jest.fn().mockResolvedValue(null) };
         if (entity === OrganizationMembership) return membershipRepository;
         if (entity === OrganizationMembershipRole) return assignmentRepository;
         if (entity === OrganizationMembershipEvent) return eventRepository;
@@ -260,10 +266,17 @@ describe('OrganizationsService organization authorization and membership history
       andWhere: jest.fn().mockReturnThis(),
       getCount: jest.fn().mockResolvedValue(1),
     };
+    const managerCountBuilder = {
+      innerJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getCount: jest.fn().mockResolvedValue(2),
+    };
     const membershipRepository = {
       createQueryBuilder: jest.fn()
         .mockReturnValueOnce(permissionBuilder)
-        .mockReturnValue(lockQueryBuilder),
+        .mockReturnValueOnce(lockQueryBuilder)
+        .mockReturnValue(managerCountBuilder),
     };
     const organizationRepository = {
       findOneBy: jest.fn().mockResolvedValue({ id: organizationId, status: OrganizationStatus.ACTIVE }),
