@@ -13,8 +13,8 @@ import { User } from '../src/identity/entities/user.entity';
 import { LocationsService } from '../src/locations/locations.service';
 
 const ids = {
-  organizations: Array.from({ length: 5 }, () => randomUUID()),
-  users: Array.from({ length: 18 }, () => randomUUID()),
+  organizations: Array.from({ length: 6 }, () => randomUUID()),
+  users: Array.from({ length: 22 }, () => randomUUID()),
   assetManagerRole: '',
   auditorRole: '',
 };
@@ -120,6 +120,13 @@ async function createFixtures() {
      VALUES ($1, $2, $3, $4), ($5, $6, $3, $4)`,
     [randomUUID(), auditorOne, ids.auditorRole, ids.users[0], randomUUID(), auditorTwo],
   );
+
+  // Organization F: two active Asset Managers and two suspended Asset Managers
+  // racing to reactivate into the final available operational appointment.
+  await addMembership(ids.organizations[5], ids.users[18], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[5], ids.users[19], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[5], ids.users[20], OrganizationMembershipStatus.SUSPENDED, true);
+  await addMembership(ids.organizations[5], ids.users[21], OrganizationMembershipStatus.SUSPENDED, true);
 }
 
 async function expectConflict(action: Promise<unknown>, message: RegExp) {
@@ -244,6 +251,34 @@ async function run() {
       'Concurrent role promotions must leave exactly three active-or-pending Asset Manager appointments.',
     );
     console.log('PASS: concurrent real-service Asset Manager promotions serialize; only one receives the final slot.');
+
+    const reactivationResults = await Promise.allSettled([
+      organizations.changeMemberStatus(
+        ids.users[0], ids.organizations[5], membershipIds.get(`${ids.organizations[5]}:${ids.users[20]}`)!,
+        OrganizationMembershipStatus.ACTIVE, 'Concurrent Asset Manager reactivation race test A',
+      ),
+      organizations.changeMemberStatus(
+        ids.users[0], ids.organizations[5], membershipIds.get(`${ids.organizations[5]}:${ids.users[21]}`)!,
+        OrganizationMembershipStatus.ACTIVE, 'Concurrent Asset Manager reactivation race test B',
+      ),
+    ]);
+    assert.equal(
+      reactivationResults.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Exactly one concurrent reactivation may reserve the final Asset Manager appointment.',
+    );
+    const rejectedReactivation = reactivationResults.find((result) => result.status === 'rejected');
+    assert.ok(rejectedReactivation && rejectedReactivation.status === 'rejected');
+    assert.match(
+      String(rejectedReactivation.reason?.message ?? rejectedReactivation.reason),
+      /at most three active Asset Managers/i,
+    );
+    assert.equal(
+      await organizations.countActiveAssetManagers(ids.organizations[5], undefined, true),
+      3,
+      'Concurrent membership reactivations must leave exactly three active-or-pending Asset Manager appointments.',
+    );
+    console.log('PASS: concurrent real-service Asset Manager reactivations serialize; only one receives the final slot.');
 
     const first = dataSource.createQueryRunner();
     const second = dataSource.createQueryRunner();
