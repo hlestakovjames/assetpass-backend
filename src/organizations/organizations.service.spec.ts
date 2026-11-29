@@ -53,6 +53,38 @@ describe('OrganizationsService organization authorization and membership history
     return { service, queryBuilder, users, organizations, memberships, membershipRoles, dataSource };
   }
 
+  it('returns only ordinary profile fields after the dedicated profile permission check', async () => {
+    const { service, organizations, queryBuilder } = createService(1);
+    organizations.findOneBy.mockResolvedValue({
+      id: organizationId,
+      status: OrganizationStatus.ACTIVE,
+      displayName: 'Example Organization',
+      category: 'company',
+      contactEmail: 'contact@example.test',
+      contactPhone: '+254700000000',
+      website: 'https://example.test',
+      description: 'Example description',
+      countryCode: 'KE',
+      county: 'Nairobi',
+      city: 'Nairobi',
+      physicalAddress: 'Example Road',
+      postalAddress: 'P.O. Box 100',
+      postalCode: '00100',
+      legalName: 'Private Legal Name',
+      registrationNumber: 'PRIVATE-REG',
+      taxIdentifier: 'PRIVATE-TAX',
+      status: OrganizationStatus.ACTIVE,
+      updatedAt: new Date('2026-11-29T00:00:00.000Z'),
+    } as never);
+    const profile = await service.getOrganizationProfile(userId, organizationId);
+    expect(queryBuilder.getCount).toHaveBeenCalledTimes(1);
+    expect(profile).toHaveProperty('contactEmail', 'contact@example.test');
+    expect(profile).not.toHaveProperty('legalName');
+    expect(profile).not.toHaveProperty('registrationNumber');
+    expect(profile).not.toHaveProperty('taxIdentifier');
+    expect(profile).not.toHaveProperty('status');
+  });
+
   it('rejects empty organization profile updates before opening a transaction', async () => {
     const { service, dataSource } = createService();
     await expect(service.updateOrganizationProfile(userId, organizationId, {}))
