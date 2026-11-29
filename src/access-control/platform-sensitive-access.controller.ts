@@ -4,7 +4,7 @@ import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformPermissionGuard } from './platform-permission.guard';
-import { RequirePlatformPermission } from './platform-permission.decorator';
+import { RequireAnyPlatformPermission, RequirePlatformPermission } from './platform-permission.decorator';
 import { PlatformSensitiveAccessService } from './platform-sensitive-access.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
@@ -39,7 +39,7 @@ export class PlatformSensitiveAccessController {
   }
 
   @Get('requests')
-  @RequirePlatformPermission('platform.sensitive_access.audit')
+  @RequireAnyPlatformPermission('platform.sensitive_access.audit', 'platform.sensitive_access.approve')
   listRequests() {
     return this.service.listRequests();
   }
