@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nes
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
+import { PlatformSensitiveAccessService } from '../access-control/platform-sensitive-access.service';
 import { RequirePlatformPermission } from '../access-control/platform-permission.decorator';
 import { PlatformPermissionGuard } from '../access-control/platform-permission.guard';
 import { OrganizationStatus } from './entities/organization.entity';
@@ -16,6 +18,7 @@ export class PlatformOrganizationsController {
   constructor(
     private readonly service: OrganizationsService,
     private readonly onboarding: OrganizationOnboardingService,
+    private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
   @Get() @RequirePlatformPermission('platform.organizations.read')
   list(@Query('status') status?: OrganizationStatus) { return this.service.list(status); }
@@ -35,7 +38,11 @@ export class PlatformOrganizationsController {
 
   @Get(':organizationId/evidence')
   @RequirePlatformPermission('platform.organizations.review')
-  listEvidence(@Param('organizationId') organizationId: string) {
+  async listEvidence(
+    @Param('organizationId') organizationId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    await this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId);
     return this.onboarding.listOrganizationEvidence(organizationId);
   }
   @Get(':organizationId/evidence/:evidenceId/download-url')
@@ -45,10 +52,12 @@ export class PlatformOrganizationsController {
     @Param('evidenceId') evidenceId: string,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.onboarding.createEvidenceDownloadUrl(organizationId, evidenceId, request.user.id);
+    return this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId)
+      .then(() => this.onboarding.createEvidenceDownloadUrl(organizationId, evidenceId, request.user.id));
   }
 
   @Patch(':organizationId/evidence/:evidenceId/review')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformPermission('platform.organizations.review')
   reviewEvidence(
     @Param('organizationId') organizationId: string,
@@ -56,6 +65,7 @@ export class PlatformOrganizationsController {
     @Req() request: AuthenticatedRequest,
     @Body() body: { decision: 'accepted' | 'rejected'; note?: string },
   ) {
-    return this.onboarding.reviewEvidence(organizationId, evidenceId, request.user.id, body.decision, body.note);
+    return this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId)
+      .then(() => this.onboarding.reviewEvidence(organizationId, evidenceId, request.user.id, body.decision, body.note));
   }
 }
