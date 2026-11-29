@@ -24,7 +24,7 @@ import { RegistrationService } from '../src/auth/registration.service';
 import { PasswordRecoveryService } from '../src/auth/password-recovery.service';
 import { ApplicationEntitlementsService } from '../src/auth/application-entitlements.service';
 import { ProfileService } from '../src/auth/profile.service';
-import { getTrustedOrigins } from '../src/auth/utils/trusted-origins';
+import { getApplicationCorsOptions } from '../src/auth/utils/cors-options';
 
 const TRUSTED_ORIGIN = 'http://localhost:3000';
 const MARKETPLACE_ORIGIN = 'http://localhost:3002';
@@ -144,24 +144,9 @@ describe('Authentication HTTP integration (e2e)', () => {
 
     app = moduleRef.createNestApplication();
 
-    const trustedOrigins = getTrustedOrigins(
-      configService as unknown as ConfigService,
-    );
-
     app.setGlobalPrefix('api/v1');
     app.use(cookieParser());
-
-    app.enableCors({
-      origin: trustedOrigins,
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: [
-        'Content-Type',
-        'Authorization',
-        'X-CSRF-Token',
-      ],
-      maxAge: 600,
-    });
+    app.enableCors(getApplicationCorsOptions(configService as unknown as ConfigService));
 
     await app.init();
   });
@@ -195,6 +180,33 @@ describe('Authentication HTTP integration (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  describe('CORS preflight', () => {
+    it('allows a trusted Marketplace origin to use the restricted onboarding session header', async () => {
+      const response = await request(app.getHttpServer())
+        .options('/api/v1/organizations/onboarding/session/evidence/upload-url')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type,x-organization-onboarding-session')
+        .expect(204);
+
+      expect(response.headers['access-control-allow-origin']).toBe(MARKETPLACE_ORIGIN);
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
+      expect(response.headers['access-control-allow-headers'].toLowerCase())
+        .toContain('x-organization-onboarding-session');
+    });
+
+    it('does not grant CORS access to an untrusted origin', async () => {
+      const response = await request(app.getHttpServer())
+        .options('/api/v1/organizations/onboarding/session/evidence/upload-url')
+        .set('Origin', UNTRUSTED_ORIGIN)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type,x-organization-onboarding-session')
+        .expect(204);
+
+      expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    });
   });
 
   describe('POST /api/v1/auth/login', () => {
@@ -376,6 +388,32 @@ describe('Authentication HTTP integration (e2e)', () => {
         `${refreshCookie}=rotated-refresh-token`,
       );
       expect(cookies.join(';')).toContain(`${csrfCookie}=${CSRF_TOKEN}`);
+    });
+
+    it('rotates the refresh cookie from the trusted Marketplace origin with CSRF protection', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .set(
+          'Cookie',
+          [
+            `${refreshCookie}=old-refresh-token`,
+            `${csrfCookie}=${CSRF_TOKEN}`,
+          ].join('; '),
+        )
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .expect(200);
+
+      expect(response.headers['access-control-allow-origin']).toBe(MARKETPLACE_ORIGIN);
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
+      expect(response.headers['set-cookie']).toEqual(expect.arrayContaining([
+        expect.stringContaining(`${refreshCookie}=rotated-refresh-token`),
+        expect.stringContaining(`${csrfCookie}=${CSRF_TOKEN}`),
+      ]));
+      expect(refreshTokenService.rotate).toHaveBeenCalledWith(
+        'old-refresh-token',
+        expect.any(Object),
+      );
     });
 
     it('rejects a request without a CSRF token', async () => {
