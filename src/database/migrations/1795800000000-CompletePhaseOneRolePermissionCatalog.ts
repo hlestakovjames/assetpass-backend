@@ -320,6 +320,14 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
+      DELETE FROM "organization_role_permissions"
+      WHERE "role_id" IN (
+        SELECT id FROM "organization_roles"
+        WHERE "organization_id" IS NULL
+          AND "key" IN ('department_manager', 'technician', 'asset_custodian', 'auditor')
+      )
+    `);
+    await queryRunner.query(`
       DROP TABLE "organization_governance_appointments"
     `);
     await queryRunner.query(`
