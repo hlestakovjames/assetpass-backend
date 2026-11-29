@@ -79,6 +79,7 @@ describe('OrganizationOnboardingService', () => {
       createPresignedUpload: jest.fn().mockReturnValue({ uploadUrl: 'https://storage.example/upload', method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, expiresAt: new Date(Date.now() + 300_000) }),
       createPresignedDownload: jest.fn().mockReturnValue({ downloadUrl: 'https://storage.example/download', expiresAt: new Date(Date.now() + 300_000) }),
       headObject: jest.fn(),
+      readObjectPrefix: jest.fn().mockResolvedValue(Buffer.from('%PDF-1.7\\n', 'ascii')),
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
     const repos = new Map<unknown, unknown>([
@@ -525,6 +526,26 @@ describe('OrganizationOnboardingService', () => {
     const result = await service.completeEvidenceUpload('application-1', 'evidence-1');
     expect(result).toMatchObject({ evidenceId: 'evidence-1', uploadStatus: 'uploaded', alreadyCompleted: false });
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'uploaded', uploadedAt: expect.any(Date) }));
+    expect(evidenceStorage.readObjectPrefix).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-1');
+  });
+
+  it('deletes and marks an evidence object failed when file bytes do not match the declared content type', async () => {
+    const { service, evidenceRepo, evidenceStorage } = setup();
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-3', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/application-1/evidence-3', contentType: 'image/png',
+      fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
+    });
+    evidenceStorage.headObject.mockResolvedValue({
+      contentLength: 2048, contentType: 'image/png',
+      metadata: { applicationId: 'application-1', evidenceId: 'evidence-3', evidenceType: 'registration_certificate' },
+    });
+    evidenceStorage.readObjectPrefix.mockResolvedValue(Buffer.from('%PDF-1.7\\n', 'ascii'));
+
+    await expect(service.completeEvidenceUpload('application-1', 'evidence-3'))
+      .rejects.toThrow('The uploaded evidence file did not match the authorized upload request.');
+    expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/application-1/evidence-3');
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({ uploadStatus: 'failed' }));
   });
 
   it('deletes and marks an evidence object failed when uploaded metadata does not match', async () => {
