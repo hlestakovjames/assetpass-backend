@@ -329,6 +329,55 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
         IF EXISTS (SELECT 1 FROM "organization_governance_appointments") THEN
           RAISE EXCEPTION 'Cannot roll back Founding Owner governance appointments after appointment history exists.';
         END IF;
+        IF EXISTS (
+          SELECT 1
+          FROM "platform_role_permissions" grant_row
+          INNER JOIN "permissions" permission ON permission.id = grant_row.permission_id
+          WHERE permission.key LIKE 'platform.%'
+            AND permission.key IN (
+              'platform.overview.view', 'platform.analytics.assets.view',
+              'platform.analytics.assets.drilldown', 'platform.analytics.export',
+              'platform.users.manage', 'platform.users.approve', 'platform.assets.review',
+              'platform.roles.read', 'platform.access.assign', 'platform.access.revoke',
+              'platform.settings.manage', 'platform.localization.manage',
+              'platform.communications.manage', 'platform.product.manage',
+              'platform.marketplace.moderate', 'platform.security.read',
+              'platform.security.manage', 'platform.audit.read', 'platform.audit.export',
+              'platform.compliance.manage', 'platform.integrations.manage',
+              'platform.operations.manage', 'platform.support.manage',
+              'platform.disputes.manage', 'platform.owned_assets.read',
+              'platform.owned_assets.manage'
+            )
+        ) THEN
+          RAISE EXCEPTION 'Cannot roll back platform permissions while role assignments still reference the new permission catalog.';
+        END IF;
+        IF EXISTS (
+          SELECT 1
+          FROM "organization_role_permissions" grant_row
+          INNER JOIN "organization_roles" role ON role.id = grant_row.role_id
+          INNER JOIN "permissions" permission ON permission.id = grant_row.permission_id
+          WHERE role.organization_id IS NOT NULL
+            AND permission.key IN (
+              'organization.overview.read', 'organization.assets.review',
+              'organization.governance.read', 'organization.governance.manage',
+              'organization.departments.read', 'organization.departments.manage',
+              'organization.roles.read', 'organization.assignments.read',
+              'organization.assignments.manage', 'organization.custody.read',
+              'organization.custody.manage', 'organization.transfers.read',
+              'organization.transfers.initiate', 'organization.transfers.acknowledge',
+              'organization.transfers.complete', 'organization.inspections.read',
+              'organization.inspections.create', 'organization.inspections.exception.approve',
+              'organization.maintenance.read', 'organization.maintenance.manage',
+              'organization.repairs.manage', 'organization.disposal.request',
+              'organization.disposal.approve', 'organization.disposal.confirm',
+              'organization.identifiers.read', 'organization.identifiers.manage',
+              'organization.reports.read', 'organization.audit.read',
+              'organization.marketplace.participation.manage',
+              'organization.marketplace.representatives.manage'
+            )
+        ) THEN
+          RAISE EXCEPTION 'Cannot roll back organization permissions while custom organization roles still reference the new permission catalog.';
+        END IF;
       END;
       $rbac_down_guard$;
     `);
