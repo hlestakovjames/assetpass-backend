@@ -23,7 +23,7 @@ async function run() {
       'ALTER TABLE platform_roles DISABLE TRIGGER trg_protect_global_administrator_role',
     );
     await queryRunner.query(
-      'ALTER TABLE platform_roles DROP CONSTRAINT IF EXISTS CHK_platform_roles_role',
+      'ALTER TABLE platform_roles DROP CONSTRAINT IF EXISTS "CHK_platform_roles_role"',
     );
     await queryRunner.query(
       `INSERT INTO users (id, full_name, email, password_hash, status, approval_status)
