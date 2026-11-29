@@ -1,12 +1,13 @@
 import 'dotenv/config';
 import { DataSource } from 'typeorm';
-import { validateEnvironment } from '../config/env.validation';
+import { resolveMigrationDatabaseUrl, validateEnvironment } from '../config/env.validation';
 
 const env = validateEnvironment(process.env);
+const migrationDatabaseUrl = resolveMigrationDatabaseUrl(process.env);
 
 export default new DataSource({
   type: 'postgres',
-  url: String(env.DATABASE_URL),
+  url: migrationDatabaseUrl,
   ssl: env.DB_SSL
     ? { rejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED as boolean }
     : false,
