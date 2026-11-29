@@ -6,6 +6,7 @@ import { OrganizationsService } from '../src/organizations/organizations.service
 import { Organization } from '../src/organizations/entities/organization.entity';
 import { OrganizationMembership } from '../src/organizations/entities/organization-membership.entity';
 import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
+import { OrganizationRole } from '../src/access-control/entities/organization-role.entity';
 import { OrganizationRolePermission } from '../src/access-control/entities/organization-role-permission.entity';
 import { Permission } from '../src/access-control/entities/permission.entity';
 import { User } from '../src/identity/entities/user.entity';
