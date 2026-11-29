@@ -71,8 +71,10 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
       REVOKE ALL ON "assetpass_migrations" FROM assetpass_runtime
     `);
     await queryRunner.query(`
-      REVOKE ALL ON "platform_roles", "platform_governance_state", "platform_owner_successions"
-      FROM assetpass_succession_executor
+      REVOKE ALL ON ALL TABLES IN SCHEMA public FROM assetpass_succession_executor
+    `);
+    await queryRunner.query(`
+      REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM assetpass_succession_executor
     `);
 
     await queryRunner.query(`
