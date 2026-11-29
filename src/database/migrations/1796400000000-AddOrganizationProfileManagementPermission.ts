@@ -36,6 +36,15 @@ export class AddOrganizationProfileManagementPermission1796400000000
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      DELETE FROM "organization_role_permissions" rp
+      USING "organization_roles" r, "permissions" p
+      WHERE rp.role_id = r.id
+        AND rp.permission_id = p.id
+        AND r.organization_id IS NULL
+        AND r.key = 'asset_manager'
+        AND p.key = 'organization.profile.manage'
+    `);
     const assigned = await queryRunner.query(`
       SELECT COUNT(*)::int AS count
       FROM "organization_role_permissions" rp
@@ -43,7 +52,7 @@ export class AddOrganizationProfileManagementPermission1796400000000
       WHERE p.key = 'organization.profile.manage'
     `) as Array<{ count: number }>;
     if (Number(assigned[0]?.count ?? 0) > 0) {
-      throw new Error('Cannot roll back organization profile permission while role assignments reference it.');
+      throw new Error('Cannot roll back organization profile permission while custom role assignments reference it.');
     }
     await queryRunner.query(`DELETE FROM "permissions" WHERE "key" = 'organization.profile.manage'`);
   }
