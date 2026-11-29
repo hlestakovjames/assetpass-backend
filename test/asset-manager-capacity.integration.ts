@@ -3,20 +3,22 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import dataSource from '../src/database/data-source';
 import { OrganizationsService } from '../src/organizations/organizations.service';
-import { Organization } from '../src/organizations/entities/organization.entity';
-import { OrganizationMembership } from '../src/organizations/entities/organization-membership.entity';
-import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
+import { Organization, OrganizationStatus } from '../src/organizations/entities/organization.entity';
+import { OrganizationMembership, OrganizationMembershipStatus } from '../src/organizations/entities/organization-membership.entity';
 import { OrganizationRole } from '../src/access-control/entities/organization-role.entity';
+import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
 import { OrganizationRolePermission } from '../src/access-control/entities/organization-role-permission.entity';
 import { Permission } from '../src/access-control/entities/permission.entity';
 import { User } from '../src/identity/entities/user.entity';
 import { LocationsService } from '../src/locations/locations.service';
 
 const ids = {
-  organizations: [randomUUID(), randomUUID()],
-  users: Array.from({ length: 8 }, () => randomUUID()),
-  role: '',
+  organizations: Array.from({ length: 3 }, () => randomUUID()),
+  users: Array.from({ length: 10 }, () => randomUUID()),
+  assetManagerRole: '',
+  auditorRole: '',
 };
+const membershipIds = new Map<string, string>();
 
 function service(): OrganizationsService {
   return new OrganizationsService(
@@ -30,6 +32,29 @@ function service(): OrganizationsService {
     dataSource.getRepository(User),
     {} as LocationsService,
   );
+}
+
+async function addMembership(
+  organizationId: string,
+  userId: string,
+  status: OrganizationMembershipStatus,
+  assignAssetManager = false,
+) {
+  const membershipId = randomUUID();
+  await dataSource.query(
+    `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id, joined_at)
+     VALUES ($1, $2, $3, $4, $5, CASE WHEN $4 = 'active' THEN NOW() ELSE NULL END)`,
+    [membershipId, organizationId, userId, status, ids.users[0]],
+  );
+  membershipIds.set(`${organizationId}:${userId}`, membershipId);
+  if (assignAssetManager) {
+    await dataSource.query(
+      `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
+       VALUES ($1, $2, $3, $4)`,
+      [randomUUID(), membershipId, ids.assetManagerRole, ids.users[0]],
+    );
+  }
+  return membershipId;
 }
 
 async function createFixtures() {
@@ -47,58 +72,56 @@ async function createFixtures() {
        VALUES ($1, 'Capacity Integration Test', 'company', 'capacity-test@assetpass.test', 'KE', 'active', $2)`,
       [organizationId, ids.users[0]],
     );
+    // The actor is a Founding Owner with an active membership, but has no
+    // operational Asset Manager role assignment.
+    await addMembership(organizationId, ids.users[0], OrganizationMembershipStatus.ACTIVE);
+    await dataSource.query(
+      `INSERT INTO organization_governance_appointments
+         (id, organization_id, user_id, appointment_type, status, appointed_by_user_id, reason)
+       VALUES ($1, $2, $3, 'founding_owner', 'active', $3, 'Integration fixture only')`,
+      [randomUUID(), organizationId, ids.users[0]],
+    );
   }
 
-  const assetManagerRole = await dataSource.query(
-    `SELECT id FROM organization_roles WHERE organization_id IS NULL AND key = 'asset_manager' AND is_active = true`,
+  const roles = await dataSource.query(
+    `SELECT id, key FROM organization_roles
+     WHERE organization_id IS NULL AND is_active = true AND key IN ('asset_manager', 'auditor')`,
   );
-  assert.equal(assetManagerRole.length, 1, 'The active system Asset Manager role must exist after migrations.');
-  ids.role = assetManagerRole[0].id;
+  ids.assetManagerRole = roles.find((role: { key: string }) => role.key === 'asset_manager')?.id;
+  ids.auditorRole = roles.find((role: { key: string }) => role.key === 'auditor')?.id;
+  assert.ok(ids.assetManagerRole, 'The migrated system Asset Manager role must exist.');
+  assert.ok(ids.auditorRole, 'The migrated system Auditor role must exist.');
 
-  // Org A verifies active/pending counting and confirms governance appointments
-  // do not become operational Asset Manager assignments.
-  for (const [index, status] of ['active', 'active', 'pending'].entries()) {
-    const membershipId = randomUUID();
-    await dataSource.query(
-      `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [membershipId, ids.organizations[0], ids.users[index + 1], status, ids.users[0]],
-    );
-    await dataSource.query(
-      `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
-       VALUES ($1, $2, $3, $4)`,
-      [randomUUID(), membershipId, ids.role, ids.users[0]],
-    );
-  }
-  await dataSource.query(
-    `INSERT INTO organization_governance_appointments
-       (id, organization_id, user_id, appointment_type, status, appointed_by_user_id, reason)
-     VALUES ($1, $2, $3, 'founding_owner', 'active', $4, 'Integration fixture only')`,
-    [randomUUID(), ids.organizations[0], ids.users[7], ids.users[0]],
-  );
+  // Organization A: two active, one pending and one suspended Asset Manager.
+  await addMembership(ids.organizations[0], ids.users[1], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[0], ids.users[2], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[0], ids.users[3], OrganizationMembershipStatus.PENDING, true);
+  await addMembership(ids.organizations[0], ids.users[4], OrganizationMembershipStatus.SUSPENDED, true);
 
-  // Org B starts with two active managers for the concurrent-capacity probe.
-  for (let index = 0; index < 2; index++) {
-    const membershipId = randomUUID();
-    await dataSource.query(
-      `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id)
-       VALUES ($1, $2, $3, 'active', $4)`,
-      [membershipId, ids.organizations[1], ids.users[index + 4], ids.users[0]],
-    );
-    await dataSource.query(
-      `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
-       VALUES ($1, $2, $3, $4)`,
-      [randomUUID(), membershipId, ids.role, ids.users[0]],
-    );
-  }
+  // Organization B: two active managers for the serialized reservation test.
+  await addMembership(ids.organizations[1], ids.users[5], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[1], ids.users[6], OrganizationMembershipStatus.ACTIVE, true);
+
+  // Organization C: exactly one active Asset Manager for last-manager guards.
+  await addMembership(ids.organizations[2], ids.users[8], OrganizationMembershipStatus.ACTIVE, true);
 }
 
 async function cleanup() {
-  await dataSource.query('DELETE FROM organization_membership_roles WHERE membership_id IN (SELECT id FROM organization_memberships WHERE organization_id = ANY($1::uuid[]))', [ids.organizations]);
+  await dataSource.query(
+    'DELETE FROM organization_membership_roles WHERE membership_id IN (SELECT id FROM organization_memberships WHERE organization_id = ANY($1::uuid[]))',
+    [ids.organizations],
+  );
   await dataSource.query('DELETE FROM organization_governance_appointments WHERE organization_id = ANY($1::uuid[])', [ids.organizations]);
   await dataSource.query('DELETE FROM organization_memberships WHERE organization_id = ANY($1::uuid[])', [ids.organizations]);
   await dataSource.query('DELETE FROM organizations WHERE id = ANY($1::uuid[])', [ids.organizations]);
   await dataSource.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [ids.users]);
+}
+
+async function expectConflict(action: Promise<unknown>, message: RegExp) {
+  await assert.rejects(action, (error: unknown) => {
+    assert.match(String((error as Error)?.message ?? error), message);
+    return true;
+  });
 }
 
 async function run() {
@@ -106,12 +129,57 @@ async function run() {
   try {
     await createFixtures();
     const organizations = service() as any;
-
-    const activeCount = await organizations.countActiveAssetManagers(ids.organizations[0]);
-    const reservedCount = await organizations.countActiveAssetManagers(ids.organizations[0], undefined, true);
+    const [activeCount, reservedCount] = await Promise.all([
+      organizations.countActiveAssetManagers(ids.organizations[0]),
+      organizations.countActiveAssetManagers(ids.organizations[0], undefined, true),
+    ]);
     assert.equal(activeCount, 2, 'Only active Asset Manager role assignments should count as active capacity.');
     assert.equal(reservedCount, 3, 'Pending Asset Manager invitations must reserve capacity.');
-    console.log('PASS: active and pending Asset Manager counts; Founding Owner governance is excluded.');
+    console.log('PASS: active/pending counts; Founding Owner governance is excluded.');
+
+    await expectConflict(
+      organizations.inviteMember(ids.users[0], ids.organizations[0], {
+        email: `capacity-${ids.users[9]}@assetpass.test`,
+        roleKey: 'asset_manager',
+        reason: 'Capacity limit integration test',
+      }),
+      /at most three active or pending Asset Manager appointments/i,
+    );
+    console.log('PASS: service invitation path rejects a fourth active-or-pending Asset Manager appointment.');
+
+    const suspendedMembershipId = membershipIds.get(`${ids.organizations[0]}:${ids.users[4]}`)!;
+    await expectConflict(
+      organizations.changeMemberStatus(
+        ids.users[0], ids.organizations[0], suspendedMembershipId,
+        OrganizationMembershipStatus.ACTIVE, 'Capacity reactivation integration test',
+      ),
+      /at most three active Asset Managers/i,
+    );
+    console.log('PASS: service reactivation path rejects when active plus pending capacity is full.');
+
+    const onlyManagerMembershipId = membershipIds.get(`${ids.organizations[2]}:${ids.users[8]}`)!;
+    await expectConflict(
+      organizations.changeMemberStatus(
+        ids.users[0], ids.organizations[2], onlyManagerMembershipId,
+        OrganizationMembershipStatus.SUSPENDED, 'Last manager suspension integration test',
+      ),
+      /retain at least one active Asset Manager/i,
+    );
+    await expectConflict(
+      organizations.changeMemberStatus(
+        ids.users[0], ids.organizations[2], onlyManagerMembershipId,
+        OrganizationMembershipStatus.REMOVED, 'Last manager removal integration test',
+      ),
+      /retain at least one active Asset Manager/i,
+    );
+    await expectConflict(
+      organizations.changeMemberRole(
+        ids.users[0], ids.organizations[2], onlyManagerMembershipId,
+        'auditor', 'Last manager role demotion integration test',
+      ),
+      /retain at least one active Asset Manager/i,
+    );
+    console.log('PASS: last active Asset Manager cannot be suspended, removed or demoted.');
 
     const first = dataSource.createQueryRunner();
     const second = dataSource.createQueryRunner();
@@ -131,33 +199,29 @@ async function run() {
         return result;
       });
 
-      // Give the second connection time to reach the row-lock wait and prove
-      // it cannot pass the organization lock while the first transaction holds it.
       await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal(secondLockAcquired, false, 'The second transaction must wait for the organization row lock.');
 
-      const newMembershipId = randomUUID();
+      const pendingMembershipId = randomUUID();
       await first.query(
         `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id)
          VALUES ($1, $2, $3, 'pending', $4)`,
-        [newMembershipId, ids.organizations[1], ids.users[6], ids.users[0]],
+        [pendingMembershipId, ids.organizations[1], ids.users[7], ids.users[0]],
       );
       await first.query(
         `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
          VALUES ($1, $2, $3, $4)`,
-        [randomUUID(), newMembershipId, ids.role, ids.users[0]],
+        [randomUUID(), pendingMembershipId, ids.assetManagerRole, ids.users[0]],
       );
       await first.commitTransaction();
 
       await secondLock;
       const afterSerializedReservation = await organizations.countActiveAssetManagers(
-        ids.organizations[1],
-        second.manager,
-        true,
+        ids.organizations[1], second.manager, true,
       );
       assert.equal(afterSerializedReservation, 3, 'The second transaction must observe the first committed reservation.');
       await second.commitTransaction();
-      console.log('PASS: organization row locking serializes concurrent capacity reservations at the three-appointment limit.');
+      console.log('PASS: PostgreSQL organization row lock serializes competing reservations at the three-appointment limit.');
     } finally {
       if (first.isTransactionActive) await first.rollbackTransaction();
       if (second.isTransactionActive) await second.rollbackTransaction();
