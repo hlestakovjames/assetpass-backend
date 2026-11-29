@@ -1,12 +1,73 @@
 import { ForbiddenException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
+import { Organization, OrganizationStatus } from '../organizations/entities/organization.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformSensitiveAccessGrant, PlatformSensitiveAccessStatus } from './entities/platform-sensitive-access-grant.entity';
 import { PlatformSensitiveAccessService } from './platform-sensitive-access.service';
 
 describe('PlatformSensitiveAccessService', () => {
   const actorId = '11111111-1111-4111-8111-111111111111';
   const organizationId = '22222222-2222-4222-8222-222222222222';
+
+  it('allows a platform reviewer to request time-limited evidence access while an organization is pending review', async () => {
+    const savedAudit = jest.fn().mockResolvedValue({});
+    const savedGrant = {
+      id: 'grant-1',
+      requesterUserId: actorId,
+      resourceType: 'organization_evidence',
+      resourceId: organizationId,
+      organizationId,
+      purpose: 'legal_compliance',
+      caseReference: 'CASE-2026-0042',
+      reason: 'Review evidence for the documented compliance case.',
+      status: PlatformSensitiveAccessStatus.PENDING,
+      requestedDurationMinutes: 15,
+    };
+    const grantRepository = {
+      findOneBy: jest.fn().mockResolvedValue(null),
+      create: jest.fn((value) => value),
+      save: jest.fn().mockResolvedValue(savedGrant),
+    };
+    const userRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: actorId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: null,
+      }),
+    };
+    const organizationRepository = {
+      findOneBy: jest.fn().mockResolvedValue({ id: organizationId, status: OrganizationStatus.PENDING_REVIEW }),
+    };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => {
+        if (entity === User) return userRepository;
+        if (entity === Organization) return organizationRepository;
+        if (entity === PlatformSensitiveAccessGrant) return grantRepository;
+        return { save: savedAudit };
+      }),
+      query: jest.fn().mockResolvedValue([{ id: 'platform-role-1' }]),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    const result = await service.requestAccess(actorId, {
+      resourceType: 'organization_evidence',
+      resourceId: organizationId,
+      organizationId,
+      purpose: 'legal_compliance',
+      caseReference: 'CASE-2026-0042',
+      reason: 'Review evidence for the documented compliance case.',
+      durationMinutes: 15,
+    });
+
+    expect(result).toMatchObject({ id: 'grant-1', status: PlatformSensitiveAccessStatus.PENDING });
+    expect(organizationRepository.findOneBy).toHaveBeenCalledWith({
+      id: organizationId,
+      status: expect.anything(),
+    });
+    expect(savedAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'platform.sensitive_access.requested',
+      actorUserId: actorId,
+    }));
+  });
 
   it('denies private evidence access without an active approved grant and audits the denial', async () => {
     const auditSave = jest.fn().mockResolvedValue({});
