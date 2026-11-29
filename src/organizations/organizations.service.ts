@@ -541,7 +541,10 @@ export class OrganizationsService {
     });
   }
 
-  async changeMemberStatus(actorUserId: string, organizationId: string, membershipId: string, status: OrganizationMembershipStatus) {
+  async changeMemberStatus(actorUserId: string, organizationId: string, membershipId: string, status: OrganizationMembershipStatus, reason: string) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
+      throw new BadRequestException('A membership status-change reason of 5 to 1000 characters is required.');
+    }
     if (![OrganizationMembershipStatus.ACTIVE, OrganizationMembershipStatus.SUSPENDED, OrganizationMembershipStatus.REMOVED].includes(status)) {
       throw new BadRequestException('Only reactivation, suspension or removal is supported from member management.');
     }
@@ -621,7 +624,7 @@ export class OrganizationsService {
           {
             revokedAt: new Date(),
             revokedByUserId: actorUserId,
-            revocationReason: 'Membership removed by an authorized organization administrator.',
+            revocationReason: reason.trim(),
           },
         );
       }
@@ -640,7 +643,7 @@ export class OrganizationsService {
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId,
         action: status === OrganizationMembershipStatus.SUSPENDED ? 'organization.member.suspended' : status === OrganizationMembershipStatus.REMOVED ? 'organization.member.removed' : 'organization.member.reactivated',
-        entityType: 'organization_membership', entityId: membership.id, outcome: 'success', reason: null,
+        entityType: 'organization_membership', entityId: membership.id, outcome: 'success', reason: reason.trim(),
         metadata: { organizationId, targetUserId: membership.userId, previousStatus, newStatus: status },
       });
       return { membershipId, status };
