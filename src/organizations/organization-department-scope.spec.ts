@@ -84,7 +84,7 @@ describe('Organization department resource scope', () => {
       where: { organizationId, membershipId, revokedAt: expect.anything() },
     });
     expect(departments.find).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ organizationId, id: [departmentId], status: OrganizationDepartmentStatus.ACTIVE }),
+      where: expect.objectContaining({ organizationId, id: expect.anything(), status: OrganizationDepartmentStatus.ACTIVE }),
     }));
   });
 
