@@ -92,6 +92,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     assignMemberToDepartment: jest.fn(),
     revokeMemberFromDepartment: jest.fn(),
     getFoundingOwnerSuccession: jest.fn(),
+    getMyFoundingOwnerSuccession: jest.fn(),
     initiateFoundingOwnerSuccession: jest.fn(),
     approveFoundingOwnerSuccession: jest.fn(),
     rejectFoundingOwnerSuccession: jest.fn(),
@@ -157,6 +158,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     organizationsService.assignMemberToDepartment.mockResolvedValue({ id: 'assignment-1' });
     organizationsService.revokeMemberFromDepartment.mockResolvedValue({ id: 'assignment-1', revoked: true });
     organizationsService.getFoundingOwnerSuccession.mockResolvedValue({ currentAppointment: null, history: [] });
+    organizationsService.getMyFoundingOwnerSuccession.mockResolvedValue([]);
     organizationsService.initiateFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_approval' });
     organizationsService.approveFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_acceptance' });
     organizationsService.rejectFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'rejected' });
@@ -315,6 +317,15 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     expect(organizationsService.revokeMemberFromDepartment).toHaveBeenCalledWith(
       ACTOR_ID, ORGANIZATION_ID, 'department-1', 'membership-1', 'Department responsibilities changed.',
     );
+  });
+
+  it('exposes only the authenticated successor inbox route', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession/mine`)
+      .expect(200);
+
+    expect(organizationsService.getMyFoundingOwnerSuccession).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID);
+    expect(response.body).toEqual([]);
   });
 
   it('exposes Founding Owner succession history through the organization governance route', async () => {
