@@ -112,6 +112,7 @@ jobs:
           DO $rbac_catalog$
           DECLARE
             role_constraint text;
+            missing_permissions text;
           BEGIN
             IF to_regclass('public.organization_governance_appointments') IS NULL THEN
               RAISE EXCEPTION 'Founding Owner governance appointment table is missing.';
@@ -161,18 +162,21 @@ jobs:
             ) THEN
               RAISE EXCEPTION 'Legacy organization_owner must be inactive after governance separation.';
             END IF;
-            IF NOT EXISTS (
-              SELECT 1 FROM permissions WHERE key = 'organization.governance.manage' AND scope = 'organization'
-            ) OR NOT EXISTS (
-              SELECT 1 FROM permissions WHERE key = 'organization.assets.review' AND scope = 'organization'
-            ) OR NOT EXISTS (
-              SELECT 1 FROM permissions WHERE key = 'platform.users.approve' AND scope = 'platform'
-            ) OR NOT EXISTS (
-              SELECT 1 FROM permissions WHERE key = 'platform.assets.review' AND scope = 'platform'
-            ) OR NOT EXISTS (
-              SELECT 1 FROM permissions WHERE key = 'platform.analytics.assets.view' AND scope = 'platform'
-            ) THEN
-              RAISE EXCEPTION 'Expected Phase 1 RBAC permissions are missing.';
+            SELECT string_agg(expected.permission_key, ', ' ORDER BY expected.permission_key)
+            INTO missing_permissions
+            FROM (VALUES
+              ('organization.governance.manage', 'organization'),
+              ('organization.assets.review', 'organization'),
+              ('platform.users.approve', 'platform'),
+              ('platform.assets.review', 'platform'),
+              ('platform.analytics.assets.view', 'platform')
+            ) AS expected(permission_key, permission_scope)
+            WHERE NOT EXISTS (
+              SELECT 1 FROM permissions actual
+              WHERE actual.key = expected.permission_key AND actual.scope = expected.permission_scope
+            );
+            IF missing_permissions IS NOT NULL THEN
+              RAISE EXCEPTION 'Expected Phase 1 RBAC permissions are missing: %', missing_permissions;
             END IF;
             SELECT pg_get_constraintdef(oid) INTO role_constraint
             FROM pg_constraint WHERE conname = 'CHK_platform_roles_role';
