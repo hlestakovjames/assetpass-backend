@@ -31,6 +31,19 @@ export type CreateAssetRegistrationInput = {
 
 export type ReviewAssetRegistrationInput = { decision: 'approve' | 'reject'; reason: string };
 
+export type UpdateOrganizationAssetInput = {
+  name?: string;
+  description?: string | null;
+  assetTag?: string | null;
+  serialNumber?: string | null;
+  manufacturer?: string | null;
+  model?: string | null;
+  condition?: string;
+  acquisitionDate?: string | null;
+  acquisitionCost?: number | null;
+  currencyCode?: string | null;
+};
+
 type ValidatedAssetRegistration = { name: string; condition: string; ownershipBasis: string; evidence: EvidenceInput[]; description: string | null; serialNumber: string | null; manufacturer: string | null; model: string | null; acquisitionDate: string | null; acquisitionCost: string | null; currencyCode: string | null; departmentId: string | null };
 
 const OWNERSHIP_BASES = ['purchase', 'gift', 'inheritance', 'self_created', 'other'];
@@ -306,6 +319,74 @@ export class AssetsService {
         metadata: { applicationReference: application.applicationReference, assetpassId, ownerPartyId: application.proposedOwnerPartyId },
       });
       return { ...this.toApplicationSummary(application), asset: { id: asset.id, assetpassId: asset.assetpassId, name: asset.name, status: asset.status } };
+    });
+  }
+
+  async updateOrganizationAsset(userId: string, organizationId: string, assetId: string, input: UpdateOrganizationAssetInput) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BadRequestException('Asset updates are required.');
+    const allowed = new Set(['name', 'description', 'assetTag', 'serialNumber', 'manufacturer', 'model', 'condition', 'acquisitionDate', 'acquisitionCost', 'currencyCode']);
+    const keys = Object.keys(input);
+    if (!keys.length || keys.some((key) => !allowed.has(key))) throw new BadRequestException('Provide supported asset details only; ownership and lifecycle fields are protected.');
+
+    const changes: Record<string, unknown> = {};
+    if (Object.prototype.hasOwnProperty.call(input, 'name')) {
+      if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 200) throw new BadRequestException('Enter an asset name of at most 200 characters.');
+      changes.name = input.name.trim();
+    }
+    const textFields: Array<[keyof UpdateOrganizationAssetInput, string, number]> = [
+      ['description', 'description', 10000], ['assetTag', 'assetTag', 100],
+      ['serialNumber', 'serialNumber', 200], ['manufacturer', 'manufacturer', 150], ['model', 'model', 150],
+    ];
+    for (const [field, column, max] of textFields) {
+      if (Object.prototype.hasOwnProperty.call(input, field)) {
+        const value = input[field];
+        if (value !== null && typeof value !== 'string') throw new BadRequestException(`Asset ${column} must be text or null.`);
+        const normalized = typeof value === 'string' ? value.trim() : null;
+        if (normalized && normalized.length > max) throw new BadRequestException(`Asset ${column} exceeds its maximum length.`);
+        changes[column] = normalized || null;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'condition')) {
+      if (typeof input.condition !== 'string' || !CONDITIONS.includes(input.condition.trim().toLowerCase())) throw new BadRequestException('Choose a valid asset condition.');
+      changes.conditionLabel = input.condition.trim().toLowerCase();
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'acquisitionDate')) {
+      const value = input.acquisitionDate;
+      if (value !== null && (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) {
+        throw new BadRequestException('Enter the acquisition date in YYYY-MM-DD format or null.');
+      }
+      changes.acquisitionDate = value;
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'acquisitionCost')) {
+      const value = input.acquisitionCost;
+      if (value !== null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 999999999999.99)) throw new BadRequestException('Enter a valid non-negative acquisition cost or null.');
+      changes.acquisitionCost = value === null ? null : value.toFixed(2);
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'currencyCode')) {
+      const value = input.currencyCode;
+      const normalized = typeof value === 'string' ? value.trim().toUpperCase() : value;
+      if (normalized !== null && (typeof normalized !== 'string' || !/^[A-Z]{3}$/.test(normalized))) throw new BadRequestException('Enter a valid three-letter currency code or null.');
+      changes.currencyCode = normalized;
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertOrganizationPermission(manager, userId, organizationId, 'organization.assets.manage');
+      const departmentScope = await this.getDepartmentScope(manager, userId, organizationId);
+      const repository = manager.getRepository(Asset);
+      const asset = await repository.findOne({ where: { id: assetId, organizationId }, lock: { mode: 'pessimistic_write' } });
+      if (!asset || (departmentScope !== null && (!asset.departmentId || !departmentScope.includes(asset.departmentId)))) {
+        throw new NotFoundException('Asset not found in this organization.');
+      }
+      if (asset.status === AssetStatus.DISPOSED || asset.deactivatedAt) throw new ConflictException('Disposed or deactivated assets cannot be edited.');
+      const before = Object.fromEntries(Object.keys(changes).map((key) => [key, key === 'condition' ? asset.conditionLabel : (asset as unknown as Record<string, unknown>)[key]]));
+      Object.assign(asset, changes);
+      const saved = await repository.save(asset);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: userId, action: 'asset.organization.details.updated', entityType: 'asset',
+        entityId: asset.id, outcome: 'success', reason: 'Organization asset details updated.',
+        metadata: { organizationId, departmentId: asset.departmentId, before, after: changes },
+      });
+      return this.toAssetSummary(saved);
     });
   }
 
