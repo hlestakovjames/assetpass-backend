@@ -21,6 +21,10 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
       )
     `)) as Array<{ rolname: string }>;
     const present = new Set(roles.map((role) => role.rolname));
+    const migrationIdentity = (await queryRunner.query('SELECT current_user AS role')) as Array<{ role: string }>;
+    if (migrationIdentity[0]?.role !== 'assetpass_migrator') {
+      throw new Error('Protected Global Administrator database boundary migrations must run as assetpass_migrator.');
+    }
     for (const required of ['assetpass_runtime', 'assetpass_migrator', 'assetpass_succession_executor']) {
       if (!present.has(required)) {
         throw new Error(`Protected Global Administrator database boundary requires PostgreSQL role ${required} to be provisioned before migration.`);
@@ -52,9 +56,19 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
       GRANT SELECT ON "platform_governance_state", "platform_owner_successions" TO assetpass_runtime
     `);
     await queryRunner.query(`
-      REVOKE INSERT, UPDATE, DELETE, TRUNCATE
+      REVOKE ALL
       ON "platform_governance_state", "platform_owner_successions"
       FROM assetpass_runtime
+    `);
+    await queryRunner.query(`
+      GRANT SELECT ON "platform_governance_state", "platform_owner_successions"
+      TO assetpass_runtime
+    `);
+    await queryRunner.query(`
+      REVOKE TRUNCATE, REFERENCES, TRIGGER ON "platform_roles" FROM assetpass_runtime
+    `);
+    await queryRunner.query(`
+      REVOKE ALL ON "assetpass_migrations" FROM assetpass_runtime
     `);
     await queryRunner.query(`
       REVOKE ALL ON "platform_roles", "platform_governance_state", "platform_owner_successions"
