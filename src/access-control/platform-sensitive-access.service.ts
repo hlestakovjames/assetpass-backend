@@ -6,7 +6,7 @@ import { Organization, OrganizationStatus } from '../organizations/entities/orga
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformSensitiveAccessGrant, PlatformSensitiveAccessStatus } from './entities/platform-sensitive-access-grant.entity';
 
-const PLATFORM_USER_DIRECTORY_RESOURCE_ID = '00000000-0000-4000-8000-000000000001';
+export const PLATFORM_USER_DIRECTORY_RESOURCE_ID = '00000000-0000-4000-8000-000000000001';
 
 const PURPOSES = [
   'security_incident',
