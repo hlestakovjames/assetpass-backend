@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { Permission } from '../access-control/entities/permission.entity';
@@ -346,6 +346,73 @@ describe('OrganizationsService organization authorization and membership history
         metadata: { organizationId, targetUserId: membership.userId },
       }),
     );
+  });
+
+  it.each([
+    OrganizationMembershipStatus.SUSPENDED,
+    OrganizationMembershipStatus.REMOVED,
+  ])('prevents Founding Owner membership %s until the protected governance succession or recovery is completed', async (status) => {
+    const base = createService(1);
+    const membership = {
+      id: 'founding-owner-membership',
+      organizationId,
+      userId: 'founding-owner-user',
+      status: OrganizationMembershipStatus.ACTIVE,
+    };
+    const membershipQuery = {
+      setLock: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getOne: jest.fn().mockResolvedValue(membership),
+    };
+    const membershipRepository = {
+      createQueryBuilder: jest.fn().mockReturnValue(membershipQuery),
+      save: jest.fn(),
+    };
+    const appointmentRepository = {
+      findOneBy: jest.fn().mockResolvedValue({
+        id: 'active-founding-owner-appointment',
+        organizationId,
+        userId: membership.userId,
+      }),
+    };
+    const manager = {
+      query: jest.fn().mockResolvedValue([]),
+      getRepository: jest.fn((entity) => {
+        if (entity === OrganizationMembership) return membershipRepository;
+        if (entity === OrganizationGovernanceAppointment) return appointmentRepository;
+        throw new Error('Unexpected repository requested.');
+      }),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (callback) => callback(manager)),
+    } as unknown as DataSource;
+    const service = new OrganizationsService(
+      dataSource,
+      base.organizations as unknown as Repository<Organization>,
+      base.memberships as unknown as Repository<OrganizationMembership>,
+      {} as Repository<OrganizationRole>,
+      {} as Repository<OrganizationMembershipRole>,
+      {} as Repository<OrganizationRolePermission>,
+      {} as Repository<Permission>,
+      base.users as unknown as Repository<User>,
+    );
+
+    await expect(service.changeMemberStatus(
+      userId,
+      organizationId,
+      membership.id,
+      status,
+      'Founding Owner status change must follow governance succession.',
+    )).rejects.toBeInstanceOf(ConflictException);
+
+    expect(appointmentRepository.findOneBy).toHaveBeenCalledWith({
+      organizationId,
+      userId: membership.userId,
+      appointmentType: expect.any(String),
+      status: expect.any(String),
+    });
+    expect(membershipRepository.save).not.toHaveBeenCalled();
   });
 
   it('preserves the first joined_at date when a removed member accepts a fresh invitation', async () => {
