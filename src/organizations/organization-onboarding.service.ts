@@ -3,8 +3,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { OrganizationRole } from '../access-control/entities/organization-role.entity';
-import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
+import {
+  OrganizationGovernanceAppointment,
+  OrganizationGovernanceAppointmentStatus,
+  OrganizationGovernanceAppointmentType,
+} from './entities/organization-governance-appointment.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
@@ -841,14 +844,32 @@ export class OrganizationOnboardingService {
         actorUserId: userId,
         metadata: { source: 'organization_onboarding_claim', applicationId: application.id },
       });
-      const ownerRole = await manager.getRepository(OrganizationRole).findOne({
-        where: { organizationId: IsNull(), key: 'organization_owner', isActive: true },
+      const appointmentRepository = manager.getRepository(OrganizationGovernanceAppointment);
+      const existingFoundingOwner = await appointmentRepository.findOneBy({
+        organizationId,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
       });
-      if (!ownerRole) throw new Error('System organization owner role is missing.');
-      await manager.getRepository(OrganizationMembershipRole).save({
-        membershipId: membership.id,
-        roleId: ownerRole.id,
-        assignedByUserId: userId,
+      if (existingFoundingOwner) {
+        throw new ConflictException('This organization already has an active Founding Owner appointment.');
+      }
+      const foundingOwnerAppointment = await appointmentRepository.save(appointmentRepository.create({
+        organizationId,
+        userId,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        appointedByUserId: null,
+        revokedAt: null,
+        reason: 'Initial Founding Owner appointment created after platform approval and verified representative claim.',
+      }));
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: userId,
+        action: 'organization.founding_owner.appointed',
+        entityType: 'organization_governance_appointment',
+        entityId: foundingOwnerAppointment.id,
+        outcome: 'success',
+        reason: foundingOwnerAppointment.reason,
+        metadata: { organizationId, applicationId: application.id, membershipId: membership.id },
       });
       application.status = OrganizationOnboardingStatus.CLAIMED;
       application.claimedByUserId = userId;
