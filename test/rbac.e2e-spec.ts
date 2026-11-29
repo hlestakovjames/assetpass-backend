@@ -88,6 +88,10 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
   const permissionAuditSave = jest.fn().mockResolvedValue({});
   const organizationsService = {
     listRoles: jest.fn(),
+    listOrganizationPermissions: jest.fn(),
+    createCustomRole: jest.fn(),
+    replaceCustomRolePermissions: jest.fn(),
+    deactivateCustomRole: jest.fn(),
     listDepartments: jest.fn(),
     createDepartment: jest.fn(),
     listDepartmentMembers: jest.fn(),
@@ -164,6 +168,16 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
         : { save: permissionAuditSave },
     }));
     auditRepository.save.mockResolvedValue({});
+    organizationsService.listOrganizationPermissions.mockResolvedValue([{
+      key: 'organization.assets.read', name: 'Read assets', description: 'Read organization assets.', scope: 'organization',
+    }]);
+    organizationsService.createCustomRole.mockResolvedValue({
+      id: 'custom-role-1', key: 'inventory_coordinator', name: 'Inventory Coordinator', isSystem: false, permissions: [],
+    });
+    organizationsService.replaceCustomRolePermissions.mockResolvedValue({
+      roleId: 'custom-role-1', permissionKeys: ['organization.assets.read'],
+    });
+    organizationsService.deactivateCustomRole.mockResolvedValue({ roleId: 'custom-role-1', deactivated: true });
     organizationsService.listDepartments.mockResolvedValue([{ id: 'department-1', code: 'FIN', name: 'Finance' }]);
     organizationsService.createDepartment.mockResolvedValue({ id: 'department-1', code: 'FIN', name: 'Finance' });
     organizationsService.listDepartmentMembers.mockResolvedValue([]);
@@ -466,6 +480,61 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     expect(sensitiveAccessService.approve).toHaveBeenCalledWith(ACTOR_ID, 'grant-1', 'Independent security approval.');
     expect(sensitiveAccessService.deny).toHaveBeenCalledWith(ACTOR_ID, 'grant-1', 'The case reference is insufficient.');
     expect(sensitiveAccessService.revoke).toHaveBeenCalledWith(ACTOR_ID, 'grant-1', 'The approved review has concluded.');
+  });
+
+  it('exposes the organization-scoped permission catalogue', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/api/v1/organizations/${ORGANIZATION_ID}/permissions`)
+      .expect(200);
+
+    expect(organizationsService.listOrganizationPermissions).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID);
+    expect(response.body).toMatchObject([{ key: 'organization.assets.read', scope: 'organization' }]);
+  });
+
+  it('creates an organization-specific custom role with a documented reason', async () => {
+    const response = await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/roles`)
+      .send({
+        key: 'inventory_coordinator',
+        name: 'Inventory Coordinator',
+        description: 'Coordinates assigned inventory records.',
+        reason: 'Documented operational separation for inventory coordination.',
+      })
+      .expect(201);
+
+    expect(organizationsService.createCustomRole).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID, expect.objectContaining({
+      key: 'inventory_coordinator',
+      name: 'Inventory Coordinator',
+      reason: 'Documented operational separation for inventory coordination.',
+    }));
+    expect(response.body).toMatchObject({ key: 'inventory_coordinator', isSystem: false });
+  });
+
+  it('replaces custom role permissions and deactivates the custom role through audited routes', async () => {
+    const permissionResponse = await request(app.getHttpServer())
+      .put(`/api/v1/organizations/${ORGANIZATION_ID}/roles/custom-role-1/permissions`)
+      .send({
+        permissionKeys: ['organization.assets.read'],
+        reason: 'Documented least-privilege permission adjustment.',
+      })
+      .expect(200);
+    expect(permissionResponse.body).toEqual({
+      roleId: 'custom-role-1',
+      permissionKeys: ['organization.assets.read'],
+    });
+    expect(organizationsService.replaceCustomRolePermissions).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'custom-role-1',
+      ['organization.assets.read'], 'Documented least-privilege permission adjustment.',
+    );
+
+    const deactivateResponse = await request(app.getHttpServer())
+      .delete(`/api/v1/organizations/${ORGANIZATION_ID}/roles/custom-role-1`)
+      .send({ reason: 'Role no longer required by this organization.' })
+      .expect(200);
+    expect(deactivateResponse.body).toEqual({ roleId: 'custom-role-1', deactivated: true });
+    expect(organizationsService.deactivateCustomRole).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'custom-role-1', 'Role no longer required by this organization.',
+    );
   });
 
   it('exposes the organization role catalogue and permission mapping endpoint', async () => {
