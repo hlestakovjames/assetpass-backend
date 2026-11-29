@@ -13,8 +13,8 @@ import { User } from '../src/identity/entities/user.entity';
 import { LocationsService } from '../src/locations/locations.service';
 
 const ids = {
-  organizations: Array.from({ length: 4 }, () => randomUUID()),
-  users: Array.from({ length: 14 }, () => randomUUID()),
+  organizations: Array.from({ length: 5 }, () => randomUUID()),
+  users: Array.from({ length: 18 }, () => randomUUID()),
   assetManagerRole: '',
   auditorRole: '',
 };
@@ -108,6 +108,18 @@ async function createFixtures() {
   // Organization D: isolated two-manager capacity fixture for the concurrent service race.
   await addMembership(ids.organizations[3], ids.users[12], OrganizationMembershipStatus.ACTIVE, true);
   await addMembership(ids.organizations[3], ids.users[13], OrganizationMembershipStatus.ACTIVE, true);
+
+  // Organization E: two active managers and two active Auditors competing for
+  // the final Asset Manager appointment through the real role-change service.
+  await addMembership(ids.organizations[4], ids.users[14], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[4], ids.users[15], OrganizationMembershipStatus.ACTIVE, true);
+  const auditorOne = await addMembership(ids.organizations[4], ids.users[16], OrganizationMembershipStatus.ACTIVE);
+  const auditorTwo = await addMembership(ids.organizations[4], ids.users[17], OrganizationMembershipStatus.ACTIVE);
+  await dataSource.query(
+    `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
+     VALUES ($1, $2, $3, $4), ($5, $6, $3, $4)`,
+    [randomUUID(), auditorOne, ids.auditorRole, ids.users[0], randomUUID(), auditorTwo],
+  );
 }
 
 async function expectConflict(action: Promise<unknown>, message: RegExp) {
@@ -204,6 +216,34 @@ async function run() {
       'Concurrent service invitations must leave exactly three active-or-pending appointments.',
     );
     console.log('PASS: concurrent real-service Asset Manager invitations serialize; only one reserves the final slot.');
+
+    const promotionResults = await Promise.allSettled([
+      organizations.changeMemberRole(
+        ids.users[0], ids.organizations[4], auditorOne, 'asset_manager',
+        'Concurrent Asset Manager promotion race test A',
+      ),
+      organizations.changeMemberRole(
+        ids.users[0], ids.organizations[4], auditorTwo, 'asset_manager',
+        'Concurrent Asset Manager promotion race test B',
+      ),
+    ]);
+    assert.equal(
+      promotionResults.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Exactly one concurrent promotion may reserve the final Asset Manager appointment.',
+    );
+    const rejectedPromotion = promotionResults.find((result) => result.status === 'rejected');
+    assert.ok(rejectedPromotion && rejectedPromotion.status === 'rejected');
+    assert.match(
+      String(rejectedPromotion.reason?.message ?? rejectedPromotion.reason),
+      /at most three active Asset Managers/i,
+    );
+    assert.equal(
+      await organizations.countActiveAssetManagers(ids.organizations[4], undefined, true),
+      3,
+      'Concurrent role promotions must leave exactly three active-or-pending Asset Manager appointments.',
+    );
+    console.log('PASS: concurrent real-service Asset Manager promotions serialize; only one receives the final slot.');
 
     const first = dataSource.createQueryRunner();
     const second = dataSource.createQueryRunner();
