@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import dataSource from '../src/database/data-source';
+import { IsNull } from 'typeorm';
 import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
 import { User, UserApprovalStatus, UserStatus } from '../src/identity/entities/user.entity';
 import { PlatformGovernanceState } from '../src/platform-governance/entities/platform-governance-state.entity';
@@ -37,7 +38,7 @@ async function run() {
 
   try {
     const existingOwners = await roleRepository.count({
-      where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: null },
+      where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: IsNull() },
     });
     assert.equal(existingOwners, 0, 'Disposable integration database must not contain an existing Global Administrator.');
 
@@ -70,7 +71,7 @@ async function run() {
     const ownerBeforeAcceptance = await stateRepository.findOneByOrFail({ id: 1 });
     assert.equal(ownerBeforeAcceptance.currentOwnerUserId, ownerId);
     assert.equal(await roleRepository.count({
-      where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: null },
+      where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: IsNull() },
     }), 1, 'Initiation must not change the active Global Administrator.');
 
     await assert.rejects(
