@@ -34,7 +34,6 @@ async function run() {
   const roleRepository = dataSource.getRepository(PlatformRole);
   const successionRepository = dataSource.getRepository(PlatformOwnerSuccession);
   const auditRepository = dataSource.getRepository(PlatformAuditLog);
-  let successionId: string | null = null;
 
   try {
     const existingOwners = await roleRepository.count({
@@ -66,7 +65,6 @@ async function run() {
       successorId,
       'CI verified planned voluntary succession.',
     );
-    successionId = invitation.id;
 
     assert.equal(invitation.status, SuccessionStatus.APPROVED);
     const ownerBeforeAcceptance = await stateRepository.findOneByOrFail({ id: 1 });
