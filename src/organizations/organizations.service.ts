@@ -19,6 +19,12 @@ import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from 
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { LocationsService } from '../locations/locations.service';
 
+const LEGACY_NON_ASSIGNABLE_ORGANIZATION_ROLE_KEYS = new Set([
+  'organization_owner',
+  'organization_admin',
+  'organization_member',
+]);
+
 export interface RegisterOrganizationInput {
   displayName: string; legalName?: string; category: string; registrationNumber?: string;
   contactEmail: string; contactPhone?: string; website?: string; description?: string;
@@ -178,6 +184,7 @@ export class OrganizationsService {
       name: role.name,
       description: role.description,
       isSystem: role.isSystem,
+      isAssignable: !LEGACY_NON_ASSIGNABLE_ORGANIZATION_ROLE_KEYS.has(role.key),
       permissions: grants
         .filter((grant) => grant.roleId === role.id)
         .map((grant) => permissionMap.get(grant.permissionId))
@@ -264,7 +271,13 @@ export class OrganizationsService {
     }
     const keys = permissionKeys as string[];
     const nonDelegable = new Set([
+      'organization.roles.manage',
       'organization.roles.permissions.manage',
+      'organization.assets.review',
+      'organization.transfers.complete',
+      'organization.inspections.exception.approve',
+      'organization.disposal.approve',
+      'organization.disposal.confirm',
       'organization.governance.manage',
       'organization.members.manage',
       'organization.departments.manage',
@@ -274,7 +287,7 @@ export class OrganizationsService {
     ]);
     const forbidden = keys.filter((key) => nonDelegable.has(key));
     if (forbidden.length) {
-      throw new ForbiddenException('Custom roles cannot receive governance, role administration, membership administration, department administration or Marketplace representation control permissions.');
+      throw new ForbiddenException('Custom roles cannot receive role administration, asset-registration review, transfer completion, inspection-exception approval, disposal approval/confirmation, governance, membership administration, department administration or Marketplace representation control permissions.');
     }
     const incompatiblePairs = [
       ['organization.transfers.initiate', 'organization.transfers.complete'],
@@ -417,6 +430,9 @@ export class OrganizationsService {
       || !/^[a-z][a-z0-9_]{1,79}$/.test(input.roleKey)
       || typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 1000) {
       throw new BadRequestException('Provide a valid user email, active organization role and invitation reason.');
+    }
+    if (LEGACY_NON_ASSIGNABLE_ORGANIZATION_ROLE_KEYS.has(input.roleKey)) {
+      throw new BadRequestException('Legacy compatibility roles cannot be assigned to new members. Use one of the five operational roles or an approved custom role.');
     }
     const email = input.email.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid email address.');
@@ -656,6 +672,9 @@ export class OrganizationsService {
     }
     if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
       throw new BadRequestException('A role-change reason of 5 to 1000 characters is required.');
+    }
+    if (LEGACY_NON_ASSIGNABLE_ORGANIZATION_ROLE_KEYS.has(roleKey)) {
+      throw new BadRequestException('Legacy compatibility roles cannot be assigned. Use one of the five operational roles or an approved custom role.');
     }
     return this.dataSource.transaction(async (manager) => {
       await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
@@ -1364,10 +1383,6 @@ export class OrganizationsService {
       'organization.overview.read',
       'organization.governance.read',
       'organization.governance.manage',
-      'organization.members.read',
-      'organization.members.manage',
-      'organization.roles.read',
-      'organization.roles.manage',
       'organization.marketplace.participation.manage',
       'organization.marketplace.representatives.manage',
     ]);
