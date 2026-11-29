@@ -53,7 +53,7 @@ export class OrganizationsController {
   createCustomRole(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
-    @Body() body: { key?: unknown; name?: unknown; description?: unknown },
+    @Body() body: { key?: unknown; name?: unknown; description?: unknown; reason?: unknown },
   ) {
     return this.service.createCustomRole(request.user.id, organizationId, body);
   }
