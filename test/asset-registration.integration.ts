@@ -149,7 +149,7 @@ async function run() {
     assert.equal(beforeValidReview[0].status, 'under_review');
     assert.equal(beforeValidReview[0].reviewed_at, null);
     assert.equal(beforeValidReview[0].approved_asset_id, null);
-    console.log('PASS: another organization's reviewer cannot access or decide this application.');
+    console.log("PASS: another organization's reviewer cannot access or decide this application.");
 
     const approved = await assets.reviewOrganizationRegistration(ids.users[0], ids.organizations[0], created.id, {
       decision: 'approve',
