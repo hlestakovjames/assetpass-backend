@@ -11,6 +11,7 @@ import { Organization, OrganizationStatus } from '../organizations/entities/orga
 import { OrganizationMembership, OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
 import { EmailVerification } from './email-verification.entity';
 import { EmailDeliveryService } from './email-delivery.service';
+import { LocationsService } from '../locations/locations.service';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const GENERIC_MESSAGE = 'Registration received. If this is a new account, it is ready for sign-in.';
@@ -29,6 +30,7 @@ type CommonRegistration = {
   phoneNumber?: string;
   alternativePhone?: string;
   countryCode?: string;
+  countryName?: string;
   county?: string;
   city?: string;
   physicalAddress?: string;
@@ -68,6 +70,7 @@ export class RegistrationService {
     @InjectRepository(EmailVerification) private readonly verifications: Repository<EmailVerification>,
     private readonly dataSource: DataSource,
     private readonly email: EmailDeliveryService,
+    private readonly locations: LocationsService,
   ) {}
 
   async register(input: CommonRegistration | OrganizationRegistration) {
@@ -130,6 +133,13 @@ export class RegistrationService {
           [created.id],
         );
 
+        const location = await this.locations.resolveSelection(manager, {
+          countryCode: normalizeCountryCode(input.countryCode),
+          countryName: input.countryName,
+          county: input.county,
+          city: input.city,
+        });
+
         await manager.getRepository(UserProfile).save(manager.getRepository(UserProfile).create({
           userId: created.id,
           firstName: parts.firstName,
@@ -137,9 +147,11 @@ export class RegistrationService {
           lastName: parts.lastName,
           phoneNumber,
           alternativePhone: input.alternativePhone ? normalizePhone(input.alternativePhone) : null,
-          countryCode: normalizeCountryCode(input.countryCode),
-          county: cleanOptional(input.county, 160),
-          city: cleanOptional(input.city, 160),
+          countryCode: location.countryCode,
+          regionId: location.regionId,
+          cityId: location.cityId,
+          county: location.county,
+          city: location.city,
           physicalAddress: cleanOptional(input.physicalAddress, 2000),
           postalAddress: cleanOptional(input.postalAddress, 200),
           occupation: cleanOptional(input.occupation, 160),

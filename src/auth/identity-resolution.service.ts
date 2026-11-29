@@ -298,6 +298,8 @@ export class IdentityResolutionService {
         phoneNumber: profile.phoneNumber,
         alternativePhone: profile.alternativePhone,
         countryCode: profile.countryCode,
+        regionId: profile.regionId,
+        cityId: profile.cityId,
         county: profile.county,
         city: profile.city,
         physicalAddress: profile.physicalAddress,

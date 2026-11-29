@@ -13,11 +13,12 @@ import { Organization, OrganizationStatus } from './entities/organization.entity
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
+import { LocationsService } from '../locations/locations.service';
 
 export interface RegisterOrganizationInput {
   displayName: string; legalName?: string; category: string; registrationNumber?: string;
   contactEmail: string; contactPhone?: string; website?: string; description?: string;
-  countryCode?: string; county?: string; city?: string;
+  countryCode?: string; countryName?: string; county?: string; city?: string;
 }
 
 export interface InviteOrganizationMemberInput {
@@ -36,6 +37,7 @@ export class OrganizationsService {
     @InjectRepository(OrganizationRolePermission) private readonly rolePermissions: Repository<OrganizationRolePermission>,
     @InjectRepository(Permission) private readonly permissions: Repository<Permission>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly locations: LocationsService,
   ) {}
 
   async register(userId: string, input: RegisterOrganizationInput): Promise<Organization> {
@@ -55,11 +57,18 @@ export class OrganizationsService {
     return this.dataSource.transaction(async (manager) => {
       const orgRepo = manager.getRepository(Organization);
       const memberRepo = manager.getRepository(OrganizationMembership);
+      const location = await this.locations.resolveSelection(manager, {
+        countryCode: input.countryCode?.trim().toUpperCase() || 'KE',
+        countryName: input.countryName,
+        county: input.county,
+        city: input.city,
+      });
       const organization = await orgRepo.save(orgRepo.create({
         displayName, legalName: input.legalName?.trim() || null, category, registrationNumber,
         contactEmail, contactPhone: input.contactPhone?.trim() || null, website: input.website?.trim() || null,
-        description: input.description?.trim() || null, countryCode: (input.countryCode?.trim().toUpperCase() || 'KE').slice(0, 2),
-        county: input.county?.trim() || null, city: input.city?.trim() || null,
+        description: input.description?.trim() || null, countryCode: location.countryCode,
+        regionId: location.regionId, cityId: location.cityId,
+        county: location.county, city: location.city,
         status: OrganizationStatus.PENDING_REVIEW, createdByUserId: userId,
       }));
       await manager.query(

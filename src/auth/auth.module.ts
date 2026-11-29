@@ -29,11 +29,13 @@ import { AuthCookies } from './utils/auth-cookies';
 import { PasswordRecoveryService } from './password-recovery.service';
 import { ApplicationEntitlementsService } from './application-entitlements.service';
 import { ProfileService } from './profile.service';
+import { LocationsModule } from '../locations/locations.module';
 
 @Module({
   imports: [
     ConfigModule,
     IdentityModule,
+    LocationsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],

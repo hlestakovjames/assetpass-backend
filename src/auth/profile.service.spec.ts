@@ -4,6 +4,7 @@ import { ProfileService } from './profile.service';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { UserProfile } from '../identity/entities/user-profile.entity';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
+import { LocationsService } from '../locations/locations.service';
 
 describe('ProfileService', () => {
   const userId = '9fed3a07-5a17-4b94-8437-552edeebf5a6';
@@ -14,6 +15,7 @@ describe('ProfileService', () => {
   let profileRepo: { findOne: jest.Mock; create: jest.Mock; save: jest.Mock };
   let auditRepo: { save: jest.Mock };
   let dataSource: { transaction: jest.Mock };
+  let locations: { resolveSelection: jest.Mock };
 
   beforeEach(() => {
     user = {
@@ -31,6 +33,8 @@ describe('ProfileService', () => {
       phoneNumber: '+254712345678',
       alternativePhone: null,
       countryCode: 'KE',
+      regionId: 'old-region-id',
+      cityId: 'old-city-id',
       county: 'Nairobi',
       city: 'Nairobi',
       physicalAddress: null,
@@ -52,7 +56,8 @@ describe('ProfileService', () => {
         : entity === UserProfile ? profileRepo : auditRepo),
     };
     dataSource = { transaction: jest.fn((callback) => callback(manager)) };
-    service = new ProfileService(dataSource as unknown as DataSource);
+    locations = { resolveSelection: jest.fn().mockResolvedValue({ countryCode: 'KE', countryName: 'Kenya', regionId: 'region-1', cityId: 'city-1', county: 'Nairobi', city: 'Nairobi' }) };
+    service = new ProfileService(dataSource as unknown as DataSource, locations as unknown as LocationsService);
   });
 
   it('updates the authenticated profile, keeps protected fields and records changed field names only', async () => {
@@ -102,6 +107,93 @@ describe('ProfileService', () => {
       .rejects.toThrow('Enter a valid phoneNumber.');
     await expect(service.updateProfile(userId, { preferredContactMethod: 'sms' }))
       .rejects.toThrow('Choose email or phone');
+  });
+
+  it('resolves a selected country, region and city into stable reference identifiers', async () => {
+    const result = await service.updateProfile(userId, {
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      county: 'Nairobi',
+      city: 'Nairobi',
+    });
+    expect(locations.resolveSelection).toHaveBeenCalledWith(expect.any(Object), {
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      county: 'Nairobi',
+      city: 'Nairobi',
+    });
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      regionId: 'region-1',
+      cityId: 'city-1',
+    }));
+    expect(result).toMatchObject({ regionId: 'region-1', cityId: 'city-1' });
+  });
+
+  it('clears previous region and city IDs when the country changes without a new region or city', async () => {
+    locations.resolveSelection.mockResolvedValueOnce({
+      countryCode: 'US',
+      countryName: 'United States',
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    });
+
+    const result = await service.updateProfile(userId, {
+      countryCode: 'US',
+      countryName: 'United States',
+    });
+
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      countryCode: 'US',
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    }));
+    expect(result).toMatchObject({ regionId: null, cityId: null });
+  });
+
+  it('replaces the region ID and clears the previous city ID when the region changes', async () => {
+    locations.resolveSelection.mockResolvedValueOnce({
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      regionId: 'new-region-id',
+      cityId: null,
+      county: 'Mombasa',
+      city: null,
+    });
+
+    const result = await service.updateProfile(userId, { county: 'Mombasa' });
+
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      regionId: 'new-region-id',
+      cityId: null,
+      county: 'Mombasa',
+      city: null,
+    }));
+    expect(result).toMatchObject({ regionId: 'new-region-id', cityId: null });
+  });
+
+  it('clears both relational IDs when the administrative region is removed', async () => {
+    locations.resolveSelection.mockResolvedValueOnce({
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    });
+
+    const result = await service.updateProfile(userId, { county: null });
+
+    expect(profileRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      regionId: null,
+      cityId: null,
+      county: null,
+      city: null,
+    }));
+    expect(result).toMatchObject({ regionId: null, cityId: null });
   });
 
   it('rejects an empty update', async () => {

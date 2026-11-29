@@ -19,6 +19,7 @@ import { OrganizationOnboardingService } from './organization-onboarding.service
 import { OrganizationsController } from './organizations.controller';
 import { PlatformOrganizationsController } from './platform-organizations.controller';
 import { OrganizationsService } from './organizations.service';
+import { LocationsModule } from '../locations/locations.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { OrganizationsService } from './organizations.service';
     ]),
     AuthModule,
     AccessControlModule,
+    LocationsModule,
   ],
   controllers: [OrganizationsController, PlatformOrganizationsController, OrganizationOnboardingController],
   providers: [OrganizationsService, OrganizationOnboardingService, OrganizationOnboardingSessionGuard],

@@ -10,6 +10,7 @@ import { OrganizationMembershipEvent } from './entities/organization-membership-
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
+import { LocationsService } from '../locations/locations.service';
 
 describe('OrganizationOnboardingService', () => {
   const application = {
@@ -82,12 +83,14 @@ describe('OrganizationOnboardingService', () => {
       transaction: jest.fn(async (callback: (value: EntityManager) => unknown) => callback(manager as unknown as EntityManager)),
     };
     const email = { sendOrganizationOnboardingVerificationEmail: jest.fn().mockResolvedValue(undefined), sendOrganizationClaimInvitationEmail: jest.fn().mockResolvedValue(undefined) };
+    const locations = { resolveSelection: jest.fn(async (_manager: unknown, input: { countryCode?: string; countryName?: string; county?: string; city?: string }) => ({ countryCode: input.countryCode ?? 'KE', countryName: input.countryName ?? 'Kenya', regionId: input.county ? 'region-1' : null, cityId: input.city ? 'city-1' : null, county: input.county ?? null, city: input.city ?? null })) };
     const service = new OrganizationOnboardingService(
       dataSource as unknown as DataSource,
       appRepo as never,
       email as never,
+      locations as unknown as LocationsService,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, dataSource, email };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, roleRepo, userRepo, auditRepo, sessionRepo, dataSource, email, locations };
   }
 
   it('accepts an organization application without creating a personal user account', async () => {

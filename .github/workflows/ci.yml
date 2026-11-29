@@ -338,6 +338,8 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back relational location migration
+        run: npm run migration:revert
       - name: Roll back application entitlement migration
         run: npm run migration:revert
       - name: Roll back organization membership history migration

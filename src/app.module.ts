@@ -12,6 +12,7 @@ import { OrganizationsModule } from './organizations/organizations.module';
 import { AccessControlModule } from './access-control/access-control.module';
 import { AssetsModule } from './assets/assets.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
+import { LocationsModule } from './locations/locations.module';
 
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -46,6 +47,7 @@ import { AppService } from './app.service';
     OrganizationsModule,
     AssetsModule,
     WorkspacesModule,
+    LocationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
