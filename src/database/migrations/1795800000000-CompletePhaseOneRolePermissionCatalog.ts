@@ -176,6 +176,20 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT ("key") WHERE "organization_id" IS NULL DO NOTHING
     `);
 
+    // Legacy Organization Administrator retains its established delegated
+    // administration role and receives explicit Marketplace governance permissions.
+    await queryRunner.query(`
+      INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
+      SELECT r.id, p.id
+      FROM "organization_roles" r
+      JOIN "permissions" p ON p.key IN (
+        'organization.marketplace.participation.manage',
+        'organization.marketplace.representatives.manage'
+      )
+      WHERE r.organization_id IS NULL AND r.key = 'organization_admin'
+      ON CONFLICT ("role_id", "permission_id") DO NOTHING
+    `);
+
     // Every operational role may open its organization workspace shell. This
     // does not grant asset, membership, custody or other operational access.
     await queryRunner.query(`
