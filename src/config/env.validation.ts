@@ -224,3 +224,27 @@ export function validateEnvironment(config: Environment): Environment {
     REFRESH_TOKEN_TTL_DAYS: refreshTokenTtlDays,
   };
 }
+
+/**
+ * TypeORM CLI and the one-time bootstrap command use a dedicated credential.
+ * The Nest application continues to use DATABASE_URL as its runtime principal.
+ */
+export function resolveMigrationDatabaseUrl(config: Environment): string {
+  const value = String(config.MIGRATION_DATABASE_URL ?? '').trim();
+  if (!value) {
+    throw new Error('MIGRATION_DATABASE_URL is required for migration and bootstrap commands.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('MIGRATION_DATABASE_URL must be a valid PostgreSQL connection URL.');
+  }
+
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
+    throw new Error('MIGRATION_DATABASE_URL must use the postgres or postgresql protocol.');
+  }
+
+  return value;
+}
