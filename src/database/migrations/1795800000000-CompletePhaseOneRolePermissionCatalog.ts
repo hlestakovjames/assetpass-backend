@@ -124,7 +124,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON "organization_governance_appointments" ("user_id", "organization_id", "status")
     `);
 
-    -- Backfill the current approved organization owner into the distinct governance position.
+    // Backfill the current approved organization owner into the distinct governance position.
     await queryRunner.query(`
       WITH candidates AS (
         SELECT DISTINCT ON (membership.organization_id)
@@ -150,7 +150,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT DO NOTHING
     `);
 
-    -- The legacy role is no longer assignable as an operational role.
+    // The legacy role is no longer assignable as an operational role.
     await queryRunner.query(`
       UPDATE "organization_roles"
       SET "is_active" = false,
