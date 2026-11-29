@@ -40,6 +40,7 @@ describe('Organization asset inventory HTTP integration (e2e)', () => {
   const assetsService = {
     listOrganizationAssets: jest.fn(),
     getOrganizationAsset: jest.fn(),
+    updateOrganizationAsset: jest.fn(),
   };
 
   beforeAll(async () => {
@@ -62,6 +63,7 @@ describe('Organization asset inventory HTTP integration (e2e)', () => {
     jest.clearAllMocks();
     assetsService.listOrganizationAssets.mockResolvedValue([{ id: ASSET_ID, name: 'Department laptop' }]);
     assetsService.getOrganizationAsset.mockResolvedValue({ id: ASSET_ID, name: 'Department laptop' });
+    assetsService.updateOrganizationAsset.mockResolvedValue({ id: ASSET_ID, name: 'Updated laptop' });
   });
 
   afterAll(async () => {
@@ -83,6 +85,21 @@ describe('Organization asset inventory HTTP integration (e2e)', () => {
 
     expect(response.body).toEqual([{ id: ASSET_ID, name: 'Department laptop' }]);
     expect(assetsService.listOrganizationAssets).toHaveBeenCalledWith(USER_ID, ORGANIZATION_ID);
+  });
+
+  it('requires authentication before updating organization asset details', async () => {
+    await request(app.getHttpServer()).patch(`/api/v1/organizations/${ORGANIZATION_ID}/assets/${ASSET_ID}`).send({ name: 'Updated laptop' }).expect(401);
+    expect(assetsService.updateOrganizationAsset).not.toHaveBeenCalled();
+  });
+
+  it('passes authenticated identity and the asset update to the scoped service', async () => {
+    const response = await request(app.getHttpServer())
+      .patch(`/api/v1/organizations/${ORGANIZATION_ID}/assets/${ASSET_ID}`)
+      .set('Authorization', 'Bearer department-token')
+      .set('X-CSRF-Token', 'test-csrf')
+      .send({ name: 'Updated laptop' }).expect(200);
+    expect(response.body).toEqual({ id: ASSET_ID, name: 'Updated laptop' });
+    expect(assetsService.updateOrganizationAsset).toHaveBeenCalledWith(USER_ID, ORGANIZATION_ID, ASSET_ID, { name: 'Updated laptop' });
   });
 
   it('passes the authenticated identity, organization and asset ID to the scoped detail service', async () => {
