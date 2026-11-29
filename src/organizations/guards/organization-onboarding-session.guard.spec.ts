@@ -6,7 +6,7 @@ import { OrganizationOnboardingSessionGuard } from './organization-onboarding-se
 describe('OrganizationOnboardingSessionGuard', () => {
   const token = 's'.repeat(43);
 
-  function setup(session: unknown = null, suppliedToken: string | undefined = token) {
+  function setup(session: unknown = null, suppliedToken: string | undefined = token, omitTokenHeader = false) {
     const query = {
       addSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -18,7 +18,7 @@ describe('OrganizationOnboardingSessionGuard', () => {
       update: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     const request: Record<string, unknown> = {
-      headers: suppliedToken === undefined ? {} : { 'x-organization-onboarding-session': suppliedToken },
+      headers: omitTokenHeader ? {} : { 'x-organization-onboarding-session': suppliedToken },
     };
     const context = {
       switchToHttp: () => ({ getRequest: () => request }),
@@ -29,7 +29,7 @@ describe('OrganizationOnboardingSessionGuard', () => {
   it.each([undefined, '', 'short', 's'.repeat(201)])(
     'rejects missing or malformed session token (%s)',
     async (suppliedToken) => {
-      const { guard, sessions, context } = setup(null, suppliedToken);
+      const { guard, sessions, context } = setup(null, suppliedToken, suppliedToken === undefined);
       await expect(guard.canActivate(context)).rejects.toBeInstanceOf(UnauthorizedException);
       expect(sessions.createQueryBuilder).not.toHaveBeenCalled();
       expect(sessions.update).not.toHaveBeenCalled();
