@@ -4,6 +4,7 @@ import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { resolveApplicationRegistrationSource } from '../auth/utils/application-registration-source';
 import { ApplicationEntitlementsService } from '../auth/application-entitlements.service';
 import { OrganizationsService, type InviteOrganizationMemberInput, type RegisterOrganizationInput } from './organizations.service';
@@ -82,6 +83,62 @@ export class OrganizationsController {
     return this.service.changeMemberStatus(request.user.id, organizationId, membershipId, body?.status);
   }
 
+
+  @Get(':organizationId/governance/succession')
+  getFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.service.getFoundingOwnerSuccession(request.user.id, organizationId);
+  }
+
+  @Post(':organizationId/governance/succession')
+  @UseGuards(CookieCsrfGuard)
+  initiateFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Body() body: { successorUserId?: string; reason?: string },
+  ) {
+    return this.service.initiateFoundingOwnerSuccession(
+      request.user.id, organizationId, body?.successorUserId, body?.reason,
+    );
+  }
+
+  @Post(':organizationId/governance/succession/:successionId/approve')
+  @UseGuards(CookieCsrfGuard)
+  approveFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('successionId') successionId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.approveFoundingOwnerSuccession(
+      request.user.id, organizationId, successionId, body?.reason,
+    );
+  }
+
+  @Post(':organizationId/governance/succession/:successionId/accept')
+  @UseGuards(CookieCsrfGuard)
+  acceptFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('successionId') successionId: string,
+  ) {
+    return this.service.acceptFoundingOwnerSuccession(request.user.id, organizationId, successionId);
+  }
+
+  @Post(':organizationId/governance/succession/:successionId/cancel')
+  @UseGuards(CookieCsrfGuard)
+  cancelFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('successionId') successionId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.cancelFoundingOwnerSuccession(
+      request.user.id, organizationId, successionId, body?.reason,
+    );
+  }
 
   @Get(':organizationId/marketplace/participation')
   getMarketplaceParticipation(
