@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import dataSource from '../src/database/data-source';
 import { OrganizationOnboardingService } from '../src/organizations/organization-onboarding.service';
+import { OrganizationsService } from '../src/organizations/organizations.service';
+import {
+  OrganizationGovernanceSuccession,
+  OrganizationGovernanceSuccessionStatus,
+} from '../src/organizations/entities/organization-governance-succession.entity';
+import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
 import {
   OrganizationOnboardingApplication,
   OrganizationOnboardingStatus,
@@ -28,6 +34,20 @@ const ids = {
 
 function hash(value: string) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+function governanceService() {
+  return new OrganizationsService(
+    dataSource,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
 }
 
 function service() {
@@ -144,6 +164,155 @@ async function run() {
     assert.equal(claimedApplication?.status, OrganizationOnboardingStatus.CLAIMED);
     assert.equal(claimedApplication?.claimTokenHash, null);
     console.log('PASS: verified organization claim atomically creates membership, Asset Manager assignment, Founding Owner appointment and claimed application.');
+
+    // The Founding Owner governance appointment is separate from the
+    // operational Asset Manager role. A routine transfer requires the current
+    // holder, a different active Asset Manager reviewer and named-successor
+    // acceptance; it must not grant Asset Manager to the incoming Founding Owner.
+    const reviewerMembership = await memberships.save(memberships.create({
+      organizationId: ids.organizations[0],
+      userId: ids.claimantUsers[1],
+      status: OrganizationMembershipStatus.ACTIVE,
+      invitedByUserId: ids.claimantUsers[0],
+      joinedAt: new Date(),
+    }));
+    const successorMembership = await memberships.save(memberships.create({
+      organizationId: ids.organizations[0],
+      userId: ids.existingOwnerUser,
+      status: OrganizationMembershipStatus.ACTIVE,
+      invitedByUserId: ids.claimantUsers[0],
+      joinedAt: new Date(),
+    }));
+    const assetManagerRole = await dataSource.getRepository(OrganizationRole).findOneBy({
+      key: 'asset_manager',
+      isActive: true,
+    });
+    assert.ok(assetManagerRole, 'The system Asset Manager role must be seeded.');
+    await membershipRoles.save(membershipRoles.create({
+      membershipId: reviewerMembership.id,
+      roleId: assetManagerRole.id,
+      assignedByUserId: ids.claimantUsers[0],
+      revokedAt: null,
+      revokedByUserId: null,
+      revocationReason: null,
+    }));
+
+    const governance = governanceService();
+    await assert.rejects(
+      governance.initiateFoundingOwnerSuccession(
+        ids.claimantUsers[1],
+        ids.organizations[0],
+        ids.existingOwnerUser,
+        'Unauthorized non-holder request.',
+      ),
+      /Only the current Founding Owner can initiate routine succession/i,
+    );
+    const succession = await governance.initiateFoundingOwnerSuccession(
+      ids.claimantUsers[0],
+      ids.organizations[0],
+      ids.existingOwnerUser,
+      'Planned and approved Founding Owner transition.',
+    );
+    assert.equal(succession.status, OrganizationGovernanceSuccessionStatus.PENDING_APPROVAL);
+    assert.equal(
+      await appointments.countBy({
+        organizationId: ids.organizations[0],
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      }),
+      1,
+      'Initiation must not replace the active Founding Owner.',
+    );
+    await assert.rejects(
+      governance.approveFoundingOwnerSuccession(
+        ids.claimantUsers[0],
+        ids.organizations[0],
+        succession.id,
+        'Outgoing holder cannot approve.',
+      ),
+      /cannot independently approve/i,
+    );
+    await assert.rejects(
+      governance.approveFoundingOwnerSuccession(
+        ids.existingOwnerUser,
+        ids.organizations[0],
+        succession.id,
+        'Proposed successor cannot approve.',
+      ),
+      /cannot independently approve/i,
+    );
+    const approved = await governance.approveFoundingOwnerSuccession(
+      ids.claimantUsers[1],
+      ids.organizations[0],
+      succession.id,
+      'Independent Asset Manager review completed.',
+    );
+    assert.equal(approved.status, OrganizationGovernanceSuccessionStatus.PENDING_ACCEPTANCE);
+    await assert.rejects(
+      governance.acceptFoundingOwnerSuccession(
+        ids.claimantUsers[1],
+        ids.organizations[0],
+        succession.id,
+      ),
+      /Only the proposed successor can accept/i,
+    );
+    const accepted = await governance.acceptFoundingOwnerSuccession(
+      ids.existingOwnerUser,
+      ids.organizations[0],
+      succession.id,
+    );
+    assert.equal(accepted.status, OrganizationGovernanceSuccessionStatus.COMPLETED);
+    assert.equal(accepted.foundingOwnerUserId, ids.existingOwnerUser);
+
+    const [outgoingAppointment, incomingAppointment, completedSuccession, activeFounders] = await Promise.all([
+      appointments.findOneBy({
+        organizationId: ids.organizations[0],
+        userId: ids.claimantUsers[0],
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+      }),
+      appointments.findOneBy({
+        organizationId: ids.organizations[0],
+        userId: ids.existingOwnerUser,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      }),
+      dataSource.getRepository(OrganizationGovernanceSuccession).findOneByOrFail({ id: succession.id }),
+      appointments.countBy({
+        organizationId: ids.organizations[0],
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      }),
+    ]);
+    assert.equal(outgoingAppointment?.status, OrganizationGovernanceAppointmentStatus.SUPERSEDED);
+    assert.ok(outgoingAppointment?.revokedAt);
+    assert.ok(incomingAppointment);
+    assert.equal(completedSuccession.status, OrganizationGovernanceSuccessionStatus.COMPLETED);
+    assert.ok(completedSuccession.acceptedAt);
+    assert.ok(completedSuccession.completedAt);
+    assert.equal(activeFounders, 1, 'Exactly one active Founding Owner appointment must remain.');
+
+    const successorOperationalAssignments = await membershipRoles.createQueryBuilder('assignment')
+      .innerJoin(OrganizationRole, 'role', 'role.id = assignment.role_id')
+      .where('assignment.membership_id = :membershipId', { membershipId: successorMembership.id })
+      .andWhere('assignment.revoked_at IS NULL')
+      .andWhere('role.key = :key', { key: 'asset_manager' })
+      .getCount();
+    assert.equal(successorOperationalAssignments, 0, 'Founding Owner succession must not grant Asset Manager.');
+    const founderOperationalAssignments = await membershipRoles.createQueryBuilder('assignment')
+      .innerJoin(OrganizationRole, 'role', 'role.id = assignment.role_id')
+      .where('assignment.membership_id = :membershipId', { membershipId: successMembership.id })
+      .andWhere('assignment.revoked_at IS NULL')
+      .andWhere('role.key = :key', { key: 'asset_manager' })
+      .getCount();
+    assert.equal(founderOperationalAssignments, 1, 'Outgoing Founding Owner retains only the separately assigned operational role.');
+    const successionAudits = await dataSource.getRepository(PlatformAuditLog).find({
+      where: { entityId: succession.id },
+      order: { occurredAt: 'ASC' },
+    });
+    assert.ok(successionAudits.some((entry) => entry.action === 'organization.founding_owner.succession.initiated'));
+    assert.ok(successionAudits.some((entry) => entry.action === 'organization.founding_owner.succession.approved'));
+    assert.ok(successionAudits.some((entry) => entry.action === 'organization.founding_owner.succession.completed'));
+    console.log('PASS: Founding Owner succession requires current-holder initiation, independent Asset Manager approval and named-successor acceptance.');
+    console.log('PASS: Founding Owner appointment changes atomically, preserves exactly one active appointment and does not grant or revoke Asset Manager.');
 
     // Conflict after membership and role writes: the transaction must roll those
     // writes back when an active Founding Owner already exists.
