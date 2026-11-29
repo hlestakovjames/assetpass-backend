@@ -27,6 +27,32 @@ describe('PlatformOrganizationsController evidence review', () => {
     expect(onboarding.createEvidenceDownloadUrl).not.toHaveBeenCalled();
   });
 
+  it('requires the organization-directory grant before changing registration status', async () => {
+    const organizations = { review: jest.fn() };
+    const sensitiveAccess = {
+      assertActiveGrant: jest.fn().mockRejectedValue(new Error('Organization directory grant required.')),
+    };
+    const controller = new PlatformOrganizationsController(
+      organizations as never,
+      {} as never,
+      sensitiveAccess as never,
+    );
+
+    await expect(controller.review(
+      'organization-1',
+      reviewer as never,
+      { status: OrganizationStatus.ACTIVE },
+    )).rejects.toThrow('Organization directory grant required.');
+
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith(
+      'reviewer-1',
+      'platform_organization_directory',
+      '00000000-0000-4000-8000-000000000002',
+      null,
+    );
+    expect(organizations.review).not.toHaveBeenCalled();
+  });
+
   it('requires accepted mandatory evidence before activating an organisation', async () => {
     const organizations = { review: jest.fn().mockResolvedValue({ id: 'organization-1', status: OrganizationStatus.ACTIVE }) };
     const onboarding = {
