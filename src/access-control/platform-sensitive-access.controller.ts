@@ -68,7 +68,7 @@ export class PlatformSensitiveAccessController {
 
   @Post('requests/:grantId/revoke')
   @UseGuards(CookieCsrfGuard)
-  @RequirePlatformPermission('platform.sensitive_access.approve')
+  @RequireAnyPlatformPermission('platform.sensitive_access.request', 'platform.sensitive_access.approve')
   revoke(
     @Req() request: AuthenticatedRequest,
     @Param('grantId') grantId: string,
