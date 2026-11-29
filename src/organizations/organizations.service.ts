@@ -148,8 +148,19 @@ export class OrganizationsService {
     const governancePermissions = governanceAppointment
       ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
       : [];
+    // Workspace overview is intentionally a minimal organization summary.
+    // Legal identifiers, private contacts, tax identifiers, and full addresses
+    // are not disclosed to every member merely because they can open the workspace.
+    const organizationSummary = {
+      id: organization.id,
+      displayName: organization.displayName,
+      category: organization.category,
+      city: organization.city,
+      county: organization.county,
+      status: organization.status,
+    };
     return {
-      organization,
+      organization: organizationSummary,
       membership: { id: membership.id, status: membership.status, joinedAt: membership.joinedAt },
       roles: roles.map((role) => ({ key: role.key, name: role.name })),
       governancePosition: governanceAppointment ? 'founding_owner' : null,
