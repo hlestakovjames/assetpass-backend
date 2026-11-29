@@ -5,6 +5,7 @@ import { OrganizationMembershipRole } from '../access-control/entities/organizat
 import { User } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership } from './entities/organization-membership.entity';
+import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationMembershipEvent } from './entities/organization-membership-event.entity';
 import {
   OrganizationGovernanceAppointment,
@@ -62,7 +63,8 @@ describe('OrganizationOnboardingService', () => {
       createQueryBuilder: jest.fn().mockReturnValue(membershipQueryBuilder),
       save: jest.fn(async (value) => ({ ...value, id: 'membership-1' })),
     };
-    const membershipRoleRepo = { save: jest.fn(), update: jest.fn(), delete: jest.fn() };
+    const membershipRoleRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value, id: 'asset-manager-assignment-1' })), update: jest.fn(), delete: jest.fn() };
+    const organizationRoleRepo = { findOneBy: jest.fn().mockResolvedValue({ id: 'asset-manager-role-1', key: 'asset_manager', organizationId: null, isActive: true }) };
     const membershipEventRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value) };
     const appointmentRepo = {
       create: jest.fn((value) => value),
@@ -86,6 +88,7 @@ describe('OrganizationOnboardingService', () => {
       [Organization, orgRepo],
       [OrganizationMembership, membershipRepo],
       [OrganizationMembershipRole, membershipRoleRepo],
+      [OrganizationRole, organizationRoleRepo],
       [OrganizationMembershipEvent, membershipEventRepo],
       [OrganizationGovernanceAppointment, appointmentRepo],
       [User, userRepo],
@@ -110,7 +113,7 @@ describe('OrganizationOnboardingService', () => {
       email as never,
       locations as unknown as LocationsService,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
   }
 
   it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
@@ -321,8 +324,8 @@ describe('OrganizationOnboardingService', () => {
     expect(membershipRepo.save).not.toHaveBeenCalled();
   });
 
-  it('appoints the verified representative as Founding Owner without assigning an operational role', async () => {
-    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, membershipRoleRepo, appointmentRepo, auditRepo } = setup();
+  it('appoints the verified representative as Founding Owner and assigns the initial Asset Manager operational role', async () => {
+    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, membershipRoleRepo, organizationRoleRepo, appointmentRepo, auditRepo } = setup();
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application, status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, organizationId: 'organization-1', emailVerifiedAt: new Date() });
@@ -341,7 +344,16 @@ describe('OrganizationOnboardingService', () => {
       appointedByUserId: null,
       reason: expect.stringContaining('platform approval'),
     }));
-    expect(membershipRoleRepo.save).not.toHaveBeenCalled();
+    expect(organizationRoleRepo.findOneBy).toHaveBeenCalledWith({ organizationId: expect.anything(), key: 'asset_manager', isActive: true });
+    expect(membershipRoleRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      membershipId: 'membership-1', roleId: 'asset-manager-role-1', assignedByUserId: 'user-1', revokedAt: null,
+    }));
+    expect(membershipRoleRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      membershipId: 'membership-1', roleId: 'asset-manager-role-1', assignedByUserId: 'user-1',
+    }));
+    expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'organization.operational_role.assigned', entityType: 'organization_membership_role',
+    }));
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       status: OrganizationOnboardingStatus.CLAIMED, claimedByUserId: 'user-1',
     }));
