@@ -131,6 +131,13 @@ jobs:
             ) THEN
               RAISE EXCEPTION 'Purpose-bound sensitive access permissions are missing.';
             END IF;
+            SELECT pg_get_constraintdef(oid) INTO role_constraint
+            FROM pg_constraint WHERE conname = 'CHK_platform_sensitive_access_resource';
+            IF role_constraint IS NULL
+              OR role_constraint NOT LIKE '%organization_evidence%'
+              OR role_constraint NOT LIKE '%platform_user_directory%' THEN
+              RAISE EXCEPTION 'Sensitive access resource scope constraints are missing or incomplete.';
+            END IF;
             IF NOT EXISTS (
               SELECT 1 FROM information_schema.columns
               WHERE table_name = 'assets' AND column_name = 'department_id'
