@@ -74,7 +74,7 @@ describe('Organization department administration', () => {
     };
     const dataSource = {
       transaction: jest.fn(async (callback: (manager: unknown) => Promise<unknown>) => callback(manager)),
-      getRepository: jest.fn((entity: unknown) => entity === OrganizationGovernanceAppointment ? {} : {}),
+      getRepository: jest.fn(() => ({})),
     } as unknown as DataSource;
     const service = new OrganizationsService(
       dataSource,
