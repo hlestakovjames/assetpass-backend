@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Post, Req, UseGuards } from '@ne
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { WorkspaceContextService, WorkspaceContextType } from './workspace-context.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity & { sessionId?: string } };
@@ -12,6 +13,7 @@ export class WorkspaceContextController {
   constructor(private readonly contexts: WorkspaceContextService) {}
 
   @Post('select')
+  @UseGuards(CookieCsrfGuard)
   select(
     @Req() request: AuthenticatedRequest,
     @Body() body: { contextType?: unknown; contextId?: unknown },
