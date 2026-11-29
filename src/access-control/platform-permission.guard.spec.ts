@@ -84,6 +84,20 @@ describe('PlatformPermissionGuard', () => {
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it('queries only active platform role appointments so revoked grants cannot authorize requests', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_permission' ? 'platform.users.read' : false,
+    );
+    platformRoles.find.mockResolvedValue([]);
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+
+    const query = platformRoles.find.mock.calls[0][0];
+    expect(query.where.userId).toBe('user-1');
+    expect(query.where.revokedAt).toBeDefined();
+    expect(grants.findOne).not.toHaveBeenCalled();
+  });
+
   it('rejects a permission that is not platform-scoped', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'platform_permission' ? 'organization.assets.read' : false,
