@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/comm
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { IndividualWorkspaceActiveGuard } from '../workspaces/guards/individual-workspace-active.guard';
 import { RequirePlatformPermission } from '../access-control/platform-permission.decorator';
 import { PlatformPermissionGuard } from '../access-control/platform-permission.guard';
@@ -15,7 +16,7 @@ export class AssetsController {
   constructor(private readonly service: AssetsService) {}
 
   @Post('registrations/individual')
-  @UseGuards(IndividualWorkspaceActiveGuard)
+  @UseGuards(CookieCsrfGuard, IndividualWorkspaceActiveGuard)
   createIndividual(@Req() request: AuthenticatedRequest, @Body() body: CreateAssetRegistrationInput) {
     return this.service.createIndividualRegistration(request.user.id, body);
   }
@@ -27,7 +28,7 @@ export class AssetsController {
   }
 
   @Get('registrations/platform-review')
-  @UseGuards(PlatformPermissionGuard)
+  @UseGuards(CookieCsrfGuard, PlatformPermissionGuard)
   @RequirePlatformPermission('platform.assets.review')
   listPlatformReview() {
     return this.service.listIndividualRegistrations();
