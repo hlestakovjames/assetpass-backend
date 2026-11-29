@@ -69,6 +69,43 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('supports a separate global user-directory grant without an organization scope', async () => {
+    const directoryId = '00000000-0000-4000-8000-000000000001';
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grant = { id: 'directory-grant-1', resourceType: 'platform_user_directory', resourceId: directoryId, organizationId: null, status: PlatformSensitiveAccessStatus.PENDING };
+    const grantRepository = {
+      findOneBy: jest.fn().mockResolvedValue(null),
+      create: jest.fn((value) => value),
+      save: jest.fn().mockResolvedValue(grant),
+    };
+    const userRepository = {
+      findOne: jest.fn().mockResolvedValue({ id: actorId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: null }),
+    };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === User ? userRepository
+        : entity === PlatformSensitiveAccessGrant ? grantRepository : { save: auditSave }),
+      query: jest.fn().mockResolvedValue([{ id: 'platform-role-1' }]),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    const result = await service.requestAccess(actorId, {
+      resourceType: 'platform_user_directory',
+      resourceId: directoryId,
+      organizationId: null,
+      purpose: 'security_incident',
+      caseReference: 'SEC-2026-0042',
+      reason: 'Investigate the documented platform security incident.',
+      durationMinutes: 10,
+    });
+
+    expect(result).toMatchObject({ id: 'directory-grant-1', organizationId: null, status: PlatformSensitiveAccessStatus.PENDING });
+    expect(grantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      resourceType: 'platform_user_directory',
+      resourceId: directoryId,
+      organizationId: null,
+    }));
+  });
+
   it('denies private evidence access without an active approved grant and audits the denial', async () => {
     const auditSave = jest.fn().mockResolvedValue({});
     const grantRepository = { findOne: jest.fn().mockResolvedValue(null) };
