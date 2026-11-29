@@ -6,9 +6,9 @@ import { AssetsService } from '../src/assets/assets.service';
 
 const ids = {
   organizations: [randomUUID(), randomUUID()],
-  users: [randomUUID(), randomUUID(), randomUUID()],
-  departments: [randomUUID(), randomUUID()],
-  memberships: [randomUUID(), randomUUID(), randomUUID()],
+  users: [randomUUID(), randomUUID(), randomUUID(), randomUUID()],
+  departments: [randomUUID(), randomUUID(), randomUUID()],
+  memberships: [randomUUID(), randomUUID(), randomUUID(), randomUUID()],
 };
 
 function expectException(action: Promise<unknown>, expectedName: string) {
@@ -57,6 +57,43 @@ async function seed() {
       [randomUUID(), membershipId, roles[0].id, ids.users[0]],
     );
   }
+  // A second department in Organization 0 is deliberately outside the scoped reviewer's assignment.
+  await dataSource.query(
+    `INSERT INTO organization_departments (id, organization_id, code, name, status, created_by_user_id)
+     VALUES ($1, $2, 'TEST-EXTRA', 'Unassigned Test Department', 'active', $3)`,
+    [ids.departments[2], ids.organizations[0], ids.users[0]],
+  );
+  await dataSource.query(
+    `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id, joined_at)
+     VALUES ($1, $2, $3, 'active', $3, now())`,
+    [ids.memberships[3], ids.organizations[0], ids.users[3]],
+  );
+  const scopedRoleId = randomUUID();
+  await dataSource.query(
+    `INSERT INTO organization_roles (id, organization_id, key, name, description, is_system, is_active)
+     VALUES ($1, $2, 'integration_department_reviewer', 'Integration Department Reviewer', 'Disposable integration-only scoped reviewer role', false, true)`,
+    [scopedRoleId, ids.organizations[0]],
+  );
+  const reviewPermission = await dataSource.query(
+    `SELECT id FROM permissions WHERE key = 'organization.assets.review' AND scope = 'organization'`,
+  );
+  assert.ok(reviewPermission[0]?.id, 'The organization asset review permission must exist.');
+  await dataSource.query(
+    `INSERT INTO organization_role_permissions (id, role_id, permission_id) VALUES ($1, $2, $3)`,
+    [randomUUID(), scopedRoleId, reviewPermission[0].id],
+  );
+  await dataSource.query(
+    `INSERT INTO organization_membership_roles (id, membership_id, role_id, assigned_by_user_id)
+     VALUES ($1, $2, $3, $4)`,
+    [randomUUID(), ids.memberships[3], scopedRoleId, ids.users[0]],
+  );
+  await dataSource.query(
+    `INSERT INTO organization_membership_departments
+       (id, organization_id, membership_id, department_id, assigned_by_user_id, reason)
+     VALUES ($1, $2, $3, $4, $5, 'Scoped review integration fixture')`,
+    [randomUUID(), ids.organizations[0], ids.memberships[3], ids.departments[0], ids.users[0]],
+  );
+
   // Third user has an Asset Manager assignment that has been formally revoked.
   await dataSource.query(
     `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id, joined_at)
@@ -103,6 +140,26 @@ async function run() {
     assert.equal(persisted[0]?.department_id, ids.departments[0]);
     assert.equal(persisted[0]?.status, 'under_review');
     console.log('PASS: valid same-organization department is persisted on the registration.');
+    const outsideDepartment = await assets.createOrganizationRegistration(ids.users[0], ids.organizations[0], {
+      name: 'Unassigned department integration asset',
+      condition: 'good',
+      ownershipBasis: 'purchase',
+      evidence: evidence('unassigned-department'),
+      departmentId: ids.departments[2],
+    });
+    const scopedQueue = await assets.listOrganizationRegistrations(ids.users[3], ids.organizations[0]);
+    assert.ok(scopedQueue.some((item) => item.id === created.id), 'Scoped reviewer must see registrations in their assigned department.');
+    assert.ok(!scopedQueue.some((item) => item.id === outsideDepartment.id), 'Scoped reviewer must not see registrations in unassigned departments.');
+    await expectException(
+      assets.reviewOrganizationRegistration(ids.users[3], ids.organizations[0], outsideDepartment.id, {
+        decision: 'reject',
+        reason: 'Attempt to review an unassigned department asset.',
+      }),
+      'NotFoundException',
+    );
+    console.log('PASS: department-scoped reviewer sees only assigned-department registrations and cannot review an unassigned department.');
+
+
 
     const beforeForeignDepartment = await dataSource.query(
       'SELECT COUNT(*)::int AS count FROM asset_registration_applications',
