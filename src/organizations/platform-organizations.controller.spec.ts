@@ -16,6 +16,17 @@ describe('PlatformOrganizationsController evidence review', () => {
     );
   });
 
+  it('does not issue a private download URL after the access grant expires', async () => {
+    const onboarding = { createEvidenceDownloadUrl: jest.fn() };
+    const sensitiveAccess = {
+      assertActiveGrant: jest.fn().mockResolvedValue({ id: 'grant-1', expiresAt: new Date(Date.now() - 1_000) }),
+    };
+    const controller = new PlatformOrganizationsController({} as never, onboarding as never, sensitiveAccess as never);
+    await expect(controller.downloadEvidence('organization-1', 'evidence-1', reviewer as never))
+      .rejects.toThrow('The sensitive evidence access grant has expired.');
+    expect(onboarding.createEvidenceDownloadUrl).not.toHaveBeenCalled();
+  });
+
   it('requires accepted mandatory evidence before activating an organisation', async () => {
     const organizations = { review: jest.fn().mockResolvedValue({ id: 'organization-1', status: OrganizationStatus.ACTIVE }) };
     const onboarding = {
@@ -47,14 +58,17 @@ describe('PlatformOrganizationsController evidence review', () => {
       createEvidenceDownloadUrl: jest.fn().mockResolvedValue({ downloadUrl: 'https://private.example/download' }),
       reviewEvidence: jest.fn().mockResolvedValue({ id: 'evidence-1', reviewStatus: 'accepted' }),
     };
-    const sensitiveAccess = { assertActiveGrant: jest.fn().mockResolvedValue({ id: 'grant-1' }) };
+    const sensitiveAccess = { assertActiveGrant: jest.fn().mockResolvedValue({ id: 'grant-1', expiresAt: new Date(Date.now() + 120_000) }) };
     const controller = new PlatformOrganizationsController(organizations as never, onboarding as never, sensitiveAccess as never);
     await expect(controller.listEvidence('organization-1', reviewer as never)).resolves.toMatchObject({ applicationId: 'application-1' });
     await expect(controller.downloadEvidence('organization-1', 'evidence-1', reviewer as never)).resolves.toMatchObject({ downloadUrl: 'https://private.example/download' });
     await expect(controller.reviewEvidence('organization-1', 'evidence-1', reviewer as never, { decision: 'accepted' })).resolves.toMatchObject({ reviewStatus: 'accepted' });
     expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledTimes(3);
     expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith('reviewer-1', 'organization_evidence', 'organization-1', 'organization-1');
-    expect(onboarding.createEvidenceDownloadUrl).toHaveBeenCalledWith('organization-1', 'evidence-1', 'reviewer-1');
+    const downloadCall = onboarding.createEvidenceDownloadUrl.mock.calls[0];
+    expect(downloadCall.slice(0, 3)).toEqual(['organization-1', 'evidence-1', 'reviewer-1']);
+    expect(downloadCall[3]).toBeGreaterThan(0);
+    expect(downloadCall[3]).toBeLessThanOrEqual(120);
     expect(onboarding.reviewEvidence).toHaveBeenCalledWith('organization-1', 'evidence-1', 'reviewer-1', 'accepted', undefined);
   });
 });
