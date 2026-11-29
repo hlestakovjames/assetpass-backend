@@ -97,6 +97,13 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
              AND NOT EXISTS (
                SELECT 1 FROM public.platform_roles
                WHERE "role" = 'Global Administrator' AND "revoked_at" IS NULL
+             )
+             AND EXISTS (
+               SELECT 1 FROM public.users
+               WHERE "id" = NEW."user_id"
+                 AND "status" = 'active'
+                 AND "approval_status" = 'approved'
+                 AND "deactivated_at" IS NULL
              ) THEN
             RETURN NEW;
           END IF;
@@ -169,6 +176,13 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
              WHERE "user_id" = NEW."initial_owner_user_id"
                AND "role" = 'Global Administrator'
                AND "revoked_at" IS NULL
+           )
+           AND EXISTS (
+             SELECT 1 FROM public.users
+             WHERE "id" = NEW."initial_owner_user_id"
+               AND "status" = 'active'
+               AND "approval_status" = 'approved'
+               AND "deactivated_at" IS NULL
            ) THEN
           RETURN NEW;
         END IF;
