@@ -1440,6 +1440,116 @@ export class OrganizationsService {
     throw new ForbiddenException('You do not have permission to perform this organization action.');
   }
 
+
+  async updateOrganizationProfile(
+    actorUserId: string,
+    organizationId: string,
+    input: {
+      displayName?: unknown; category?: unknown; contactEmail?: unknown;
+      contactPhone?: unknown; website?: unknown; description?: unknown;
+      countryCode?: unknown; countryName?: unknown; county?: unknown; city?: unknown;
+      physicalAddress?: unknown; postalAddress?: unknown; postalCode?: unknown;
+    },
+  ) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('A valid organization profile is required.');
+    }
+    const updates: Partial<Organization> = {};
+    const optionalText = (key: keyof typeof input, max: number, label: string) => {
+      if (input[key] === undefined) return undefined;
+      if (typeof input[key] !== 'string') throw new BadRequestException(`Enter a valid ${label}.`);
+      const value = (input[key] as string).trim().replace(/\\s+/g, ' ');
+      if (value.length > max) throw new BadRequestException(`${label} must not exceed ${max} characters.`);
+      return value || null;
+    };
+    const displayName = optionalText('displayName', 200, 'organization name');
+    if (displayName !== undefined) {
+      if (!displayName) throw new BadRequestException('Organization name is required.');
+      updates.displayName = displayName;
+    }
+    const category = optionalText('category', 80, 'organization category');
+    if (category !== undefined) {
+      if (!category) throw new BadRequestException('Organization category is required.');
+      updates.category = category;
+    }
+    const contactEmail = optionalText('contactEmail', 320, 'contact email');
+    if (contactEmail !== undefined) {
+      if (!contactEmail || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contactEmail)) {
+        throw new BadRequestException('Enter a valid organization contact email.');
+      }
+      updates.contactEmail = contactEmail.toLowerCase();
+    }
+    const contactPhone = optionalText('contactPhone', 40, 'contact phone');
+    if (contactPhone !== undefined) updates.contactPhone = contactPhone;
+    const website = optionalText('website', 500, 'website');
+    if (website !== undefined) {
+      if (website && !/^https?:\\/\\//i.test(website)) throw new BadRequestException('Website must start with http:// or https://.');
+      updates.website = website;
+    }
+    const description = optionalText('description', 5000, 'description');
+    if (description !== undefined) updates.description = description;
+    const physicalAddress = optionalText('physicalAddress', 2000, 'physical address');
+    if (physicalAddress !== undefined) updates.physicalAddress = physicalAddress;
+    const postalAddress = optionalText('postalAddress', 200, 'postal address');
+    if (postalAddress !== undefined) updates.postalAddress = postalAddress;
+    const postalCode = optionalText('postalCode', 30, 'postal code');
+    if (postalCode !== undefined) updates.postalCode = postalCode;
+    const locationProvided = ['countryCode', 'countryName', 'county', 'city']
+      .some((key) => Object.prototype.hasOwnProperty.call(input, key));
+    if (!Object.keys(updates).length && !locationProvided) {
+      throw new BadRequestException('Provide at least one organization profile field to update.');
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.profile.manage', manager);
+      const organization = await manager.getRepository(Organization).findOne({
+        where: { id: organizationId, status: OrganizationStatus.ACTIVE },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!organization) throw new NotFoundException('Active organization workspace not found.');
+      if (locationProvided) {
+        const location = await this.locations.resolveSelection(manager, {
+          countryCode: typeof input.countryCode === 'string' ? input.countryCode : organization.countryCode,
+          countryName: typeof input.countryName === 'string' ? input.countryName : undefined,
+          county: typeof input.county === 'string' ? input.county : organization.county ?? undefined,
+          city: typeof input.city === 'string' ? input.city : organization.city ?? undefined,
+        });
+        updates.countryCode = location.countryCode;
+        updates.regionId = location.regionId;
+        updates.cityId = location.cityId;
+        updates.county = location.county;
+        updates.city = location.city;
+      }
+      Object.assign(organization, updates);
+      const saved = await manager.getRepository(Organization).save(organization);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.profile.updated',
+        entityType: 'organization',
+        entityId: organizationId,
+        outcome: 'success',
+        reason: null,
+        metadata: { changedFields: Object.keys(updates) },
+      });
+      return {
+        id: saved.id,
+        displayName: saved.displayName,
+        category: saved.category,
+        contactEmail: saved.contactEmail,
+        contactPhone: saved.contactPhone,
+        website: saved.website,
+        description: saved.description,
+        countryCode: saved.countryCode,
+        county: saved.county,
+        city: saved.city,
+        physicalAddress: saved.physicalAddress,
+        postalAddress: saved.postalAddress,
+        postalCode: saved.postalCode,
+        updatedAt: saved.updatedAt,
+      };
+    });
+  }
+
   async getMembershipHistory(actorUserId: string, organizationId: string, membershipId: string) {
     await this.assertPermission(actorUserId, organizationId, 'organization.members.read');
     const membership = await this.memberships.findOneBy({ id: membershipId, organizationId });
