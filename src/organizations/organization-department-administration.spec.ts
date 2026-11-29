@@ -44,10 +44,10 @@ describe('Organization department administration', () => {
       create: jest.fn((value) => value),
       findOneBy: jest.fn(async (where: Record<string, unknown>) => {
         if ('parentDepartmentId' in where) return null;
-        if ('id' in where) return options.parentDepartment ?? {
+        if ('id' in where) return options.parentDepartment === undefined ? {
           id: departmentId, organizationId, code: 'FIN', name: 'Finance',
           status: OrganizationDepartmentStatus.ACTIVE,
-        };
+        } : options.parentDepartment;
         return null;
       }),
       save: jest.fn(async (value) => ({ id: departmentId, ...value })),
