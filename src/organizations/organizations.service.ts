@@ -146,7 +146,7 @@ export class OrganizationsService {
       status: OrganizationGovernanceAppointmentStatus.ACTIVE,
     });
     const governancePermissions = governanceAppointment
-      ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.members.read', 'organization.members.manage', 'organization.roles.read', 'organization.roles.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
+      ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
       : [];
     return {
       organization,
