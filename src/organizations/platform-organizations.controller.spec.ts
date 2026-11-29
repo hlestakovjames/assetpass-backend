@@ -10,7 +10,7 @@ describe('PlatformOrganizationsController evidence review', () => {
       assertRequiredEvidenceAccepted: jest.fn().mockResolvedValue(undefined),
       issueClaimInvitation: jest.fn().mockResolvedValue({ invitationId: 'invitation-1' }),
     };
-    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never);
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never, { assertActiveGrant: jest.fn().mockResolvedValue({}) } as never);
     const result = await controller.review('organization-1', reviewer as never, { status: OrganizationStatus.ACTIVE });
     expect(onboarding.assertRequiredEvidenceAccepted).toHaveBeenCalledWith('organization-1');
     expect(organizations.review).toHaveBeenCalledWith('organization-1', 'reviewer-1', OrganizationStatus.ACTIVE, undefined);
@@ -23,7 +23,7 @@ describe('PlatformOrganizationsController evidence review', () => {
       assertRequiredEvidenceAccepted: jest.fn().mockRejectedValue(new Error('Required evidence is missing.')),
       issueClaimInvitation: jest.fn(),
     };
-    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never);
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never, { assertActiveGrant: jest.fn().mockResolvedValue({}) } as never);
     await expect(controller.review('organization-1', reviewer as never, { status: OrganizationStatus.ACTIVE })).rejects.toThrow('Required evidence is missing.');
     expect(organizations.review).not.toHaveBeenCalled();
   });
@@ -35,10 +35,13 @@ describe('PlatformOrganizationsController evidence review', () => {
       createEvidenceDownloadUrl: jest.fn().mockResolvedValue({ downloadUrl: 'https://private.example/download' }),
       reviewEvidence: jest.fn().mockResolvedValue({ id: 'evidence-1', reviewStatus: 'accepted' }),
     };
-    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never);
-    await expect(controller.listEvidence('organization-1')).resolves.toMatchObject({ applicationId: 'application-1' });
+    const sensitiveAccess = { assertActiveGrant: jest.fn().mockResolvedValue({ id: 'grant-1' }) };
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never, sensitiveAccess as never);
+    await expect(controller.listEvidence('organization-1', reviewer as never)).resolves.toMatchObject({ applicationId: 'application-1' });
     await expect(controller.downloadEvidence('organization-1', 'evidence-1', reviewer as never)).resolves.toMatchObject({ downloadUrl: 'https://private.example/download' });
     await expect(controller.reviewEvidence('organization-1', 'evidence-1', reviewer as never, { decision: 'accepted' })).resolves.toMatchObject({ reviewStatus: 'accepted' });
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledTimes(3);
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith('reviewer-1', 'organization_evidence', 'organization-1', 'organization-1');
     expect(onboarding.createEvidenceDownloadUrl).toHaveBeenCalledWith('organization-1', 'evidence-1', 'reviewer-1');
     expect(onboarding.reviewEvidence).toHaveBeenCalledWith('organization-1', 'evidence-1', 'reviewer-1', 'accepted', undefined);
   });
