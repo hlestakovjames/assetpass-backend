@@ -6,6 +6,8 @@ import { Organization, OrganizationStatus } from '../organizations/entities/orga
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformSensitiveAccessGrant, PlatformSensitiveAccessStatus } from './entities/platform-sensitive-access-grant.entity';
 
+const PLATFORM_USER_DIRECTORY_RESOURCE_ID = '00000000-0000-4000-8000-000000000001';
+
 const PURPOSES = [
   'security_incident',
   'fraud_investigation',
@@ -28,16 +30,20 @@ export class PlatformSensitiveAccessService {
     reason?: unknown;
     durationMinutes?: unknown;
   }) {
-    if (!input || input.resourceType !== 'organization_evidence'
-      || typeof input.resourceId !== 'string'
-      || typeof input.organizationId !== 'string'
-      || input.resourceId !== input.organizationId
+    const isOrganizationEvidence = input?.resourceType === 'organization_evidence'
+      && typeof input.resourceId === 'string'
+      && typeof input.organizationId === 'string'
+      && input.resourceId === input.organizationId;
+    const isPlatformUserDirectory = input?.resourceType === 'platform_user_directory'
+      && input.resourceId === PLATFORM_USER_DIRECTORY_RESOURCE_ID
+      && (input.organizationId === null || input.organizationId === undefined);
+    if (!input || (!isOrganizationEvidence && !isPlatformUserDirectory)
       || typeof input.purpose !== 'string' || !PURPOSES.includes(input.purpose as (typeof PURPOSES)[number])
       || typeof input.caseReference !== 'string' || input.caseReference.trim().length < 3 || input.caseReference.trim().length > 150
       || typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 2000
       || typeof input.durationMinutes !== 'number' || !Number.isInteger(input.durationMinutes)
       || input.durationMinutes < 5 || input.durationMinutes > 30) {
-      throw new BadRequestException('Provide an organization evidence resource, approved purpose, case reference, reason and a duration between 5 and 30 minutes.');
+      throw new BadRequestException('Provide a supported private resource, approved purpose, case reference, reason and a duration between 5 and 30 minutes.');
     }
     const actor = await this.dataSource.getRepository(User).findOne({
       where: { id: actorUserId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: IsNull() },
@@ -49,25 +55,27 @@ export class PlatformSensitiveAccessService {
       [actorUserId],
     );
     if (!platformRoles.length) throw new ForbiddenException('A current platform appointment is required to request platform sensitive access.');
-    const organization = await this.dataSource.getRepository(Organization).findOneBy({
-      id: input.organizationId,
-      status: In([OrganizationStatus.PENDING_REVIEW, OrganizationStatus.ACTIVE]),
-    });
-    if (!organization) throw new NotFoundException('Active organization not found.');
+    if (isOrganizationEvidence) {
+      const organization = await this.dataSource.getRepository(Organization).findOneBy({
+        id: input.organizationId as string,
+        status: In([OrganizationStatus.PENDING_REVIEW, OrganizationStatus.ACTIVE]),
+      });
+      if (!organization) throw new NotFoundException('Organization evidence is available only for an organization under review or active.');
+    }
     const repository = this.dataSource.getRepository(PlatformSensitiveAccessGrant);
     const pending = await repository.findOneBy({
       requesterUserId: actorUserId,
-      resourceType: 'organization_evidence',
-      resourceId: input.resourceId,
+      resourceType: input.resourceType as 'organization_evidence' | 'platform_user_directory',
+      resourceId: input.resourceId as string,
       status: PlatformSensitiveAccessStatus.PENDING,
     });
     if (pending) throw new ConflictException('A pending sensitive access request already exists for this organization evidence collection.');
     const grant = await repository.save(repository.create({
       requesterUserId: actorUserId,
       approverUserId: null,
-      resourceType: 'organization_evidence',
-      resourceId: input.resourceId,
-      organizationId: input.organizationId,
+      resourceType: input.resourceType as 'organization_evidence' | 'platform_user_directory',
+      resourceId: input.resourceId as string,
+      organizationId: isOrganizationEvidence ? input.organizationId as string : null,
       purpose: input.purpose,
       caseReference: input.caseReference.trim(),
       reason: input.reason.trim(),
@@ -219,7 +227,7 @@ export class PlatformSensitiveAccessService {
     });
   }
 
-  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence', resourceId: string, organizationId: string) {
+  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence' | 'platform_user_directory', resourceId: string, organizationId: string | null) {
     const now = new Date();
     const grant = await this.dataSource.getRepository(PlatformSensitiveAccessGrant).findOne({
       where: {
