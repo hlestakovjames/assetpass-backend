@@ -29,6 +29,7 @@ import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformOwner } from './platform-permission.decorator';
+import { PlatformSensitiveAccessService, PLATFORM_USER_DIRECTORY_RESOURCE_ID } from './platform-sensitive-access.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 
@@ -41,6 +42,7 @@ export class PlatformRoleAssignmentsController {
     @InjectRepository(Permission) private readonly permissions: Repository<Permission>,
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(PlatformAuditLog) private readonly auditLogs: Repository<PlatformAuditLog>,
+    private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
 
   @Get('roles')
@@ -51,7 +53,10 @@ export class PlatformRoleAssignmentsController {
 
   @Get('role-assignments')
   @RequirePlatformOwner()
-  async listAssignments() {
+  async listAssignments(@Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const roles = await this.roles.find({
       where: { revokedAt: IsNull() },
       order: { assignedAt: 'DESC' },
@@ -85,7 +90,10 @@ export class PlatformRoleAssignmentsController {
 
   @Get('role-candidates')
   @RequirePlatformOwner()
-  async listRoleCandidates() {
+  async listRoleCandidates(@Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     return this.users.find({
       where: {
         status: UserStatus.ACTIVE,
