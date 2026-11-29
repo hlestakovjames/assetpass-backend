@@ -77,6 +77,34 @@ describe('PlatformOrganizationsController evidence review', () => {
     expect(organizations.review).not.toHaveBeenCalled();
   });
 
+  it('denies evidence listing, download and review when the organization-scoped grant is absent', async () => {
+    const onboarding = {
+      listOrganizationEvidence: jest.fn(),
+      createEvidenceDownloadUrl: jest.fn(),
+      reviewEvidence: jest.fn(),
+    };
+    const sensitiveAccess = {
+      assertActiveGrant: jest.fn().mockRejectedValue(new Error('Purpose-bound evidence grant required.')),
+    };
+    const controller = new PlatformOrganizationsController({} as never, onboarding as never, sensitiveAccess as never);
+
+    await expect(controller.listEvidence('organization-1', reviewer as never))
+      .rejects.toThrow('Purpose-bound evidence grant required.');
+    await expect(controller.downloadEvidence('organization-1', 'evidence-1', reviewer as never))
+      .rejects.toThrow('Purpose-bound evidence grant required.');
+    await expect(controller.reviewEvidence(
+      'organization-1', 'evidence-1', reviewer as never, { decision: 'accepted' },
+    )).rejects.toThrow('Purpose-bound evidence grant required.');
+
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledTimes(3);
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith(
+      'reviewer-1', 'organization_evidence', 'organization-1', 'organization-1',
+    );
+    expect(onboarding.listOrganizationEvidence).not.toHaveBeenCalled();
+    expect(onboarding.createEvidenceDownloadUrl).not.toHaveBeenCalled();
+    expect(onboarding.reviewEvidence).not.toHaveBeenCalled();
+  });
+
   it('exposes evidence list, private download and attributed review operations to the controller layer', async () => {
     const organizations = { review: jest.fn() };
     const onboarding = {
