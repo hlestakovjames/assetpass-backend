@@ -710,3 +710,5 @@ jobs:
         run: npx ts-node -r tsconfig-paths/register test/organization-claim.integration.ts
       - name: Verify private-record access lifecycle against PostgreSQL
         run: npx ts-node -r tsconfig-paths/register test/platform-sensitive-access.integration.ts
+      - name: Verify protected Global Administrator succession against PostgreSQL
+        run: npx ts-node -r tsconfig-paths/register test/platform-owner-succession.integration.ts
