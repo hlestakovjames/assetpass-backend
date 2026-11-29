@@ -127,6 +127,37 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('checks a separate approved grant for the global user directory', async () => {
+    const directoryId = '00000000-0000-4000-8000-000000000001';
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'directory-grant-1',
+        requesterUserId: actorId,
+        resourceType: 'platform_user_directory',
+        resourceId: directoryId,
+        organizationId: null,
+        purpose: 'security_incident',
+        caseReference: 'SEC-2026-0042',
+        reason: 'Investigate the documented platform security incident.',
+        status: PlatformSensitiveAccessStatus.APPROVED,
+        expiresAt: new Date(Date.now() + 5 * 60_000),
+      }),
+    };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    const grant = await service.assertActiveGrant(actorId, 'platform_user_directory', directoryId, null);
+
+    expect(grant.id).toBe('directory-grant-1');
+    expect(grantRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ organizationId: expect.anything(), resourceType: 'platform_user_directory' }),
+    }));
+  });
+
   it('audits each use of an active, approved, purpose-bound grant', async () => {
     const auditSave = jest.fn().mockResolvedValue({});
     const grantRepository = {
