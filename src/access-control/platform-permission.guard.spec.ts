@@ -59,7 +59,7 @@ describe('PlatformPermissionGuard', () => {
     expect(grants.findOne).toHaveBeenCalledTimes(1);
     const grantQuery = grants.findOne.mock.calls[0][0];
     expect(grantQuery.where.permissionId._value).toEqual(['permission-1']);
-    expect(grantQuery.where.platformRoleId._value).toEqual(['moderator-assignment']);
+    expect(grantQuery.where.platformRoleId).toBe('moderator-assignment');
   });
 
   it('denies a delegated platform role without the requested permission', async () => {
@@ -92,6 +92,10 @@ describe('PlatformPermissionGuard', () => {
     );
     platformRoles.find.mockResolvedValue([
       { id: 'staff-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+    ]);
+    permissions.find.mockResolvedValue([
+      { id: 'audit-permission', key: 'platform.sensitive_access.audit', scope: PermissionScope.PLATFORM },
+      { id: 'approve-permission', key: 'platform.sensitive_access.approve', scope: PermissionScope.PLATFORM },
     ]);
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
