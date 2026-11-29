@@ -68,6 +68,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
 
       ('organization.overview.read', 'View organization overview', 'View organization workspace summaries within the active organization.', 'organization'),
       ('organization.governance.read', 'View organization governance', 'View organization governance records where separately authorized.', 'organization'),
+      ('organization.governance.manage', 'Manage organization governance', 'Manage protected organization governance appointments and delegate operational roles without inheriting asset-operation permissions.', 'organization'),
       ('organization.departments.read', 'View departments', 'View department records within the active organization; department-level data access must remain scoped.', 'organization'),
       ('organization.departments.manage', 'Manage departments', 'Create and manage departments and locations within the active organization.', 'organization'),
       ('organization.roles.read', 'View organization roles', 'View organization operational role definitions and assignments.', 'organization'),
@@ -95,6 +96,74 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ('organization.marketplace.participation.manage', 'Manage Marketplace participation', 'Manage organization Marketplace participation only with valid representative authority and consent.', 'organization'),
       ('organization.marketplace.representatives.manage', 'Manage Marketplace representatives', 'Grant or revoke Marketplace representative authority with evidence and audit.', 'organization')
       ON CONFLICT ("key") DO NOTHING
+    `);
+
+    await queryRunner.query(`
+      CREATE TABLE "organization_governance_appointments" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        "organization_id" uuid NOT NULL REFERENCES "organizations"("id") ON DELETE RESTRICT,
+        "user_id" uuid NOT NULL REFERENCES "users"("id") ON DELETE RESTRICT,
+        "appointment_type" varchar(40) NOT NULL DEFAULT 'founding_owner',
+        "status" varchar(20) NOT NULL DEFAULT 'active',
+        "appointed_by_user_id" uuid REFERENCES "users"("id") ON DELETE RESTRICT,
+        "appointed_at" timestamptz NOT NULL DEFAULT now(),
+        "revoked_at" timestamptz,
+        "reason" text,
+        CONSTRAINT "CHK_organization_governance_appointment_type" CHECK ("appointment_type" = 'founding_owner'),
+        CONSTRAINT "CHK_organization_governance_appointment_status" CHECK ("status" IN ('active', 'revoked', 'superseded')),
+        CONSTRAINT "CHK_organization_governance_appointment_revocation" CHECK ("revoked_at" IS NULL OR "revoked_at" >= "appointed_at")
+      )
+    `);
+    await queryRunner.query(`
+      CREATE UNIQUE INDEX "uq_organization_active_founding_owner"
+      ON "organization_governance_appointments" ("organization_id")
+      WHERE "appointment_type" = 'founding_owner' AND "status" = 'active'
+    `);
+    await queryRunner.query(`
+      CREATE INDEX "idx_organization_governance_appointments_user"
+      ON "organization_governance_appointments" ("user_id", "organization_id", "status")
+    `);
+
+    -- Backfill the current approved organization owner into the distinct governance position.
+    await queryRunner.query(`
+      WITH candidates AS (
+        SELECT DISTINCT ON (membership.organization_id)
+          membership.organization_id,
+          membership.user_id,
+          COALESCE(assignment.assigned_by_user_id, organization.reviewed_by_user_id, organization.created_by_user_id) AS appointed_by_user_id,
+          COALESCE(assignment.assigned_at, organization.reviewed_at, organization.created_at) AS appointed_at
+        FROM "organization_memberships" membership
+        INNER JOIN "organization_membership_roles" assignment
+          ON assignment.membership_id = membership.id AND assignment.revoked_at IS NULL
+        INNER JOIN "organization_roles" role
+          ON role.id = assignment.role_id AND role.key = 'organization_owner'
+        INNER JOIN "organizations" organization
+          ON organization.id = membership.organization_id
+        WHERE membership.status = 'active' AND organization.status = 'active'
+        ORDER BY membership.organization_id, assignment.assigned_at ASC
+      )
+      INSERT INTO "organization_governance_appointments"
+        ("organization_id", "user_id", "appointment_type", "status", "appointed_by_user_id", "appointed_at", "reason")
+      SELECT organization_id, user_id, 'founding_owner', 'active', appointed_by_user_id, appointed_at,
+        'Migrated from the legacy organization_owner assignment.'
+      FROM candidates
+      ON CONFLICT DO NOTHING
+    `);
+
+    -- The legacy role is no longer assignable as an operational role.
+    await queryRunner.query(`
+      UPDATE "organization_roles"
+      SET "is_active" = false,
+          "name" = 'Legacy Organization Owner',
+          "description" = 'Superseded by the separate Founding Owner governance appointment.'
+      WHERE "organization_id" IS NULL AND "key" = 'organization_owner'
+    `);
+    await queryRunner.query(`
+      DELETE FROM "organization_role_permissions"
+      WHERE "role_id" IN (
+        SELECT id FROM "organization_roles"
+        WHERE "organization_id" IS NULL AND "key" = 'organization_owner'
+      )
     `);
 
     await queryRunner.query(`
@@ -236,10 +305,36 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
 
   public async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
+      DROP TABLE "organization_governance_appointments"
+    `);
+    await queryRunner.query(`
+      UPDATE "organization_roles"
+      SET "is_active" = true,
+          "name" = 'Organization Owner',
+          "description" = 'Primary owner of an approved organization workspace.'
+      WHERE "organization_id" IS NULL AND "key" = 'organization_owner'
+    `);
+    await queryRunner.query(`
+      INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
+      SELECT r.id, p.id
+      FROM "organization_roles" r
+      CROSS JOIN "permissions" p
+      WHERE r.organization_id IS NULL
+        AND r.key = 'organization_owner'
+        AND p.key IN (
+          'organization.members.read',
+          'organization.members.manage',
+          'organization.roles.manage',
+          'organization.assets.read',
+          'organization.assets.manage'
+        )
+      ON CONFLICT ("role_id", "permission_id") DO NOTHING
+    `);
+    await queryRunner.query(`
       DELETE FROM "organization_role_permissions"
       WHERE "permission_id" IN (
         SELECT id FROM "permissions" WHERE "key" IN (
-          'organization.overview.read', 'organization.governance.read',
+          'organization.overview.read', 'organization.governance.read', 'organization.governance.manage',
           'organization.departments.read', 'organization.departments.manage',
           'organization.roles.read', 'organization.assignments.read',
           'organization.assignments.manage', 'organization.custody.read',
