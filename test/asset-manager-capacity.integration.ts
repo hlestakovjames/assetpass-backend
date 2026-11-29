@@ -13,8 +13,8 @@ import { User } from '../src/identity/entities/user.entity';
 import { LocationsService } from '../src/locations/locations.service';
 
 const ids = {
-  organizations: Array.from({ length: 3 }, () => randomUUID()),
-  users: Array.from({ length: 12 }, () => randomUUID()),
+  organizations: Array.from({ length: 4 }, () => randomUUID()),
+  users: Array.from({ length: 14 }, () => randomUUID()),
   assetManagerRole: '',
   auditorRole: '',
 };
@@ -104,6 +104,10 @@ async function createFixtures() {
 
   // Organization C: exactly one active Asset Manager for last-manager guards.
   await addMembership(ids.organizations[2], ids.users[8], OrganizationMembershipStatus.ACTIVE, true);
+
+  // Organization D: isolated two-manager capacity fixture for the concurrent service race.
+  await addMembership(ids.organizations[3], ids.users[12], OrganizationMembershipStatus.ACTIVE, true);
+  await addMembership(ids.organizations[3], ids.users[13], OrganizationMembershipStatus.ACTIVE, true);
 }
 
 async function expectConflict(action: Promise<unknown>, message: RegExp) {
@@ -172,7 +176,7 @@ async function run() {
     console.log('PASS: last active Asset Manager cannot be suspended, removed or demoted.');
 
     const concurrentInvitations = await Promise.allSettled([
-      organizations.inviteMember(ids.users[0], ids.organizations[1], {
+      organizations.inviteMember(ids.users[0], ids.organizations[3], {
         email: `capacity-${ids.users[10]}@assetpass.test`,
         roleKey: 'asset_manager',
         reason: 'Concurrent Asset Manager invitation race test A',
@@ -195,7 +199,7 @@ async function run() {
       /at most three active or pending Asset Manager appointments/i,
     );
     assert.equal(
-      await organizations.countActiveAssetManagers(ids.organizations[1], undefined, true),
+      await organizations.countActiveAssetManagers(ids.organizations[3], undefined, true),
       3,
       'Concurrent service invitations must leave exactly three active-or-pending appointments.',
     );
