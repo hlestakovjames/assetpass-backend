@@ -1,7 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
 import { User } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
