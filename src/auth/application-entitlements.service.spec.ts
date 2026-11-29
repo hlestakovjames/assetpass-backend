@@ -287,6 +287,45 @@ describe('ApplicationEntitlementsService', () => {
     ]);
   });
 
+  it('allows a fresh organization Marketplace opt-in after a prior entitlement was revoked', async () => {
+    const replacementEntitlementId = '66666666-6666-4666-8666-666666666666';
+    manager.query
+      .mockResolvedValueOnce([{ id: organizationId }])
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: replacementEntitlementId, granted_at: now }])
+      .mockResolvedValueOnce([]);
+
+    await expect(service.optInOrganizationMarketplace(
+      userId, organizationId, true, '2026-11-28', 'assetpass_app',
+    )).resolves.toEqual({ active: true, grantedAt: now });
+
+    expect(manager.query.mock.calls[2][0]).toContain("application_key = 'marketplace'");
+    expect(manager.query.mock.calls[2][0]).toContain('revoked_at IS NULL');
+    expect(manager.query.mock.calls[3][0]).toContain('INSERT INTO organization_application_entitlements');
+    expect(manager.query.mock.calls[4][0]).toContain(" 'opted_in'");
+    expect(manager.query.mock.calls[4][1]).toContain(replacementEntitlementId);
+  });
+
+  it('revokes an individual Marketplace representative with an audit reason', async () => {
+    manager.query
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
+      .mockResolvedValueOnce([{ id: grantId, user_id: userId }])
+      .mockResolvedValueOnce([]);
+
+    await expect(service.revokeOrganizationRepresentative(
+      userId, organizationId, grantId, 'Representative authority has been withdrawn.',
+    )).resolves.toEqual({ id: grantId, revoked: true });
+
+    expect(manager.query.mock.calls[1][0]).toContain('UPDATE organization_marketplace_representatives');
+    expect(manager.query.mock.calls[1][0]).toContain('WHERE id = $3 AND organization_id = $4 AND revoked_at IS NULL');
+    expect(manager.query.mock.calls[1][1]).toEqual([
+      userId, 'Representative authority has been withdrawn.', grantId, organizationId,
+    ]);
+    expect(manager.query.mock.calls[2][0]).toContain('INSERT INTO platform_audit_logs');
+    expect(manager.query.mock.calls[2][1]).toContain('marketplace.organization.representative.revoked');
+  });
+
   it('revokes organization Marketplace entitlement and active representation grants together', async () => {
     manager.query
       .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
