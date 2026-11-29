@@ -197,6 +197,60 @@ export class OrganizationEvidenceStorageService {
     };
   }
 
+  async copyObject(sourceObjectKey: string, destinationObjectKey: string): Promise<void> {
+    const config = this.getConfig();
+    const destinationUrl = this.objectUrl(config, destinationObjectKey);
+    const source = `/${awsEncode(config.bucket)}/${sourceObjectKey.split('/').map(awsEncode).join('/')}`;
+    const now = new Date();
+    const amzDate = formatAmzDate(now);
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+    const signedHeaders = 'host;x-amz-content-sha256;x-amz-copy-source;x-amz-date;x-amz-metadata-directive';
+    const canonicalHeaders = [
+      `host:${destinationUrl.host}`,
+      'x-amz-content-sha256:UNSIGNED-PAYLOAD',
+      `x-amz-copy-source:${source}`,
+      `x-amz-date:${amzDate}`,
+      'x-amz-metadata-directive:COPY',
+    ].join('\\n') + '\\n';
+    const canonicalRequest = [
+      'PUT',
+      destinationUrl.pathname,
+      '',
+      canonicalHeaders,
+      signedHeaders,
+      'UNSIGNED-PAYLOAD',
+    ].join('\\n');
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256(canonicalRequest),
+    ].join('\\n');
+    const signature = hmacHex(signingKey(config.secretAccessKey, dateStamp, config.region), stringToSign);
+    const authorization = [
+      'AWS4-HMAC-SHA256',
+      `Credential=${config.accessKeyId}/${credentialScope},`,
+      `SignedHeaders=${signedHeaders},`,
+      `Signature=${signature}`,
+    ].join(' ');
+
+    const response = await fetch(destinationUrl, {
+      method: 'PUT',
+      headers: {
+        Authorization: authorization,
+        'x-amz-content-sha256': 'UNSIGNED-PAYLOAD',
+        'x-amz-copy-source': source,
+        'x-amz-date': amzDate,
+        'x-amz-metadata-directive': 'COPY',
+      },
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      throw new ServiceUnavailableException('The verified evidence object could not be isolated from its upload URL.');
+    }
+  }
+
   async readObjectPrefix(objectKey: string, byteCount = 1024): Promise<Buffer> {
     if (!Number.isInteger(byteCount) || byteCount < 8 || byteCount > 4096) {
       throw new ServiceUnavailableException('The evidence signature inspection range is invalid.');
