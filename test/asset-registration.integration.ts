@@ -12,9 +12,9 @@ const ids = {
   memberships: [randomUUID(), randomUUID(), randomUUID()],
 };
 
-function expectException(action: Promise<unknown>, type: new (...args: any[]) => Error) {
+function expectException(action: Promise<unknown>, expectedName: string) {
   return assert.rejects(action, (error: unknown) => {
-    assert.ok(error instanceof type, `Expected ${type.name}, received ${(error as Error)?.constructor?.name}: ${String((error as Error)?.message ?? error)}`);
+    assert.equal((error as Error)?.constructor?.name, expectedName, `Expected ${expectedName}, received ${(error as Error)?.constructor?.name}: ${String((error as Error)?.message ?? error)}`);
     return true;
   });
 }
@@ -116,7 +116,7 @@ async function run() {
         evidence: evidence('foreign-department'),
         departmentId: ids.departments[1],
       }),
-      BadRequestException,
+      'BadRequestException',
     );
     const afterForeignDepartment = await dataSource.query(
       'SELECT COUNT(*)::int AS count FROM asset_registration_applications',
@@ -132,7 +132,7 @@ async function run() {
         evidence: evidence('revoked-grant'),
         departmentId: ids.departments[0],
       }),
-      ForbiddenException,
+      'ForbiddenException',
     );
     console.log('PASS: revoked Asset Manager grant no longer authorizes registration creation.');
 
@@ -141,7 +141,7 @@ async function run() {
         decision: 'approve',
         reason: 'Cross-organization review attempt',
       }),
-      NotFoundException,
+      'NotFoundException',
     );
     const beforeValidReview = await dataSource.query(
       `SELECT status, reviewed_at, approved_asset_id FROM asset_registration_applications WHERE id = $1`,
@@ -156,7 +156,8 @@ async function run() {
       decision: 'approve',
       reason: 'Ownership evidence checked by integration test.',
     });
-    assert.ok((approved as any).asset?.assetpassId);
+    const approvalResult = approved as { asset?: { id: string; assetpassId: string } };
+    assert.ok(approvalResult.asset?.assetpassId);
     const approvalState = await dataSource.query(
       `SELECT a.status, a.approved_asset_id, e.verification_status,
               asset.organization_id, asset.department_id, ownership.owner_party_id,
@@ -178,7 +179,7 @@ async function run() {
     const approvalAudit = await dataSource.query(
       `SELECT COUNT(*)::int AS count FROM platform_audit_logs
        WHERE action = 'asset.registration.approved' AND entity_id = $1 AND outcome = 'success'`,
-      [approved.asset.id],
+      [approvalResult.asset!.id],
     );
     assert.equal(approvalAudit[0].count, 1);
     console.log('PASS: approval atomically creates the asset, ownership and registration record, verifies evidence and audits.');
