@@ -110,6 +110,32 @@ describe('validateEnvironment trusted origins', () => {
     ).toThrow(/HTTPS in production/i);
   });
 
+  it('requires a dedicated succession executor credential in production', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://app.example.com',
+      TRUSTED_ORIGINS: 'https://app.example.com',
+    })).toThrow(/SUCCESSION_DATABASE_URL is required in production/i);
+  });
+
+  it('requires the runtime and succession executor to use distinct production roles', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      NODE_ENV: 'production',
+      APP_ORIGIN: 'https://app.example.com',
+      TRUSTED_ORIGINS: 'https://app.example.com',
+      SUCCESSION_DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+    })).toThrow(/assetpass_succession_executor/i);
+  });
+
+  it('rejects a non-PostgreSQL succession executor URL', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      SUCCESSION_DATABASE_URL: 'https://example.com/database',
+    })).toThrow(/SUCCESSION_DATABASE_URL must use the postgres/i);
+  });
+
   it('accepts HTTPS trusted origins in production', () => {
     const result = validateEnvironment({
       ...baseEnvironment,
