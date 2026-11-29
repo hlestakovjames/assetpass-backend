@@ -4,13 +4,16 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, IsNull, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformRole, PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
+import { PlatformSensitiveAccessService, PLATFORM_USER_DIRECTORY_RESOURCE_ID } from './platform-sensitive-access.service';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { User, UserStatus } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformOwner, RequirePlatformPermission } from './platform-permission.decorator';
+import { isPermissionWithinPlatformRoleCeiling } from './platform-role-permission-ceilings';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 
@@ -23,6 +26,7 @@ export class PlatformAccessController {
     @InjectRepository(PlatformRolePermission) private readonly grants: Repository<PlatformRolePermission>,
     @InjectRepository(PlatformAuditLog) private readonly auditLogs: Repository<PlatformAuditLog>,
     @InjectRepository(User) private readonly users: Repository<User>,
+    private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
 
   @Get('permissions')
@@ -33,7 +37,10 @@ export class PlatformAccessController {
 
   @Get('administrators')
   @RequirePlatformOwner()
-  async listAdministrators() {
+  async listAdministrators(@Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const roles = await this.platformRoles.find({
       where: { role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
       order: { assignedAt: 'DESC' },
@@ -46,7 +53,7 @@ export class PlatformAccessController {
     });
     const grants = await this.grants.find({ where: { platformRoleId: In(roles.map((role) => role.id)) } });
     const permissions = grants.length
-      ? await this.permissions.find({ where: { id: In(grants.map((grant) => grant.permissionId)) } })
+      ? await this.permissions.find({ where: { id: In(grants.map((grant) => grant.permissionId)), scope: PermissionScope.PLATFORM } })
       : [];
     const permissionMap = new Map(permissions.map((permission) => [permission.id, permission.key]));
     const userMap = new Map(users.map((user) => [user.id, user]));
@@ -62,16 +69,25 @@ export class PlatformAccessController {
   }
 
   @Post('administrators')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async assignAdministrator(@Req() request: AuthenticatedRequest, @Body() body: { userId: string; reason: string }) {
     if (!body || typeof body.userId !== 'string' || typeof body.reason !== 'string' || !body.reason.trim()) {
       throw new BadRequestException('A userId and assignment reason are required.');
     }
     const user = await this.users.findOne({
-      where: { id: body.userId },
-      select: { id: true, status: true },
+      where: {
+        id: body.userId,
+        status: UserStatus.ACTIVE,
+        approvalStatus: UserApprovalStatus.APPROVED,
+        deactivatedAt: IsNull(),
+      },
+      select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
     });
-    if (!user || user.status !== UserStatus.ACTIVE) throw new NotFoundException('An active user account was not found.');
+    if (!user || user.status !== UserStatus.ACTIVE
+      || user.approvalStatus !== UserApprovalStatus.APPROVED || user.deactivatedAt) {
+      throw new NotFoundException('An active, internally approved user account was not found.');
+    }
     const existing = await this.platformRoles.findOne({
       where: { userId: body.userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
     });
@@ -96,8 +112,16 @@ export class PlatformAccessController {
   }
 
   @Delete('administrators/:userId')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
-  async revokeAdministrator(@Param('userId') userId: string, @Req() request: AuthenticatedRequest) {
+  async revokeAdministrator(
+    @Param('userId') userId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { reason?: unknown },
+  ) {
+    if (typeof body?.reason !== 'string' || !body.reason.trim()) {
+      throw new BadRequestException('A revocation reason is required.');
+    }
     const role = await this.platformRoles.findOne({
       where: { userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
     });
@@ -110,7 +134,7 @@ export class PlatformAccessController {
       entityType: 'platform_role',
       entityId: role.id,
       outcome: 'success',
-      reason: 'Central Platform Administrator access revoked by Global Administrator.',
+      reason: body.reason.trim(),
       metadata: { targetUserId: userId },
     });
     return { userId, revoked: true };
@@ -118,7 +142,10 @@ export class PlatformAccessController {
 
   @Get('administrators/:userId/permissions')
   @RequirePlatformOwner()
-  async getAdministratorPermissions(@Param('userId') userId: string) {
+  async getAdministratorPermissions(@Param('userId') userId: string, @Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const role = await this.platformRoles.findOne({
       where: { userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
     });
@@ -132,14 +159,17 @@ export class PlatformAccessController {
   }
 
   @Put('administrators/:userId/permissions')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformOwner()
   async replaceAdministratorPermissions(
     @Param('userId') userId: string,
     @Req() request: AuthenticatedRequest,
-    @Body() body: { permissionKeys: string[] },
+    @Body() body: { permissionKeys: string[]; reason?: unknown },
   ) {
-    if (!body || !Array.isArray(body.permissionKeys) || body.permissionKeys.length > 100 || body.permissionKeys.some((key) => typeof key !== 'string')) {
-      throw new BadRequestException('Provide a valid permissionKeys array.');
+    if (!body || !Array.isArray(body.permissionKeys) || body.permissionKeys.length > 100
+      || body.permissionKeys.some((key) => typeof key !== 'string')
+      || typeof body.reason !== 'string' || !body.reason.trim()) {
+      throw new BadRequestException('Provide a valid permissionKeys array and a reason for the permission change.');
     }
     const role = await this.platformRoles.findOne({
       where: { userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
@@ -150,6 +180,14 @@ export class PlatformAccessController {
       ? await this.permissions.find({ where: { key: In(keys), scope: PermissionScope.PLATFORM } })
       : [];
     if (permissions.length !== keys.length) throw new BadRequestException('One or more permission keys are invalid or not platform-scoped.');
+    const outsideRoleCeiling = keys.filter((key) =>
+      !isPermissionWithinPlatformRoleCeiling(PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, key),
+    );
+    if (outsideRoleCeiling.length) {
+      throw new BadRequestException(
+        `Permission(s) outside the Central Platform Administrator authority ceiling: ${outsideRoleCeiling.join(', ')}.`,
+      );
+    }
 
     await this.grants.manager.transaction(async (manager) => {
       await manager.getRepository(PlatformRolePermission).delete({ platformRoleId: role.id });
@@ -164,7 +202,7 @@ export class PlatformAccessController {
         entityType: 'platform_role',
         entityId: role.id,
         outcome: 'success',
-        reason: null,
+        reason: (body.reason as string).trim(),
         metadata: { targetUserId: userId, permissionKeys: keys },
       });
     });

@@ -3,9 +3,11 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   HttpStatus,
   Post,
+  Patch,
   Req,
   Res,
   UnauthorizedException,
@@ -17,6 +19,8 @@ import type { Request, Response } from 'express';
 import { AuthenticatedIdentity, AuthService } from '../auth.service';
 import { IdentityResolutionService } from '../identity-resolution.service';
 import { RegistrationService } from '../registration.service';
+import { PasswordRecoveryService } from '../password-recovery.service';
+import { ApplicationEntitlementsService } from '../application-entitlements.service';
 import { AccessTokenService } from '../access-token.service';
 import { RefreshTokenService } from '../refresh-token.service';
 import { LoginDto } from '../dto/login.dto';
@@ -24,6 +28,8 @@ import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { BrowserOriginGuard } from '../guards/browser-origin.guard';
 import { CookieCsrfGuard } from '../guards/cookie-csrf.guard';
 import { AuthCookies } from '../utils/auth-cookies';
+import { resolveApplicationRegistrationSource } from '../utils/application-registration-source';
+import { ProfileService } from '../profile.service';
 
 type AuthenticatedRequest = Request & {
   user: AuthenticatedIdentity;
@@ -39,13 +45,31 @@ export class AuthController {
     private readonly authCookies: AuthCookies,
     private readonly config: ConfigService,
     private readonly registrationService: RegistrationService,
+    private readonly passwordRecovery: PasswordRecoveryService,
+    private readonly applicationEntitlements: ApplicationEntitlementsService,
     private readonly identityResolution: IdentityResolutionService,
+    private readonly profileService: ProfileService,
   ) {}
 
   private getSessionMetadata(request: Request) {
     return {
       sourceIp: request.ip ?? null,
       userAgent: request.headers['user-agent'] ?? null,
+    };
+  }
+
+  private getPasswordRecoveryMetadata(request: Request) {
+    const metadata = this.getSessionMetadata(request);
+    // Do not treat a hosting-proxy address as the real client IP. Enable IP
+    // throttling only when a trusted proxy chain is explicitly configured.
+    return {
+      ...metadata,
+      sourceIp:
+        process.env.NODE_ENV !== 'production' ||
+        Number(process.env.TRUST_PROXY_HOPS ?? 0) > 0
+          ? metadata.sourceIp
+          : null,
+      clientOrigin: request.headers.origin ?? null,
     };
   }
 
@@ -75,8 +99,20 @@ export class AuthController {
   @Post('register')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(BrowserOriginGuard)
-  register(@Body() body: Parameters<RegistrationService['register']>[0]) {
-    return this.registrationService.register(body);
+  register(
+    @Body() body: Parameters<RegistrationService['register']>[0],
+    @Req() request: Request,
+  ) {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',').map((origin) => origin.trim()).filter(Boolean);
+    const sourceApplication = resolveApplicationRegistrationSource(
+      request.headers.origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
+    );
+    return this.registrationService.register(body, sourceApplication);
   }
 
   @Post('verify-email')
@@ -91,6 +127,55 @@ export class AuthController {
   @UseGuards(BrowserOriginGuard)
   resendVerification(@Body() body: { email: string }) {
     return this.registrationService.resend(body?.email);
+  }
+
+  @Post('password-reset/request')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @UseGuards(BrowserOriginGuard)
+  requestPasswordReset(
+    @Body() body: { email?: unknown },
+    @Req() request: Request,
+  ) {
+    return this.passwordRecovery.requestPasswordReset(
+      body?.email,
+      this.getPasswordRecoveryMetadata(request),
+    );
+  }
+
+  @Post('password-reset/confirm')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(BrowserOriginGuard)
+  async confirmPasswordReset(
+    @Body() body: { token?: unknown; newPassword?: unknown },
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    await this.passwordRecovery.resetPassword(
+      body?.token,
+      body?.newPassword,
+      this.getPasswordRecoveryMetadata(request),
+    );
+    this.authCookies.clearAuthCookies(response);
+    response.setHeader('Cache-Control', 'no-store');
+  }
+
+  @Post('change-password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  async changePassword(
+    @Body() body: { currentPassword?: unknown; newPassword?: unknown },
+    @Req() request: AuthenticatedRequest,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    await this.passwordRecovery.changePassword(
+      request.user.id,
+      body?.currentPassword,
+      body?.newPassword,
+      this.getPasswordRecoveryMetadata(request),
+    );
+    this.authCookies.clearAuthCookies(response);
+    response.setHeader('Cache-Control', 'no-store');
   }
 
   @Post('login')
@@ -115,7 +200,7 @@ export class AuthController {
     const user = await this.authService.validateCredentials(body.email, body.password);
     const session = await this.refreshTokenService.createSession(
       user.id,
-      this.getSessionMetadata(request),
+      this.getPasswordRecoveryMetadata(request),
     );
     const identity = await this.identityResolution.resolve(user, session.sessionId);
     const accessToken = await this.accessTokenService.issueAccessToken(
@@ -145,7 +230,7 @@ export class AuthController {
     try {
       const rotated = await this.refreshTokenService.rotate(
         refreshToken,
-        this.getSessionMetadata(request),
+        this.getPasswordRecoveryMetadata(request),
       );
       const accessToken = await this.accessTokenService.issueAccessToken(
         rotated.user.id,
@@ -185,6 +270,78 @@ export class AuthController {
   ): Promise<void> {
     await this.refreshTokenService.revokeAllForUser(request.user.id);
     this.authCookies.clearAuthCookies(response);
+  }
+
+
+  @Get('application-entitlements')
+  @UseGuards(JwtAuthGuard)
+  getApplicationEntitlements(@Req() request: AuthenticatedRequest) {
+    return this.applicationEntitlements.getUserEntitlements(request.user.id);
+  }
+
+  @Post('application-entitlements/marketplace/opt-in')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  optInMarketplace(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { acknowledgementAccepted?: unknown; marketplaceTermsAccepted?: unknown },
+  ) {
+    const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
+    const trustedOrigins = (this.config.get<string>('TRUSTED_ORIGINS') ?? appOrigin)
+      .split(',').map((origin) => origin.trim()).filter(Boolean);
+    const sourceApplication = resolveApplicationRegistrationSource(
+      request.headers.origin,
+      appOrigin,
+      this.config.get<string>('MARKETPLACE_ORIGIN'),
+      trustedOrigins,
+    );
+    return this.applicationEntitlements.optInIndividualMarketplace(
+      request.user.id,
+      body?.acknowledgementAccepted,
+      body?.marketplaceTermsAccepted,
+      sourceApplication,
+    );
+  }
+
+  @Post('application-entitlements/marketplace/revoke')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  revokeMarketplace(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { reason?: unknown },
+  ) {
+    return this.applicationEntitlements.revokeIndividualMarketplace(
+      request.user.id,
+      body?.reason,
+    );
+  }
+
+  @Post('application-entitlements/assetpass-app/opt-in')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  optInAssetPassApp(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: {
+      profile?: Record<string, unknown>;
+      termsAccepted?: unknown;
+      privacyNoticeAcknowledged?: unknown;
+    },
+  ) {
+    return this.applicationEntitlements.optInIndividualApp(request.user.id, body ?? {});
+  }
+  @Patch('profile')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  updateProfile(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.profileService.updateProfile(
+      request.user.id,
+      body,
+      this.getSessionMetadata(request),
+    );
   }
 
   @Get('me')

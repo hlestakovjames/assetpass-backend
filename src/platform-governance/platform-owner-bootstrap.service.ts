@@ -1,7 +1,7 @@
 import { DataSource, IsNull } from 'typeorm';
 
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { User, UserStatus } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformGovernanceState } from './entities/platform-governance-state.entity';
 import { PlatformRole, PlatformRoleName } from './entities/platform-role.entity';
 
@@ -73,12 +73,24 @@ export async function completePlatformOwnerBootstrap(
       email: input.email,
       passwordHash: input.passwordHash,
       status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+      approvalReviewedByUserId: null,
+      approvalReviewedAt: null,
+      approvalNote: 'Initial Global Administrator established through one-time bootstrap.',
+      emailVerifiedAt: null,
       isFoundingAssetManager: false,
       lastLoginAt: null,
       deactivatedAt: null,
     });
 
     const savedOwner = await userRepository.save(owner);
+
+    await manager.query(
+      `INSERT INTO user_application_entitlements
+         (user_id, application_key, grant_source)
+       VALUES ($1, 'assetpass_app', 'platform_bootstrap')`,
+      [savedOwner.id],
+    );
 
     await roleRepository.save(
       roleRepository.create({
@@ -101,6 +113,7 @@ export async function completePlatformOwnerBootstrap(
         {
           bootstrapCompletedAt: new Date(),
           initialOwnerUserId: savedOwner.id,
+          currentOwnerUserId: savedOwner.id,
         },
       );
 

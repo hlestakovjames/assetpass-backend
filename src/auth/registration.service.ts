@@ -11,11 +11,11 @@ import { Organization, OrganizationStatus } from '../organizations/entities/orga
 import { OrganizationMembership, OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
 import { EmailVerification } from './email-verification.entity';
 import { EmailDeliveryService } from './email-delivery.service';
+import { LocationsService } from '../locations/locations.service';
+import type { ApplicationRegistrationSource } from './utils/application-registration-source';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
-const GENERIC_MESSAGE = 'Registration received. If this is a new account, it is ready for sign-in.';
-const REGISTRATION_SUCCESS_MESSAGE = 'Registration successful. Your account is active and you can sign in now.';
-const ORGANIZATION_SUCCESS_MESSAGE = 'Your AssetPass account is active. Your organization registration has been submitted for platform review.';
+const GENERIC_MESSAGE = 'Registration received. If this is a new account, it will be available for sign-in after internal review.';
 const logger = new Logger('RegistrationService');
 
 type CommonRegistration = {
@@ -29,6 +29,7 @@ type CommonRegistration = {
   phoneNumber?: string;
   alternativePhone?: string;
   countryCode?: string;
+  countryName?: string;
   county?: string;
   city?: string;
   physicalAddress?: string;
@@ -37,6 +38,8 @@ type CommonRegistration = {
   preferredContactMethod?: 'email' | 'phone';
   termsAccepted?: boolean;
   privacyNoticeAcknowledged?: boolean;
+  marketplaceTermsAccepted?: boolean;
+  marketplaceParticipationAccepted?: boolean;
 };
 
 type OrganizationRegistration = CommonRegistration & {
@@ -68,9 +71,13 @@ export class RegistrationService {
     @InjectRepository(EmailVerification) private readonly verifications: Repository<EmailVerification>,
     private readonly dataSource: DataSource,
     private readonly email: EmailDeliveryService,
+    private readonly locations: LocationsService,
   ) {}
 
-  async register(input: CommonRegistration | OrganizationRegistration) {
+  async register(
+    input: CommonRegistration | OrganizationRegistration,
+    sourceApplication: ApplicationRegistrationSource,
+  ) {
     if (!input || typeof input !== 'object') throw new BadRequestException('Registration details are required.');
 
     const accountType = input.accountType ?? 'individual';
@@ -96,6 +103,12 @@ export class RegistrationService {
     }
     if (!phoneNumber || !isPhone(phoneNumber)) throw new BadRequestException('Enter a valid mobile phone number.');
     if (input.termsAccepted !== true || input.privacyNoticeAcknowledged !== true) throw new BadRequestException('You must accept the terms of service and acknowledge the privacy notice to create an account.');
+    if (sourceApplication === 'marketplace' && input.marketplaceTermsAccepted !== true) {
+      throw new BadRequestException('Accept the Marketplace terms of service to create a Marketplace account.');
+    }
+    if (sourceApplication === 'marketplace' && input.marketplaceParticipationAccepted !== true) {
+      throw new BadRequestException('Confirm Marketplace participation to create a Marketplace account.');
+    }
     if (input.alternativePhone && !isPhone(normalizePhone(input.alternativePhone))) {
       throw new BadRequestException('Enter a valid alternative phone number.');
     }
@@ -112,16 +125,34 @@ export class RegistrationService {
           fullName,
           email,
           passwordHash,
-          status: UserStatus.ACTIVE,
-          approvalStatus: UserApprovalStatus.APPROVED,
+          status: UserStatus.INACTIVE,
+          approvalStatus: UserApprovalStatus.PENDING_REVIEW,
           approvalReviewedByUserId: null,
-          approvalReviewedAt: now,
-          approvalNote: 'Automatically approved under the early-launch registration access policy.',
-          emailVerifiedAt: now,
+          approvalReviewedAt: null,
+          approvalNote: null,
+          emailVerifiedAt: null,
           isFoundingAssetManager: false,
           lastLoginAt: null,
           deactivatedAt: null,
         }));
+
+        const applicationKey = sourceApplication === 'marketplace' ? 'marketplace' : 'assetpass_app';
+        const grantSource = sourceApplication === 'marketplace'
+          ? 'marketplace_self_service_registration'
+          : 'self_service_registration';
+        await manager.query(
+          `INSERT INTO user_application_entitlements
+             (user_id, application_key, grant_source)
+           VALUES ($1, $2, $3)`,
+          [created.id, applicationKey, grantSource],
+        );
+
+        const location = await this.locations.resolveSelection(manager, {
+          countryCode: normalizeCountryCode(input.countryCode),
+          countryName: input.countryName,
+          county: input.county,
+          city: input.city,
+        });
 
         await manager.getRepository(UserProfile).save(manager.getRepository(UserProfile).create({
           userId: created.id,
@@ -130,19 +161,41 @@ export class RegistrationService {
           lastName: parts.lastName,
           phoneNumber,
           alternativePhone: input.alternativePhone ? normalizePhone(input.alternativePhone) : null,
-          countryCode: normalizeCountryCode(input.countryCode),
-          county: cleanOptional(input.county, 160),
-          city: cleanOptional(input.city, 160),
+          countryCode: location.countryCode,
+          regionId: location.regionId,
+          cityId: location.cityId,
+          county: location.county,
+          city: location.city,
           physicalAddress: cleanOptional(input.physicalAddress, 2000),
           postalAddress: cleanOptional(input.postalAddress, 200),
           occupation: cleanOptional(input.occupation, 160),
           preferredContactMethod: input.preferredContactMethod === 'phone' ? 'phone' : 'email',
         }));
 
-        await manager.getRepository(UserConsent).save([
-          { userId: created.id, consentType: 'terms_of_service', version: '2026-11-09', acceptedAt: now, source: 'self_service_registration' },
-          { userId: created.id, consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: now, source: 'self_service_registration' },
-        ]);
+        const coreConsentVersion = sourceApplication === 'marketplace' ? '2026-11-28' : '2026-11-09';
+        const consents = [
+          { userId: created.id, consentType: 'terms_of_service', version: coreConsentVersion, acceptedAt: now, source: sourceApplication },
+          { userId: created.id, consentType: 'privacy_notice', version: coreConsentVersion, acceptedAt: now, source: sourceApplication },
+        ];
+        if (sourceApplication === 'marketplace') {
+          consents.push(
+            {
+              userId: created.id,
+              consentType: 'marketplace_terms_of_service',
+              version: '2026-11-28.v1',
+              acceptedAt: now,
+              source: 'marketplace',
+            },
+            {
+              userId: created.id,
+              consentType: 'marketplace_participation',
+              version: '2026-11-28.v1',
+              acceptedAt: now,
+              source: 'marketplace',
+            },
+          );
+        }
+        await manager.getRepository(UserConsent).save(consents);
 
         if (organization) {
           const organizationRepo = manager.getRepository(Organization);
@@ -206,22 +259,25 @@ export class RegistrationService {
           entityType: 'user',
           entityId: created.id,
           outcome: 'success',
-          reason: 'Automatic activation under the early-launch registration access policy.',
+          reason: 'Registration submitted for internal Platform Administration review.',
           metadata: {
             registrationMethod: 'self_service',
             accountType,
             accountStatus: created.status,
             approvalStatus: created.approvalStatus,
-            emailVerifiedInternally: Boolean(created.emailVerifiedAt),
+            emailVerifiedInternally: false,
             emailVerificationEmailSent: false,
+            emailVerificationRequiredForLogin: false,
             termsAccepted: true,
             privacyNoticeAccepted: true,
-            consentVersion: '2026-11-09',
+            consentVersion: coreConsentVersion,
+            sourceApplication,
+            marketplaceParticipationAccepted: sourceApplication === 'marketplace',
           },
         });
       });
 
-      return { message: organization ? ORGANIZATION_SUCCESS_MESSAGE : REGISTRATION_SUCCESS_MESSAGE };
+      return { message: GENERIC_MESSAGE };
     } catch (error) {
       if (isUniqueViolation(error)) {
         if (organization?.registrationNumber) throw new ConflictException('An organization with this registration number already exists.');

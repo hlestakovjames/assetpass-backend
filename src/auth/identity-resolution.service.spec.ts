@@ -58,6 +58,8 @@ describe('IdentityResolutionService', () => {
         },
       ])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: 'individual-1', status: 'active' }]);
 
     const result = await service.resolve(user);
@@ -87,6 +89,8 @@ describe('IdentityResolutionService', () => {
     query
       .mockResolvedValueOnce([{ role: 'Global Administrator' }])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
         { key: 'platform.users.view' },
         { key: 'platform.organizations.review' },
@@ -115,6 +119,8 @@ describe('IdentityResolutionService', () => {
     query
       .mockResolvedValueOnce([{ role: 'Central Platform Administrator' }])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ key: 'platform.users.read' }])
       .mockResolvedValueOnce([]);
 
@@ -122,9 +128,9 @@ describe('IdentityResolutionService', () => {
 
     expect(result.platformRoles).toEqual(['Central Platform Administrator']);
     expect(result.platformPermissions).toEqual(['platform.users.read']);
-    expect(query.mock.calls[2][0]).toContain('INNER JOIN platform_role_permissions');
-    expect(query.mock.calls[2][0]).toContain("pr.role = 'Central Platform Administrator'");
-    expect(query.mock.calls[2][1]).toEqual([user.id]);
+    expect(query.mock.calls[4][0]).toContain('INNER JOIN platform_role_permissions');
+    expect(query.mock.calls[4][0]).toContain("pr.role = 'Central Platform Administrator'");
+    expect(query.mock.calls[4][1]).toEqual([user.id]);
   });
 
   it('keeps a pending organization visible without granting an active organization workspace', async () => {
@@ -146,6 +152,8 @@ describe('IdentityResolutionService', () => {
         },
       ])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
 
     const result = await service.resolve(user);
@@ -165,6 +173,8 @@ describe('IdentityResolutionService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
 
     const result = await service.resolve(user);
@@ -172,8 +182,42 @@ describe('IdentityResolutionService', () => {
     expect(result.availableWorkspaces).toEqual([]);
     expect(result.defaultWorkspace).toBeNull();
   });
+  it('returns complete contact address fields from the central profile', async () => {
+    profileRepository.findOneBy.mockResolvedValueOnce({
+      firstName: 'Test',
+      middleName: null,
+      lastName: 'User',
+      phoneNumber: '+254712345678',
+      alternativePhone: null,
+      countryCode: 'KE',
+      county: 'Nairobi',
+      city: 'Nairobi',
+      physicalAddress: 'Central Business District',
+      postalAddress: '00100',
+      occupation: 'Manager',
+      preferredContactMethod: 'email',
+      profilePhotoUrl: null,
+    } as UserProfile);
+    query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    const result = await service.resolve(user);
+
+    expect(result.profile).toMatchObject({
+      physicalAddress: 'Central Business District',
+      postalAddress: '00100',
+    });
+  });
+
   it('restores a saved session context only when it remains currently available', async () => {
     query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
@@ -198,6 +242,8 @@ describe('IdentityResolutionService', () => {
 
   it('ignores a saved context after its workspace is no longer available', async () => {
     query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])

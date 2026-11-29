@@ -18,6 +18,7 @@ export class AssetRegistrationApplication {
   @Column({ name: 'application_reference', type: 'varchar', length: 64, unique: true }) applicationReference: string;
   @Column({ name: 'applicant_user_id', type: 'uuid' }) applicantUserId: string;
   @Column({ name: 'registration_context_party_id', type: 'uuid' }) registrationContextPartyId: string;
+  @Column({ name: 'department_id', type: 'uuid', nullable: true }) departmentId: string | null;
   @Column({ name: 'proposed_owner_party_id', type: 'uuid', nullable: true }) proposedOwnerPartyId: string | null;
   @Column({ type: 'enum', enum: AssetRegistrationStatus, enumName: 'asset_registration_status', default: AssetRegistrationStatus.DRAFT }) status: AssetRegistrationStatus;
   @Column({ name: 'asset_name', type: 'varchar', length: 200 }) assetName: string;

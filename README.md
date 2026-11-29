@@ -15,10 +15,10 @@ Do not treat every documented domain as an existing module or introduce microser
 ## Current implemented source areas
 
 - `identity`: user identity, profile and consent persistence.
-- `auth`: registration, login, email verification, access tokens, refresh-token sessions, JWT strategy, CSRF/browser-origin protections and email delivery.
+- `auth`: registration, login, email verification, access tokens, rotating refresh-token sessions, JWT strategy, CSRF/browser-origin protections, email delivery, password reset/change and session revocation (Phase 1 integration).
 - `platform-governance`: Global Administrator and Central Platform Administrator role hierarchy, plus platform governance/succession foundation. The forward migration preserves existing platform role row IDs, user IDs, grants, assignment/revocation timestamps, governance ownership references, succession history and audit records while mapping legacy role names. The existing Platform Owner becomes the top Global Administrator and retains all registered platform operational permissions. Do not rerun bootstrap or recreate the existing owner account.
-- `access-control`: platform and organisation role/permission persistence and platform permission guard.
-- `organizations`: organisation records, memberships, registration/review and member management foundation.
+- `access-control`: platform and organisation role/permission persistence, retained organization role-assignment history with one-time revocation and platform permission guard.
+- `organizations`: organisation records, stable memberships, append-only lifecycle history, invitation/rejoin flows, member/role management, tenant-scoped member-history API and Marketplace participation/representation controls.
 - `assets`: asset parties, registration applications/evidence/records, ownership foundation and asset registration APIs.
 - `audit`: platform audit records.
 - `health`: health endpoint.
@@ -41,6 +41,14 @@ The Marketplace, Central Intelligence, Central Security, Cyber Defence, document
 
 Database schema synchronization is disabled. Schema changes must be delivered through reviewed TypeORM migrations.
 
+The API uses three PostgreSQL principals:
+
+- `DATABASE_URL` — `assetpass_runtime`, used by NestJS for ordinary application queries and writes. It can read protected governance records and manage non-global platform role appointments, but it cannot write `platform_governance_state` or `platform_owner_successions`; database triggers reject direct Global Administrator role changes and truncation.
+- `MIGRATION_DATABASE_URL` — `assetpass_migrator`, used only by TypeORM migration and the one-time bootstrap CLI. It must not be configured in the deployed API runtime. The one-time bootstrap is allowed only while the governance state is empty; subsequent Global Administrator changes are blocked from direct table writes.
+- `SUCCESSION_DATABASE_URL` — `assetpass_succession_executor`, used only by the succession service to execute two narrowly scoped `SECURITY DEFINER` database functions. This principal has no direct table read/write grants. The functions revalidate the current owner, approved successor, pending case and acceptance before atomically changing the appointment, governance pointer and audit history.
+
+The migration `1796700000000-ProtectGlobalAdministratorDatabaseBoundary` requires all three roles to exist and must run as `assetpass_migrator`. CI provisions distinct principals and tests direct runtime DML denial, executor table-access denial and controlled function execution. Production Neon role creation, object ownership transfer and credential configuration remain a separate operator runbook/release action; no production role, migration or database has been changed by this integration work. Never grant runtime or executor membership in `assetpass_migrator`, and do not expose the migration credential to the API runtime.
+
 ## Local development
 
 Requires Node.js 22, npm and a PostgreSQL database.
@@ -55,7 +63,21 @@ Copy the example environment file and set local values:
 cp .env.example .env
 ```
 
-At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, the API origin and an email provider configuration appropriate to your environment. Never commit real credentials or production secrets.
+At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Never commit real credentials or production secrets.
+
+For a fresh local PostgreSQL database, create the three local roles before applying migrations (use a disposable database and replace the local passwords to match `.env`):
+
+```sql
+CREATE ROLE assetpass_runtime LOGIN PASSWORD 'local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE ROLE assetpass_migrator LOGIN PASSWORD 'local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE ROLE assetpass_succession_executor LOGIN PASSWORD 'local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+GRANT CONNECT ON DATABASE assetpass TO assetpass_runtime, assetpass_migrator, assetpass_succession_executor;
+ALTER DATABASE assetpass OWNER TO assetpass_migrator;
+ALTER SCHEMA public OWNER TO assetpass_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO assetpass_migrator;
+```
+
+For an existing local database, transfer the required schema/table ownership to `assetpass_migrator` through a reviewed local-only procedure before applying the protected-boundary migration. Do not use these local credentials or commands as a production runbook.
 
 Inspect pending migrations before applying them:
 
@@ -83,6 +105,32 @@ The API global prefix is `/api/v1`; the default local port is `3001`. The health
 
 Both operations require an authenticated session. The actor is derived from the validated JWT; the API does not accept a client-supplied user ID. Each transition is committed with an audit event. `GET /api/v1/auth/me` and the login identity response include only activated Individual Workspaces in `availableWorkspaces`; `defaultWorkspace` may now be `null`.
 
+### Password recovery and account security API
+
+The Phase 1 password-recovery implementation adds:
+
+- `POST /api/v1/auth/password-reset/request` — always returns the same generic response whether or not the account exists. Requests are throttled by a keyed email hash; an IP throttle is additionally applied only when the source IP is obtained through an explicitly configured trusted proxy chain.
+- `POST /api/v1/auth/password-reset/confirm` — consumes a high-entropy, 15-minute, single-use reset token and updates the password atomically.
+- `POST /api/v1/auth/change-password` — requires a valid access token, browser origin and CSRF token, and verifies the current password before changing it.
+
+Reset tokens are stored only as SHA-256 hashes. Email reset links carry the one-time token in the URL fragment; the reset page consumes and removes the fragment before submitting the token. Reset requests use HMAC-hashed email identifiers in a short-retention rate-limit event table rather than storing raw email addresses in that table. Successful reset/change revokes all refresh sessions and invalidates outstanding reset tokens. A fresh login is required.
+
+Password recovery does not change account approval, activation, suspension, email verification, membership, workspace or permission state. An account that remains pending, rejected, suspended or deactivated remains subject to the ordinary login eligibility checks.
+
+The additive migration `1795000000000-CreatePasswordRecoveryFoundation` creates `password_reset_tokens` and `password_reset_request_events`. It is merged to `development/architecture-alignment` and passed isolated CI migration validation. It has not been applied to production.
+
+### Membership lifecycle and role history API
+
+The DBR-06 implementation adds:
+
+- `GET /api/v1/organizations/:organizationId/members/:membershipId/history` — requires the caller to hold `organization.members.read` within the requested active organization. It returns the stable membership anchor, first `joined_at`, ordered append-only lifecycle events and retained role-assignment history.
+- Membership events record creation, invitation, acceptance, activation, suspension, reactivation, rejection, removal, re-invitation and rejoin. The database enforces append-only event history and monotonic event ordering.
+- Role assignment rows are never deleted or reactivated. Revocation records actor, timestamp and reason; a partial unique index permits only one active membership/role assignment. A database trigger blocks deletion, assignment identity rewrites and repeated revocation.
+- Rejoining a removed member preserves the original membership ID and first `joined_at`, but requires fresh explicit role grants. Suspended memberships retain their grants while authorization remains blocked by membership status.
+- Organization and asset permission checks require an active membership, active role, unrevoked assignment, organization-scoped permission and a system role or role owned by the requested organization.
+
+Migration `1795100000000-CreateOrganizationMembershipHistory` is merged to `development/architecture-alignment` and passed isolated CI apply/rollback/reapply plus SQL trigger-behavior tests. The migration preserves existing membership and role-assignment IDs, records only a migration-time baseline, and closes legacy grants only for memberships already removed/rejected. Its rollback guard prevents discarding real membership events or role revocations. It has not been applied to production.
+
 ## Validation
 
 ```bash
@@ -91,7 +139,165 @@ npm test -- --runInBand
 npm run test:e2e
 ```
 
-The GitHub Actions workflow validates the backend build, unit tests, the complete end-to-end suite, and all TypeORM migrations against disposable PostgreSQL 16 services. The unit suite tests both guarded rollback failure cases and the successful empty-database rollback. The migration-validation job applies the complete sequence, rolls back the organisation-onboarding session migration and organisation-first migration in reverse order, reapplies both, and verifies the final migration state. Global Administrator role migration verification: 23 unit-test suites / 158 tests passed, 3 PostgreSQL-backed E2E suites / 29 tests passed, backend build passed, and PostgreSQL migration validation applied all migrations, rolled back the Global Administrator role migration and the two organisation-onboarding migrations in reverse order, then reapplied and verified the full migration state. [Successful backend CI run #340](https://github.com/hlestakovjames/assetpass-backend/actions/runs/44972376748). Run lint separately when changing code; review the current lint script before using it because it applies automatic fixes.
+The GitHub Actions workflow validates the backend build, unit tests, HTTP end-to-end suite, and all TypeORM migrations against disposable PostgreSQL 16 services. The migration-validation job provisions three distinct principals (`assetpass_runtime`, `assetpass_migrator`, and `assetpass_succession_executor`), applies the full migration sequence, verifies runtime direct-SQL denial for Global Administrator appointment/owner state, verifies the executor has no direct table access, rolls back the complete migration chain in reverse order, reapplies it, and runs PostgreSQL lifecycle probes. Backend run [46251528184](https://github.com/hlestakovjames/assetpass-backend/actions/runs/46251528184) passed: build, 46 unit suites / 405 tests, 7 HTTP E2E suites / 97 tests, legacy Global Administrator identity/grant continuity, all migration apply/rollback/reapply checks, direct runtime/migrator privilege checks, Asset Manager capacity, asset-registration regression, organization claim atomicity, private-record access lifecycle, and protected Global Administrator routine succession. The asset-registration scenario is regression coverage only and does not expand Phase 1 scope. CI uses disposable PostgreSQL roles; production Neon role creation, ownership transfer and credential configuration remain a separately approved operator action. Run lint separately when changing code; review the current lint script before using it because it applies automatic fixes.
+
+## Platform role hierarchy and migration
+
+The Global Administrator is the highest platform authority and retains all registered platform operational permissions. Existing Platform Owner and Platform Administrator assignments are converted in place to Global Administrator and Central Platform Administrator, respectively. The migration preserves role IDs, user IDs, permission-grant rows, governance ownership references, succession records and audit history. Central Platform Administrators retain only their explicitly assigned platform permissions. Private individual and organisation records remain subject to their separate access and audit policies.
+
+See [Global Administrator Role Migration](docs/global-administrator-role-migration.md). This migration is not applied to production by a code merge; production application requires a separately approved migration window.
+
+## Workspace lifecycle implementation note
+
+See [Individual Workspace Lifecycle](docs/individual-workspace-lifecycle.md) for the persistence model, endpoints, audit behavior and migration-before-deployment requirement.
+
+## Organisation-first onboarding implementation note
+
+See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application, representative verification, restricted session, approval/claim flow, migration order and guarded rollback behavior.
+
+## Critical implementation invariants
+
+- Resolve identity, active context, tenant and permissions on the server.
+- Do not infer authority from a client-supplied role, workspace ID or navigation state.
+- Preserve platform, organisation and individual authorization boundaries.
+- Organisation-first onboarding must verify an attributable human representative before platform review. The initial implementation issues a separate application-bound read-only onboarding session after email verification, alongside a separate post-approval claim code. Do not permit anonymous sensitive administration.
+- Account creation must remain separate from Individual Workspace activation. Existing accounts are backfilled as active by the new migration to preserve their current access; accounts registered after the migration are not automatically given an Individual Workspace.
+- Asset identity, ownership, management authority, custody, assignment and location are distinct.
+- Preserve recipient acknowledgement and atomic completion of custody-changing asset transfers.
+- Marketplace commands must not directly mutate authoritative asset ownership/custody tables.
+- Keep audit evidence for consequential state changes.
+- New self-service individual accounts remain pending internal Platform Administration review until explicitly approved. Email verification is not required for sign-in after approval; do not mark an address verified unless verification actually occurred.
+- Keep `synchronize: false`; use migrations only.
+
+## Next alignment work
+
+1. Complete CI and review of the Individual Workspace lifecycle and session-scoped context selection.
+2. Complete CI and review of the account-free organisation application, representative verification, platform review and post-approval claim-code flow.
+3. Complete current-head CI, PostgreSQL migration apply/rollback/reapply checks, and cross-application authentication/security validation for the Phase 1 shared App and Marketplace browser-authentication integration. Do not promote the password-recovery migration or deploy until those checks pass; then continue with private evidence upload/review and multiple-representative authority.
+4. Review and apply the Global Administrator role migration only after the full PR chain is merged and the production migration plan is explicitly approved.
+5. Platform-managed asset taxonomy and expanded lifecycle APIs.
+6. Marketplace domain, public discovery and transaction boundaries.
+7. Shared document, workflow, communication, integration and intelligence/security capabilities.
+
+## Source of truth
+
+The expanded product and technical architecture, requirements, API boundaries, data diagrams, decision register and acceptance criteria are maintained in [assetpass-docs](https://github.com/hlestakovjames/assetpass-docs).
+
+
+## Organisation-first onboarding
+
+Organisation registration is now a separate lifecycle; `POST /api/v1/auth/register` rejects `accountType=organization` while individual account registration remains unchanged.
+
+- `POST /api/v1/organizations/onboarding/applications` — public, browser-origin guarded application submission. Does not create a personal account.
+- `POST /api/v1/organizations/onboarding/resend-verification` — generic-response verification resend.
+- `POST /api/v1/organizations/onboarding/verify-email` — consumes a hashed, single-use 24-hour representative email token, creates an organisation in `pending_review` and returns a separate restricted session token once.
+- Existing `/api/v1/platform/organizations/:id/status` review controls approve/reject the organisation. Approval issues a single-use claim invitation and records the reviewer/audit event; the response reports whether email delivery succeeded.
+- `GET /api/v1/organizations/onboarding/session` — returns only the application associated with the restricted session; `POST /api/v1/organizations/onboarding/session/close` revokes it. The session uses `X-Organization-Onboarding-Session`, is hash-stored, read-only, two-hour absolute and 30-minute idle.
+
+- `POST /api/v1/organizations/onboarding/claim` — authenticated representative submits the seven-day one-time claim code; successful claim creates the active membership, assigns `organization_owner` and revokes outstanding onboarding sessions.
+
+Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`. Apply after migrations `1794500000000` and `1794600000000`.
+
+Email verification proves mailbox control only; it is not legal due diligence or proof of authority. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain outstanding. The current temporary session is read-only; no arbitrary object references are accepted as evidence.
+
+
+### Application entitlements and Marketplace representation API — Phase 1 in development
+
+Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backend/pull/25). These routes are not part of the shared integration branch or a production deployment until the PR is reviewed and merged.
+
+- `GET /api/v1/auth/application-entitlements` — return separate App and individual Marketplace entitlement states.
+- `POST /api/v1/auth/application-entitlements/marketplace/opt-in` — grant individual Marketplace participation after an explicit acknowledgement.
+- `POST /api/v1/auth/application-entitlements/marketplace/revoke` — revoke only individual Marketplace participation; central identity and App access remain unchanged.
+- `GET /api/v1/organizations/:organizationId/application-entitlements` — read the organisation's App and Marketplace entitlement state with the dedicated organisation permission.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/opt-in` and `/revoke` — activate or revoke organisation Marketplace participation. Revocation also revokes current organisation representative grants.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives` and `/representatives/:grantId/revoke` — grant/revoke effective-dated representation for an active member under the dedicated permission.
+
+The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
+
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+
+Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
+
+
+### Personal profile management — Phase 1 implementation branch
+
+The authenticated central identity can update its own personal profile through:
+
+- `PATCH /api/v1/auth/profile` — requires the current JWT access token and the browser CSRF cookie/header pair. The target user is derived only from the authenticated session; no user ID is accepted from the request body.
+- `GET /api/v1/auth/me` — remains the read path and returns the current server-resolved identity, including profile fields.
+
+The update contract accepts first/middle/last name, primary/alternative phone, ISO two-letter country code, county/city legacy text, physical/postal address, occupation and preferred contact method. It rejects unknown/protected fields such as email, account status, approval status, user ID, entitlements and profile-photo URL. A complete valid profile is required when a legacy account has no profile row. Names are normalized and the central `users.full_name` value is kept consistent with the profile name.
+
+Profile writes and the `user.profile.updated` audit event are committed in one database transaction. Audit metadata contains changed field names only, not the submitted personal values. Existing profile-photo references are preserved; photo upload is deliberately outside this endpoint pending the private storage and malware-scanning workstream.
+
+The implementation is on draft branch `feat/phase-1-general-profile-management`; it is not merged or deployed. The App profile editor uses the authenticated App BFF and refreshes the central identity after saving. County/city remain legacy text values for this slice; the next location workstream will replace them with relational country → administrative region → city references and migrate existing values safely.
+
+
+### Independent App and Marketplace registration channels
+
+Draft implementation: backend PR [#32](https://github.com/hlestakovjames/assetpass-backend/pull/32) builds on the pending internal-approval correction in PR #26; organisation channel handling is in dependent backend PR #33 on the type-first onboarding workflow.
+
+- `POST /api/v1/auth/register` does not accept a client-selected application channel. The backend derives the source from the validated browser `Origin`.
+- App-origin individual registration grants only the `assetpass_app` entitlement.
+- Marketplace-origin individual registration requires separate Marketplace terms acceptance and explicit Marketplace participation acknowledgement, then grants only the `marketplace` entitlement.
+- Marketplace consent is stored as distinct `user_consents` records for Marketplace terms and Marketplace participation, with version and source.
+- Both channels create the same central identity. New accounts remain pending internal Platform Administration review; email verification is optional and is not marked complete unless performed.
+- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The organisation application does not create a personal user account.
+
+Configure `MARKETPLACE_ORIGIN` to the exact Marketplace browser origin when `TRUSTED_ORIGINS` contains multiple non-App origins. The value must also be included in `TRUSTED_ORIGINS`; production requires HTTPS. The backend rejects ambiguous origin mappings. No production environment value is changed by these PRs.
+
+### Application entitlements and Marketplace representation API — Phase 1 in development
+
+Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backend/pull/25). These routes are not part of the shared integration branch or a production deployment until the PR is reviewed and merged.
+
+- `GET /api/v1/auth/application-entitlements` — return separate App and individual Marketplace entitlement states.
+- `POST /api/v1/auth/application-entitlements/marketplace/opt-in` — grant individual Marketplace participation after an explicit acknowledgement.
+- `POST /api/v1/auth/application-entitlements/marketplace/revoke` — revoke only individual Marketplace participation; central identity and App access remain unchanged.
+- `GET /api/v1/organizations/:organizationId/application-entitlements` — read the organisation's App and Marketplace entitlement state with the dedicated organisation permission.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/opt-in` and `/revoke` — activate or revoke organisation Marketplace participation. Revocation also revokes current organisation representative grants.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives` and `/representatives/:grantId/revoke` — grant/revoke effective-dated representation for an active member under the dedicated permission.
+
+The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
+
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+
+Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
+
+### Organisation Marketplace participation and representation API
+
+The organisation Marketplace participation foundation uses the dedicated `organization.marketplace.manage` permission, assigned to active Organisation Owner and Organisation Administrator roles.
+
+- `GET /api/v1/organizations/:organizationId/marketplace/participation` — returns current organisation Marketplace entitlement, representative grant history, current server-evaluated representative eligibility and shared consent history.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/opt-in` — requires `acknowledgementAccepted: true` and the current `consentVersion`; the backend derives the originating application from the validated browser Origin.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/revoke` — requires a reason; revokes the organisation Marketplace entitlement and all active representative grants without changing App access or organisation membership.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives` — grants an approved, active organisation member effective-dated representation with an authority basis/reference and optional expiry.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives/:grantId/revoke` — revokes a representation grant with a reason.
+
+The draft backend PR #31 adds the append-only `organization_marketplace_consents` table. Each consent event records the actor, organisation, entitlement, trusted-origin-derived application, exact authorising membership/role, versioned notice snapshot, action and timestamp; opt-out events also record the reason. A composite foreign key binds the authorising membership to the actor and organisation. Consent events and entitlement changes are transactional. The database rejects UPDATE/DELETE of consent history.
+
+Representative grants do not confer seller, listing, ownership, disposal, transaction-signing or custody authority. Each consequential asset/Marketplace action must perform its own authorization check. App and Marketplace read the same server-side consent history but retain separate host-only sessions; no cross-origin token transfer is involved.
+
+### Membership lifecycle and role history API
+
+The DBR-06 implementation adds:
+
+- `GET /api/v1/organizations/:organizationId/members/:membershipId/history` — requires the caller to hold `organization.members.read` within the requested active organization. It returns the stable membership anchor, first `joined_at`, ordered append-only lifecycle events and retained role-assignment history.
+- Membership events record creation, invitation, acceptance, activation, suspension, reactivation, rejection, removal, re-invitation and rejoin. The database enforces append-only event history and monotonic event ordering.
+- Role assignment rows are never deleted or reactivated. Revocation records actor, timestamp and reason; a partial unique index permits only one active membership/role assignment. A database trigger blocks deletion, assignment identity rewrites and repeated revocation.
+- Rejoining a removed member preserves the original membership ID and first `joined_at`, but requires fresh explicit role grants. Suspended memberships retain their grants while authorization remains blocked by membership status.
+- Organization and asset permission checks require an active membership, active role, unrevoked assignment, organization-scoped permission and a system role or role owned by the requested organization.
+
+Migration `1795100000000-CreateOrganizationMembershipHistory` is merged to `development/architecture-alignment` and passed isolated CI apply/rollback/reapply plus SQL trigger-behavior tests. The migration preserves existing membership and role-assignment IDs, records only a migration-time baseline, and closes legacy grants only for memberships already removed/rejected. Its rollback guard prevents discarding real membership events or role revocations. It has not been applied to production.
+
+## Validation
+
+```bash
+npm run build
+npm test -- --runInBand
+npm run test:e2e
+```
+
+The GitHub Actions workflow validates the backend build, unit tests, HTTP end-to-end suite, and all TypeORM migrations against disposable PostgreSQL 16 services. The migration-validation job applies the full sequence, tests the membership event/role-assignment database guards, rolls back the five latest additive foundations in reverse order, reapplies them and verifies the final migration state. Phase 1 DBR-06 integration validation: 26 unit-test suites / 179 tests passed, 3 HTTP E2E suites / 35 tests passed, build passed, migration apply/rollback/reapply and SQL guard checks passed. [Successful backend CI run #445](https://github.com/hlestakovjames/assetpass-backend/actions/runs/46096402182). Run lint separately when changing code; review the current lint script before using it because it applies automatic fixes.
 
 ## Platform role hierarchy and migration
 
@@ -124,7 +330,7 @@ See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for t
 
 1. Complete CI and review of the Individual Workspace lifecycle and session-scoped context selection.
 2. Complete CI and review of the account-free organisation application, representative verification, platform review and post-approval claim-code flow.
-3. Add private evidence upload/review, session recovery and multiple-representative authority; the current onboarding session is read-only.
+3. Complete current-head CI, PostgreSQL migration apply/rollback/reapply checks, and cross-application authentication/security validation for the Phase 1 shared App and Marketplace browser-authentication integration. Do not promote the password-recovery migration or deploy until those checks pass; then continue with private evidence upload/review and multiple-representative authority.
 4. Review and apply the Global Administrator role migration only after the full PR chain is merged and the production migration plan is explicitly approved.
 5. Platform-managed asset taxonomy and expanded lifecycle APIs.
 6. Marketplace domain, public discovery and transaction boundaries.
@@ -150,3 +356,35 @@ Organisation registration is now a separate lifecycle; `POST /api/v1/auth/regist
 Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`. Apply after migrations `1794500000000` and `1794600000000`.
 
 Email verification proves mailbox control only; it is not legal due diligence or proof of authority. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain outstanding. The current temporary session is read-only; no arbitrary object references are accepted as evidence.
+
+
+### Application entitlements and Marketplace representation API — Phase 1 in development
+
+Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backend/pull/25). These routes are not part of the shared integration branch or a production deployment until the PR is reviewed and merged.
+
+- `GET /api/v1/auth/application-entitlements` — return separate App and individual Marketplace entitlement states.
+- `POST /api/v1/auth/application-entitlements/marketplace/opt-in` — grant individual Marketplace participation after an explicit acknowledgement.
+- `POST /api/v1/auth/application-entitlements/marketplace/revoke` — revoke only individual Marketplace participation; central identity and App access remain unchanged.
+- `GET /api/v1/organizations/:organizationId/application-entitlements` — read the organisation's App and Marketplace entitlement state with the dedicated organisation permission.
+- `POST /api/v1/organizations/:organizationId/application-entitlements/marketplace/opt-in` and `/revoke` — activate or revoke organisation Marketplace participation. Revocation also revokes current organisation representative grants.
+- `POST /api/v1/organizations/:organizationId/marketplace/representatives` and `/representatives/:grantId/revoke` — grant/revoke effective-dated representation for an active member under the dedicated permission.
+
+The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
+
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+
+Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
+
+### Relational location references — Phase 1 implementation branch
+
+Migration `1795500000000-CreateGeographicReferenceData` introduces `countries`, `administrative_regions` and `cities`. User profiles, organizations and organization-first onboarding applications retain their legacy `county`/`city` display values while gaining `region_id` and `city_id` foreign keys. Composite constraints prevent a selected city from belonging to a different country or selected region.
+
+The migration backfills country, region and city references from existing profile, organization and onboarding data before adding foreign keys. It seeds Kenya's 47 counties as curated/verified regions, plus the 47 official county-government physical locations (city/urban-area entries) from the Third Schedule of the County Governments Act, marked verified. Other country/region/city selections are created on demand as unverified reference rows (`source=registration_input`); this preserves international registration without treating a user-entered location as verified administrative data. Existing registration selectors remain the source of user-facing country/region/city suggestions in this slice; their provider and legal/data provenance remain part of the Phase 1 legal/privacy review.
+
+The read-only reference endpoints are:
+- `GET /api/v1/locations/countries`
+- `GET /api/v1/locations/countries/:countryCode/regions`
+- `GET /api/v1/locations/regions/:regionId/cities`
+- `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
+
+Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.

@@ -1,9 +1,11 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { Organization, OrganizationStatus } from '../organizations/entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
+import { OrganizationMembershipDepartment } from '../organizations/entities/organization-membership-department.entity';
+import { OrganizationDepartment, OrganizationDepartmentStatus } from '../organizations/entities/organization-department.entity';
 import { AssetParty, AssetPartyType } from './entities/asset-party.entity';
 import { AssetRegistrationApplication, AssetRegistrationStatus } from './entities/asset-registration-application.entity';
 import { AssetRegistrationEvidence, EvidenceVerificationStatus } from './entities/asset-registration-evidence.entity';
@@ -24,11 +26,25 @@ export type CreateAssetRegistrationInput = {
   currencyCode?: string;
   ownershipBasis: string;
   evidence: EvidenceInput[];
+  departmentId?: string;
 };
 
 export type ReviewAssetRegistrationInput = { decision: 'approve' | 'reject'; reason: string };
 
-type ValidatedAssetRegistration = { name: string; condition: string; ownershipBasis: string; evidence: EvidenceInput[]; description: string | null; serialNumber: string | null; manufacturer: string | null; model: string | null; acquisitionDate: string | null; acquisitionCost: string | null; currencyCode: string | null };
+export type UpdateOrganizationAssetInput = {
+  name?: string;
+  description?: string | null;
+  assetTag?: string | null;
+  serialNumber?: string | null;
+  manufacturer?: string | null;
+  model?: string | null;
+  condition?: string;
+  acquisitionDate?: string | null;
+  acquisitionCost?: number | null;
+  currencyCode?: string | null;
+};
+
+type ValidatedAssetRegistration = { name: string; condition: string; ownershipBasis: string; evidence: EvidenceInput[]; description: string | null; serialNumber: string | null; manufacturer: string | null; model: string | null; acquisitionDate: string | null; acquisitionCost: string | null; currencyCode: string | null; departmentId: string | null };
 
 const OWNERSHIP_BASES = ['purchase', 'gift', 'inheritance', 'self_created', 'other'];
 const CONDITIONS = ['new', 'excellent', 'good', 'fair', 'poor', 'unknown'];
@@ -79,12 +95,17 @@ export class AssetsService {
       acquisitionDate: date || null,
       acquisitionCost: cost === undefined ? null : cost.toFixed(2),
       currencyCode: currency || null,
+      departmentId: input.departmentId == null || input.departmentId === '' ? null
+        : typeof input.departmentId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.departmentId.trim())
+          ? input.departmentId.trim()
+          : (() => { throw new BadRequestException('Choose a valid organization department.'); })(),
     };
   }
 
   async createIndividualRegistration(userId: string, input: CreateAssetRegistrationInput) {
     const data = this.validateInput(input);
     return this.dataSource.transaction(async (manager) => {
+      if (data.departmentId) throw new BadRequestException('Individual asset registrations cannot be assigned to an organization department.');
       const partyRepo = manager.getRepository(AssetParty);
       let party = await partyRepo.findOneBy({ userId });
       if (!party) party = await partyRepo.save(partyRepo.create({ partyType: AssetPartyType.INDIVIDUAL, userId, organizationId: null, isAssetpassPlatformParty: false }));
@@ -98,6 +119,12 @@ export class AssetsService {
       const organization = await manager.getRepository(Organization).findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
       if (!organization) throw new NotFoundException('An active organization is required to register organization assets.');
       await this.assertOrganizationPermission(manager, userId, organizationId, 'organization.assets.manage');
+      if (data.departmentId) {
+        const department = await manager.getRepository(OrganizationDepartment).findOneBy({
+          id: data.departmentId, organizationId, status: OrganizationDepartmentStatus.ACTIVE,
+        });
+        if (!department) throw new BadRequestException('The selected department must be active in this organization.');
+      }
       const partyRepo = manager.getRepository(AssetParty);
       let party = await partyRepo.findOneBy({ organizationId });
       if (!party) party = await partyRepo.save(partyRepo.create({ partyType: AssetPartyType.ORGANIZATION, userId: null, organizationId, isAssetpassPlatformParty: false }));
@@ -113,6 +140,7 @@ export class AssetsService {
       applicantUserId: userId,
       registrationContextPartyId: party.id,
       proposedOwnerPartyId: party.id,
+      departmentId: organizationId ? data.departmentId : null,
       status: AssetRegistrationStatus.UNDER_REVIEW,
       assetName: data.name,
       description: data.description,
@@ -154,10 +182,39 @@ export class AssetsService {
     await this.assertOrganizationPermission(this.dataSource.manager, userId, organizationId, 'organization.assets.review');
     const party = await this.dataSource.getRepository(AssetParty).findOneBy({ organizationId });
     if (!party) return [];
+    const departmentScope = await this.getDepartmentScope(this.dataSource.manager, userId, organizationId);
     const applications = await this.dataSource.getRepository(AssetRegistrationApplication).find({
-      where: { registrationContextPartyId: party.id }, order: { createdAt: 'DESC' },
+      where: departmentScope === null
+        ? { registrationContextPartyId: party.id }
+        : { registrationContextPartyId: party.id, departmentId: In(departmentScope) },
+      order: { createdAt: 'DESC' },
     });
     return applications.map((item) => this.toApplicationSummary(item));
+  }
+
+  async listOrganizationAssets(userId: string, organizationId: string) {
+    await this.assertOrganizationPermission(this.dataSource.manager, userId, organizationId, 'organization.assets.read');
+    const departmentScope = await this.getDepartmentScope(this.dataSource.manager, userId, organizationId);
+    if (departmentScope !== null && departmentScope.length === 0) return [];
+
+    const assets = await this.dataSource.getRepository(Asset).find({
+      where: departmentScope === null
+        ? { organizationId }
+        : { organizationId, departmentId: In(departmentScope) },
+      order: { createdAt: 'DESC' },
+    });
+    return assets.map((asset) => this.toAssetSummary(asset));
+  }
+
+  async getOrganizationAsset(userId: string, organizationId: string, assetId: string) {
+    await this.assertOrganizationPermission(this.dataSource.manager, userId, organizationId, 'organization.assets.read');
+    const departmentScope = await this.getDepartmentScope(this.dataSource.manager, userId, organizationId);
+    const asset = await this.dataSource.getRepository(Asset).findOneBy({ id: assetId, organizationId });
+    if (!asset) throw new NotFoundException('Asset not found in this organization.');
+    if (departmentScope !== null && (!asset.departmentId || !departmentScope.includes(asset.departmentId))) {
+      throw new NotFoundException('Asset not found in this organization.');
+    }
+    return this.toAssetSummary(asset);
   }
 
   async listIndividualRegistrations() {
@@ -182,12 +239,18 @@ export class AssetsService {
     }
     return this.dataSource.transaction(async (manager) => {
       if (organizationId) await this.assertOrganizationPermission(manager, actorUserId, organizationId, 'organization.assets.review');
+      const departmentScope = organizationId
+        ? await this.getDepartmentScope(manager, actorUserId, organizationId)
+        : null;
       const appRepo = manager.getRepository(AssetRegistrationApplication);
       const application = await appRepo.findOne({ where: { id: applicationId }, lock: { mode: 'pessimistic_write' } });
       if (!application) throw new NotFoundException('Asset registration application not found.');
       const party = await manager.getRepository(AssetParty).findOneBy({ id: application.registrationContextPartyId });
       if (!party || (organizationId && party.organizationId !== organizationId) || (!organizationId && party.partyType !== AssetPartyType.INDIVIDUAL)) {
         throw new NotFoundException('Asset registration application not found in this review queue.');
+      }
+      if (organizationId && departmentScope !== null && (!application.departmentId || !departmentScope.includes(application.departmentId))) {
+        throw new NotFoundException('Asset registration application not found in an assigned department review scope.');
       }
       if (application.status !== AssetRegistrationStatus.UNDER_REVIEW && application.status !== AssetRegistrationStatus.SUBMITTED) {
         throw new ConflictException('This registration application has already received a decision.');
@@ -218,6 +281,7 @@ export class AssetsService {
       const asset = await manager.getRepository(Asset).save(manager.getRepository(Asset).create({
         assetpassId,
         organizationId: party.partyType === AssetPartyType.ORGANIZATION ? party.organizationId : null,
+        departmentId: application.departmentId,
         assetTag: null,
         name: application.assetName,
         description: application.description,
@@ -258,6 +322,100 @@ export class AssetsService {
     });
   }
 
+  async updateOrganizationAsset(userId: string, organizationId: string, assetId: string, input: UpdateOrganizationAssetInput) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BadRequestException('Asset updates are required.');
+    const allowed = new Set(['name', 'description', 'assetTag', 'serialNumber', 'manufacturer', 'model', 'condition', 'acquisitionDate', 'acquisitionCost', 'currencyCode']);
+    const keys = Object.keys(input);
+    if (!keys.length || keys.some((key) => !allowed.has(key))) throw new BadRequestException('Provide supported asset details only; ownership and lifecycle fields are protected.');
+
+    const changes: Record<string, unknown> = {};
+    if (Object.prototype.hasOwnProperty.call(input, 'name')) {
+      if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 200) throw new BadRequestException('Enter an asset name of at most 200 characters.');
+      changes.name = input.name.trim();
+    }
+    const textFields: Array<[keyof UpdateOrganizationAssetInput, string, number]> = [
+      ['description', 'description', 10000], ['assetTag', 'assetTag', 100],
+      ['serialNumber', 'serialNumber', 200], ['manufacturer', 'manufacturer', 150], ['model', 'model', 150],
+    ];
+    for (const [field, column, max] of textFields) {
+      if (Object.prototype.hasOwnProperty.call(input, field)) {
+        const value = input[field];
+        if (value !== null && typeof value !== 'string') throw new BadRequestException(`Asset ${column} must be text or null.`);
+        const normalized = typeof value === 'string' ? value.trim() : null;
+        if (normalized && normalized.length > max) throw new BadRequestException(`Asset ${column} exceeds its maximum length.`);
+        changes[column] = normalized || null;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'condition')) {
+      if (typeof input.condition !== 'string' || !CONDITIONS.includes(input.condition.trim().toLowerCase())) throw new BadRequestException('Choose a valid asset condition.');
+      changes.conditionLabel = input.condition.trim().toLowerCase();
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'acquisitionDate')) {
+      const value = input.acquisitionDate;
+      if (value !== null && (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value)) {
+        throw new BadRequestException('Enter the acquisition date in YYYY-MM-DD format or null.');
+      }
+      changes.acquisitionDate = value;
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'acquisitionCost')) {
+      const value = input.acquisitionCost;
+      if (value !== null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 999999999999.99)) throw new BadRequestException('Enter a valid non-negative acquisition cost or null.');
+      changes.acquisitionCost = value === null ? null : value.toFixed(2);
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'currencyCode')) {
+      const value = input.currencyCode;
+      const normalized = typeof value === 'string' ? value.trim().toUpperCase() : value;
+      if (normalized !== null && (typeof normalized !== 'string' || !/^[A-Z]{3}$/.test(normalized))) throw new BadRequestException('Enter a valid three-letter currency code or null.');
+      changes.currencyCode = normalized;
+    }
+
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertOrganizationPermission(manager, userId, organizationId, 'organization.assets.manage');
+      const departmentScope = await this.getDepartmentScope(manager, userId, organizationId);
+      const repository = manager.getRepository(Asset);
+      const asset = await repository.findOne({ where: { id: assetId, organizationId }, lock: { mode: 'pessimistic_write' } });
+      if (!asset || (departmentScope !== null && (!asset.departmentId || !departmentScope.includes(asset.departmentId)))) {
+        throw new NotFoundException('Asset not found in this organization.');
+      }
+      if (asset.status === AssetStatus.DISPOSED || asset.deactivatedAt) throw new ConflictException('Disposed or deactivated assets cannot be edited.');
+      const before = Object.fromEntries(Object.keys(changes).map((key) => [key, key === 'condition' ? asset.conditionLabel : (asset as unknown as Record<string, unknown>)[key]]));
+      Object.assign(asset, changes);
+      const saved = await repository.save(asset);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: userId, action: 'asset.organization.details.updated', entityType: 'asset',
+        entityId: asset.id, outcome: 'success', reason: 'Organization asset details updated.',
+        metadata: { organizationId, departmentId: asset.departmentId, before, after: changes },
+      });
+      return this.toAssetSummary(saved);
+    });
+  }
+
+  private async getDepartmentScope(manager: EntityManager, userId: string, organizationId: string): Promise<string[] | null> {
+    const membership = await manager.getRepository(OrganizationMembership).findOneBy({
+      organizationId, userId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    if (!membership) throw new ForbiddenException('An active organization membership is required.');
+
+    const assetManager = await manager.query(`
+      SELECT 1
+      FROM organization_membership_roles assignment
+      JOIN organization_roles role
+        ON role.id = assignment.role_id
+       AND role.is_active = true
+       AND role.key = 'asset_manager'
+       AND (role.organization_id IS NULL OR role.organization_id = $2)
+      WHERE assignment.membership_id = $1
+        AND assignment.revoked_at IS NULL
+      LIMIT 1
+    `, [membership.id, organizationId]);
+    if (assetManager.length) return null;
+
+    const assignments = await manager.getRepository(OrganizationMembershipDepartment).find({
+      where: { organizationId, membershipId: membership.id, revokedAt: IsNull() },
+    });
+    return assignments.map((assignment) => assignment.departmentId);
+  }
+
   private async assertOrganizationPermission(manager: EntityManager, userId: string, organizationId: string, permissionKey: string) {
     const membership = await manager.getRepository(OrganizationMembership).findOneBy({
       organizationId, userId, status: OrganizationMembershipStatus.ACTIVE,
@@ -266,13 +424,43 @@ export class AssetsService {
     const rows = await manager.query(`
       SELECT 1
       FROM organization_membership_roles mr
-      JOIN organization_roles r ON r.id = mr.role_id AND r.is_active = true
+      JOIN organization_roles r
+        ON r.id = mr.role_id
+       AND r.is_active = true
+       AND (r.organization_id IS NULL OR r.organization_id = $2)
       JOIN organization_role_permissions rp ON rp.role_id = r.id
-      JOIN permissions p ON p.id = rp.permission_id
-      WHERE mr.membership_id = $1 AND p.key = $2
+      JOIN permissions p
+        ON p.id = rp.permission_id
+       AND p.scope = 'organization'
+      WHERE mr.membership_id = $1
+        AND mr.revoked_at IS NULL
+        AND p.key = $3
       LIMIT 1
-    `, [membership.id, permissionKey]);
+    `, [membership.id, organizationId, permissionKey]);
     if (!rows.length) throw new ForbiddenException('You do not have permission to perform this asset operation.');
+  }
+
+  private toAssetSummary(asset: Asset) {
+    return {
+      id: asset.id,
+      assetpassId: asset.assetpassId,
+      organizationId: asset.organizationId,
+      departmentId: asset.departmentId,
+      assetTag: asset.assetTag,
+      name: asset.name,
+      description: asset.description,
+      serialNumber: asset.serialNumber,
+      manufacturer: asset.manufacturer,
+      model: asset.model,
+      acquisitionDate: asset.acquisitionDate,
+      acquisitionCost: asset.acquisitionCost,
+      currencyCode: asset.currencyCode,
+      status: asset.status,
+      condition: asset.conditionLabel,
+      registeredByUserId: asset.registeredByUserId,
+      createdAt: asset.createdAt,
+      updatedAt: asset.updatedAt,
+    };
   }
 
   private toApplicationSummary(item: AssetRegistrationApplication) {
@@ -281,7 +469,7 @@ export class AssetsService {
       name: item.assetName, description: item.description, serialNumber: item.serialNumber,
       manufacturer: item.manufacturer, model: item.model, condition: item.conditionLabel,
       ownershipBasis: item.ownershipBasis, submittedAt: item.submittedAt, reviewedAt: item.reviewedAt,
-      decisionReason: item.decisionReason, assetId: item.approvedAssetId,
+      decisionReason: item.decisionReason, assetId: item.approvedAssetId, departmentId: item.departmentId,
     };
   }
 }

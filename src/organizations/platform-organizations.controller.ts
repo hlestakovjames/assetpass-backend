@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
+import { PlatformSensitiveAccessService, PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID } from '../access-control/platform-sensitive-access.service';
 import { RequirePlatformPermission } from '../access-control/platform-permission.decorator';
 import { PlatformPermissionGuard } from '../access-control/platform-permission.guard';
 import { OrganizationStatus } from './entities/organization.entity';
@@ -16,11 +18,24 @@ export class PlatformOrganizationsController {
   constructor(
     private readonly service: OrganizationsService,
     private readonly onboarding: OrganizationOnboardingService,
+    private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
   @Get() @RequirePlatformPermission('platform.organizations.read')
-  list(@Query('status') status?: OrganizationStatus) { return this.service.list(status); }
+  async list(@Req() request: AuthenticatedRequest, @Query('status') status?: OrganizationStatus) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_organization_directory', PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID, null,
+    );
+    return this.service.list(status);
+  }
   @Patch(':id/status') @RequirePlatformPermission('platform.organizations.review')
-  review(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Body() body: { status: OrganizationStatus; note?: string }) {
+  @UseGuards(CookieCsrfGuard)
+  async review(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Body() body: { status: OrganizationStatus; note?: string }) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_organization_directory', PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID, null,
+    );
+    if (body.status === OrganizationStatus.ACTIVE) {
+      await this.onboarding.assertRequiredEvidenceAccepted(id);
+    }
     return this.service.review(id, request.user.id, body.status, body.note).then(async (organization) => {
       if (organization.status === OrganizationStatus.ACTIVE) {
         const claimInvitation = await this.onboarding.issueClaimInvitation(id, request.user.id);
@@ -28,5 +43,48 @@ export class PlatformOrganizationsController {
       }
       return organization;
     });
+  }
+
+  @Get(':organizationId/evidence')
+  @RequirePlatformPermission('platform.organizations.review')
+  async listEvidence(
+    @Param('organizationId') organizationId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    await this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId);
+    return this.onboarding.listOrganizationEvidence(organizationId);
+  }
+  @Get(':organizationId/evidence/:evidenceId/download-url')
+  @RequirePlatformPermission('platform.organizations.review')
+  async downloadEvidence(
+    @Param('organizationId') organizationId: string,
+    @Param('evidenceId') evidenceId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    const grant = await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'organization_evidence', organizationId, organizationId,
+    );
+    const remainingSeconds = grant.expiresAt
+      ? Math.floor((new Date(grant.expiresAt).getTime() - Date.now()) / 1000)
+      : 0;
+    if (remainingSeconds < 1) {
+      throw new ForbiddenException('The sensitive evidence access grant has expired.');
+    }
+    return this.onboarding.createEvidenceDownloadUrl(
+      organizationId, evidenceId, request.user.id, Math.min(300, remainingSeconds),
+    );
+  }
+
+  @Patch(':organizationId/evidence/:evidenceId/review')
+  @UseGuards(CookieCsrfGuard)
+  @RequirePlatformPermission('platform.organizations.review')
+  reviewEvidence(
+    @Param('organizationId') organizationId: string,
+    @Param('evidenceId') evidenceId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { decision: 'accepted' | 'rejected'; note?: string },
+  ) {
+    return this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId)
+      .then(() => this.onboarding.reviewEvidence(organizationId, evidenceId, request.user.id, body.decision, body.note));
   }
 }

@@ -81,6 +81,13 @@ export function validateEnvironment(config: Environment): Environment {
   const nodeEnv = String(config.NODE_ENV ?? 'development');
 
   const port = parseInteger(config.PORT, 3001, 'PORT', 1, 65535);
+  const trustProxyHops = parseInteger(
+    config.TRUST_PROXY_HOPS,
+    0,
+    'TRUST_PROXY_HOPS',
+    0,
+    5,
+  );
 
   const databaseUrl = String(config.DATABASE_URL ?? '').trim();
 
@@ -100,6 +107,32 @@ export function validateEnvironment(config: Environment): Environment {
     throw new Error(
       'DATABASE_URL must use the postgres or postgresql protocol.',
     );
+  }
+
+  const successionDatabaseUrl = String(
+    config.SUCCESSION_DATABASE_URL ?? (nodeEnv === 'production' ? '' : databaseUrl),
+  ).trim();
+  if (!successionDatabaseUrl) {
+    throw new Error('SUCCESSION_DATABASE_URL is required in production.');
+  }
+  let parsedSuccessionDatabaseUrl: URL;
+  try {
+    parsedSuccessionDatabaseUrl = new URL(successionDatabaseUrl);
+  } catch {
+    throw new Error('SUCCESSION_DATABASE_URL must be a valid PostgreSQL connection URL.');
+  }
+  if (!['postgres:', 'postgresql:'].includes(parsedSuccessionDatabaseUrl.protocol)) {
+    throw new Error('SUCCESSION_DATABASE_URL must use the postgres or postgresql protocol.');
+  }
+
+  if (nodeEnv === 'production' && parsedDatabaseUrl.username !== 'assetpass_runtime') {
+    throw new Error('Production DATABASE_URL must use the restricted assetpass_runtime role.');
+  }
+  if (
+    nodeEnv === 'production' &&
+    parsedSuccessionDatabaseUrl.username !== 'assetpass_succession_executor'
+  ) {
+    throw new Error('Production SUCCESSION_DATABASE_URL must use assetpass_succession_executor.');
   }
 
   const dbSsl = parseBoolean(config.DB_SSL, false);
@@ -158,6 +191,31 @@ export function validateEnvironment(config: Environment): Environment {
     nodeEnv === 'production',
   );
 
+  const marketplaceOrigin = String(config.MARKETPLACE_ORIGIN ?? '').trim();
+  if (marketplaceOrigin) {
+    let parsedMarketplaceOrigin: URL;
+    try {
+      parsedMarketplaceOrigin = new URL(marketplaceOrigin);
+    } catch {
+      throw new Error('MARKETPLACE_ORIGIN must be a valid URL.');
+    }
+    if (
+      !['http:', 'https:'].includes(parsedMarketplaceOrigin.protocol) ||
+      parsedMarketplaceOrigin.origin !== marketplaceOrigin ||
+      parsedMarketplaceOrigin.username ||
+      parsedMarketplaceOrigin.password ||
+      marketplaceOrigin === appOrigin
+    ) {
+      throw new Error('MARKETPLACE_ORIGIN must be a distinct origin without a path, query, or credentials.');
+    }
+    if (nodeEnv === 'production' && parsedMarketplaceOrigin.protocol !== 'https:') {
+      throw new Error('MARKETPLACE_ORIGIN must use HTTPS in production.');
+    }
+    if (!trustedOrigins.includes(marketplaceOrigin)) {
+      throw new Error('MARKETPLACE_ORIGIN must also be included in TRUSTED_ORIGINS.');
+    }
+  }
+
   const jwtAccessTtlSeconds = parseInteger(
     config.JWT_ACCESS_TTL_SECONDS,
     900,
@@ -178,7 +236,9 @@ export function validateEnvironment(config: Environment): Environment {
     ...config,
     NODE_ENV: nodeEnv,
     PORT: port,
+    TRUST_PROXY_HOPS: trustProxyHops,
     DATABASE_URL: databaseUrl,
+    SUCCESSION_DATABASE_URL: successionDatabaseUrl,
     DB_SSL: dbSsl,
     DB_SSL_REJECT_UNAUTHORIZED: dbSslRejectUnauthorized,
     JWT_ACCESS_SECRET: jwtAccessSecret,
@@ -186,7 +246,39 @@ export function validateEnvironment(config: Environment): Environment {
     JWT_ACCESS_AUDIENCE: jwtAccessAudience,
     APP_ORIGIN: appOrigin,
     TRUSTED_ORIGINS: trustedOrigins.join(','),
+    MARKETPLACE_ORIGIN: marketplaceOrigin || undefined,
     JWT_ACCESS_TTL_SECONDS: jwtAccessTtlSeconds,
     REFRESH_TOKEN_TTL_DAYS: refreshTokenTtlDays,
   };
+}
+
+/**
+ * TypeORM CLI and the one-time bootstrap command use a dedicated credential.
+ * The Nest application continues to use DATABASE_URL as its runtime principal.
+ */
+export function resolveMigrationDatabaseUrl(config: Environment): string {
+  const value = String(config.MIGRATION_DATABASE_URL ?? '').trim();
+  if (!value) {
+    throw new Error('MIGRATION_DATABASE_URL is required for migration and bootstrap commands.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('MIGRATION_DATABASE_URL must be a valid PostgreSQL connection URL.');
+  }
+
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
+    throw new Error('MIGRATION_DATABASE_URL must use the postgres or postgresql protocol.');
+  }
+
+  if (
+    String(config.NODE_ENV ?? 'development') === 'production' &&
+    parsed.username !== 'assetpass_migrator'
+  ) {
+    throw new Error('Production MIGRATION_DATABASE_URL must use assetpass_migrator.');
+  }
+
+  return value;
 }

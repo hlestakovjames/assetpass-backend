@@ -15,11 +15,13 @@ import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformRole } from '../platform-governance/entities/platform-role.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformPermission } from './platform-permission.decorator';
+import { PlatformSensitiveAccessService, PLATFORM_USER_DIRECTORY_RESOURCE_ID } from './platform-sensitive-access.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 
@@ -30,11 +32,15 @@ export class PlatformUsersController {
     @InjectRepository(User) private readonly users: Repository<User>,
     @InjectRepository(PlatformRole) private readonly platformRoles: Repository<PlatformRole>,
     private readonly dataSource: DataSource,
+    private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
 
   @Get()
   @RequirePlatformPermission('platform.users.read')
-  async list() {
+  async list(@Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const users = await this.users.find({
       select: {
         id: true,
@@ -63,12 +69,16 @@ export class PlatformUsersController {
   }
 
   @Patch(':userId/approval')
-  @RequirePlatformPermission('platform.users.review')
+  @UseGuards(CookieCsrfGuard)
+  @RequirePlatformPermission('platform.users.approve')
   async review(
     @Param('userId') userId: string,
     @Req() request: AuthenticatedRequest,
     @Body() body: { decision: 'approve' | 'reject'; note?: string },
   ) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     if (!body || !['approve', 'reject'].includes(body.decision)) {
       throw new BadRequestException('Choose whether to approve or reject this registration.');
     }

@@ -6,6 +6,7 @@ import { UserProfile } from '../identity/entities/user-profile.entity';
 import { UserConsent } from '../identity/entities/user-consent.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { EmailVerification } from './email-verification.entity';
+import { LocationsService } from '../locations/locations.service';
 
 jest.mock('argon2', () => ({ hash: jest.fn().mockResolvedValue('hashed-password') }));
 
@@ -27,22 +28,25 @@ describe('RegistrationService early-launch registration', () => {
       [EmailVerification, makeRepo()],
     ]);
     const manager = {
+      query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => repositories.get(entity)!),
     };
     const dataSource = {
       transaction: jest.fn(async (callback: (value: typeof manager) => unknown) => callback(manager)),
     };
     const email = { sendVerificationEmail: jest.fn().mockResolvedValue(undefined) };
+    const locations = { resolveSelection: jest.fn(async (_manager: unknown, input: { countryCode?: string; countryName?: string; county?: string; city?: string }) => ({ countryCode: input.countryCode ?? 'KE', countryName: input.countryName ?? 'Kenya', regionId: input.county ? 'region-1' : null, cityId: input.city ? 'city-1' : null, county: input.county ?? null, city: input.city ?? null })) };
     const service = new RegistrationService(
       repositories.get(User) as never,
       repositories.get(EmailVerification) as never,
       dataSource as never,
       email as never,
+      locations as unknown as LocationsService,
     );
     return { service, repositories, manager, dataSource, email };
   };
 
-  it('creates an active individual account and profile without sending verification email', async () => {
+  it('creates an account pending internal approval and leaves email unverified without sending verification email', async () => {
     const { service, repositories, email } = makeService();
     const userRepo = repositories.get(User)!;
     const profileRepo = repositories.get(UserProfile)!;
@@ -61,14 +65,16 @@ describe('RegistrationService early-launch registration', () => {
       countryCode: 'KE',
       termsAccepted: true,
       privacyNoticeAcknowledged: true,
-    });
+    }, 'assetpass_app');
 
     expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       fullName: 'New AssetPass User',
-      status: UserStatus.ACTIVE,
-      approvalStatus: UserApprovalStatus.APPROVED,
-      emailVerifiedAt: expect.any(Date),
+      status: UserStatus.INACTIVE,
+      approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+      emailVerifiedAt: null,
       approvalReviewedByUserId: null,
+      approvalReviewedAt: null,
+      approvalNote: null,
     }));
     expect(profileRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       firstName: 'New',
@@ -87,13 +93,14 @@ describe('RegistrationService early-launch registration', () => {
       outcome: 'success',
       metadata: expect.objectContaining({
         accountType: 'individual',
-        accountStatus: UserStatus.ACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
-        emailVerifiedInternally: true,
+        accountStatus: UserStatus.INACTIVE,
+        approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+        emailVerifiedInternally: false,
         emailVerificationEmailSent: false,
+        emailVerificationRequiredForLogin: false,
       }),
     }));
-    expect(result.message).toContain('you can sign in now');
+    expect(result.message).toContain('after internal review');
   });
 
 
@@ -108,7 +115,7 @@ describe('RegistrationService early-launch registration', () => {
       phoneNumber: '+254712345678',
       termsAccepted: true,
       privacyNoticeAcknowledged: false,
-    })).rejects.toThrow('You must accept the terms of service and acknowledge the privacy notice to create an account.');
+    }, 'assetpass_app')).rejects.toThrow('You must accept the terms of service and acknowledge the privacy notice to create an account.');
     expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
@@ -131,9 +138,79 @@ describe('RegistrationService early-launch registration', () => {
       position: 'Director',
       registrationRelationship: 'Director',
       authorityConfirmation: 'YES',
-    })).rejects.toThrow('Organisation applications must use the organisation-first onboarding process.');
+    }, 'assetpass_app')).rejects.toThrow('Organisation applications must use the organisation-first onboarding process.');
     expect(dataSource.transaction).not.toHaveBeenCalled();
     expect(repositories.get(Organization)!.save).not.toHaveBeenCalled();
+  });
+
+  it('grants only Marketplace access and records explicit Marketplace participation consent', async () => {
+    const { service, repositories, manager } = makeService();
+    const consentRepo = repositories.get(UserConsent)!;
+
+    const result = await service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      countryCode: 'KE',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
+      marketplaceParticipationAccepted: true,
+    }, 'marketplace');
+
+    expect(manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO user_application_entitlements'),
+      ['record-1', 'marketplace', 'marketplace_self_service_registration'],
+    );
+    expect(consentRepo.save).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ userId: 'record-1', consentType: 'terms_of_service', version: '2026-11-28', source: 'marketplace' }),
+      expect.objectContaining({ userId: 'record-1', consentType: 'privacy_notice', version: '2026-11-28', source: 'marketplace' }),
+      expect.objectContaining({
+        userId: 'record-1',
+        consentType: 'marketplace_participation',
+        version: '2026-11-28.v1',
+        source: 'marketplace',
+      }),
+    ]));
+    expect(result.message).toContain('after internal review');
+  });
+
+  it('does not create a Marketplace account without acceptance of Marketplace terms', async () => {
+    const { service, dataSource } = makeService();
+    await expect(service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: false,
+      marketplaceParticipationAccepted: true,
+    }, 'marketplace')).rejects.toThrow('Accept the Marketplace terms of service');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not create a Marketplace account without explicit Marketplace participation acceptance', async () => {
+    const { service, dataSource, manager } = makeService();
+    await expect(service.register({
+      accountType: 'individual',
+      firstName: 'Market',
+      lastName: 'Participant',
+      email: 'market.participant@example.com',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+      marketplaceTermsAccepted: true,
+      marketplaceParticipationAccepted: false,
+    }, 'marketplace')).rejects.toThrow('Confirm Marketplace participation');
+    expect(dataSource.transaction).not.toHaveBeenCalled();
+    expect(manager.query).not.toHaveBeenCalled();
   });
 
   it('retains optional verification for legacy unverified accounts', async () => {

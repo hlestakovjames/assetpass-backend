@@ -24,6 +24,14 @@ export class OrganizationOnboardingApplication {
   @Column({ name: 'verification_token_hash', type: 'varchar', length: 64 }) verificationTokenHash: string;
   @Column({ name: 'verification_expires_at', type: 'timestamptz' }) verificationExpiresAt: Date;
   @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true }) emailVerifiedAt: Date | null;
+  @Column({ name: 'country_code', type: 'varchar', length: 2, nullable: true }) countryCode: string | null;
+  @Column({ name: 'region_id', type: 'uuid', nullable: true }) regionId: string | null;
+  @Column({ name: 'city_id', type: 'uuid', nullable: true }) cityId: string | null;
+  @Column({ name: 'source_application', type: 'varchar', length: 40, default: 'assetpass_app' }) sourceApplication: 'assetpass_app' | 'marketplace';
+  @Column({ name: 'marketplace_terms_accepted_at', type: 'timestamptz', nullable: true }) marketplaceTermsAcceptedAt: Date | null;
+  @Column({ name: 'marketplace_terms_version', type: 'varchar', length: 40, nullable: true }) marketplaceTermsVersion: string | null;
+  @Column({ name: 'marketplace_participation_acknowledged_at', type: 'timestamptz', nullable: true }) marketplaceParticipationAcknowledgedAt: Date | null;
+  @Column({ name: 'marketplace_consent_version', type: 'varchar', length: 40, nullable: true }) marketplaceConsentVersion: string | null;
   @Column({ name: 'organization_id', type: 'uuid', nullable: true }) organizationId: string | null;
   @Column({ name: 'claimed_by_user_id', type: 'uuid', nullable: true }) claimedByUserId: string | null;
   @Column({ name: 'claimed_at', type: 'timestamptz', nullable: true }) claimedAt: Date | null;

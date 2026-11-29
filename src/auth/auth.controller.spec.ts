@@ -10,7 +10,10 @@ import { AccessTokenService } from './access-token.service';
 import { RefreshTokenService } from './refresh-token.service';
 import { AuthCookies } from './utils/auth-cookies';
 import { RegistrationService } from './registration.service';
+import { PasswordRecoveryService } from './password-recovery.service';
+import { ApplicationEntitlementsService } from './application-entitlements.service';
 import { IdentityResolutionService } from './identity-resolution.service';
+import { ProfileService } from './profile.service';
 import { UserStatus } from '../identity/entities/user.entity';
 
 describe('AuthController', () => {
@@ -32,6 +35,15 @@ describe('AuthController', () => {
   };
 
   let identityResolution: { resolve: jest.Mock };
+  let applicationEntitlements: { optInIndividualApp: jest.Mock; optInIndividualMarketplace: jest.Mock };
+  let registrationService: { register: jest.Mock };
+  let configService: { getOrThrow: jest.Mock; get: jest.Mock };
+  let profileService: { updateProfile: jest.Mock };
+  let passwordRecovery: {
+    requestPasswordReset: jest.Mock;
+    resetPassword: jest.Mock;
+    changePassword: jest.Mock;
+  };
 
   let authCookies: {
     refreshCookieName: string;
@@ -122,6 +134,15 @@ describe('AuthController', () => {
     };
 
     identityResolution = { resolve: jest.fn().mockResolvedValue(resolvedIdentity) };
+    applicationEntitlements = { optInIndividualApp: jest.fn().mockResolvedValue({ active: true }), optInIndividualMarketplace: jest.fn().mockResolvedValue({ active: true }) };
+    registrationService = { register: jest.fn().mockResolvedValue({ message: 'Registration received.' }) };
+    configService = { getOrThrow: jest.fn().mockReturnValue('https://app.example.test'), get: jest.fn((key: string) => key === 'MARKETPLACE_ORIGIN' ? 'https://market.example.test' : 'https://app.example.test,https://market.example.test') };
+    profileService = { updateProfile: jest.fn().mockResolvedValue({ firstName: 'Test' }) };
+    passwordRecovery = {
+      requestPasswordReset: jest.fn().mockResolvedValue({ message: 'If an account exists for that email address, password reset instructions will be sent shortly.' }),
+      resetPassword: jest.fn().mockResolvedValue(undefined),
+      changePassword: jest.fn().mockResolvedValue(undefined),
+    };
 
     authCookies = {
       refreshCookieName: 'assetpass_refresh',
@@ -149,10 +170,57 @@ describe('AuthController', () => {
       accessTokenService as unknown as AccessTokenService,
       refreshTokenService as unknown as RefreshTokenService,
       authCookies as unknown as AuthCookies,
-      {} as never,
-      {} as unknown as RegistrationService,
+      configService as never,
+      registrationService as unknown as RegistrationService,
+      passwordRecovery as unknown as PasswordRecoveryService,
+      applicationEntitlements as unknown as ApplicationEntitlementsService,
       identityResolution as unknown as IdentityResolutionService,
+      profileService as unknown as ProfileService,
     );
+  });
+
+  describe('App entitlement activation', () => {
+    it('forwards the authenticated user and profile completion payload to the entitlement service', async () => {
+      const body = {
+        profile: { firstName: 'Test', lastName: 'User', phoneNumber: '+254712345678', countryCode: 'KE', preferredContactMethod: 'email' },
+        termsAccepted: true,
+        privacyNoticeAcknowledged: true,
+      };
+      await expect(controller.optInAssetPassApp(makeRequest({ user: identity }), body)).resolves.toEqual({ active: true });
+      expect(applicationEntitlements.optInIndividualApp).toHaveBeenCalledWith(identity.id, body);
+    });
+  });
+  describe('registration channel attribution', () => {
+    it('derives Marketplace registration from the trusted request Origin', () => {
+      const body = { accountType: 'individual', firstName: 'Market', lastName: 'Participant', email: 'market@example.test', password: 'a-secure-password-123', termsAccepted: true, privacyNoticeAcknowledged: true, marketplaceTermsAccepted: true, marketplaceParticipationAccepted: true };
+      controller.register(body as never, makeRequest({ headers: { origin: 'https://market.example.test' } }));
+      expect(registrationService.register).toHaveBeenCalledWith(body, 'marketplace');
+    });
+    it('derives App registration from the configured App origin', () => {
+      const body = { accountType: 'individual' };
+      controller.register(body as never, makeRequest({ headers: { origin: 'https://app.example.test' } }));
+      expect(registrationService.register).toHaveBeenCalledWith(body, 'assetpass_app');
+    });
+  });
+  describe('individual Marketplace opt-in attribution', () => {
+    it('derives the originating application and forwards both consent decisions', () => {
+      const request = makeRequest({ headers: { origin: 'https://market.example.test' }, user: identity });
+      const body = { acknowledgementAccepted: true, marketplaceTermsAccepted: true };
+      controller.optInMarketplace(request, body);
+      expect(applicationEntitlements.optInIndividualMarketplace).toHaveBeenCalledWith(identity.id, true, true, 'marketplace');
+    });
+  });
+
+  describe('profile management', () => {
+    it('updates only the authenticated user profile and forwards request metadata', async () => {
+      const body = { firstName: 'Updated', preferredContactMethod: 'phone' };
+      const request = makeRequest({ user: identity, ip: '192.0.2.10' });
+      await expect(controller.updateProfile(request, body)).resolves.toEqual({ firstName: 'Test' });
+      expect(profileService.updateProfile).toHaveBeenCalledWith(identity.id, body, {
+        sourceIp: '192.0.2.10',
+        userAgent: 'AssetPass test client',
+      });
+    });
   });
 
   describe('csrf bootstrap', () => {
@@ -240,6 +308,7 @@ describe('AuthController', () => {
         {
           sourceIp: '127.0.0.1',
           userAgent: 'AssetPass test client',
+          clientOrigin: null,
         },
       );
 
@@ -340,6 +409,7 @@ describe('AuthController', () => {
         {
           sourceIp: '127.0.0.1',
           userAgent: 'AssetPass test client',
+          clientOrigin: null,
         },
       );
 
@@ -464,6 +534,57 @@ describe('AuthController', () => {
       );
 
       expect(result).not.toHaveProperty('passwordHash');
+    });
+  });
+
+  describe('password recovery', () => {
+    it('returns the same generic request response and passes request metadata', async () => {
+      const request = makeRequest();
+      const result = await controller.requestPasswordReset(
+        { email: 'person@example.com' },
+        request,
+      );
+
+      expect(passwordRecovery.requestPasswordReset).toHaveBeenCalledWith(
+        'person@example.com',
+        { sourceIp: '127.0.0.1', userAgent: 'AssetPass test client', clientOrigin: null },
+      );
+      expect(result).toEqual({
+        message: 'If an account exists for that email address, password reset instructions will be sent shortly.',
+      });
+    });
+
+    it('consumes a reset token and clears any browser session cookies', async () => {
+      await controller.confirmPasswordReset(
+        { token: 'a'.repeat(43), newPassword: 'a-strong-new-password-123' },
+        makeRequest(),
+        response as unknown as Response,
+      );
+
+      expect(passwordRecovery.resetPassword).toHaveBeenCalledWith(
+        'a'.repeat(43),
+        'a-strong-new-password-123',
+        { sourceIp: '127.0.0.1', userAgent: 'AssetPass test client', clientOrigin: null },
+      );
+      expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(response);
+      expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    });
+
+    it('changes a signed-in password and clears all browser session cookies', async () => {
+      await controller.changePassword(
+        { currentPassword: 'current-password', newPassword: 'a-strong-new-password-123' },
+        makeRequest({ user: identity }),
+        response as unknown as Response,
+      );
+
+      expect(passwordRecovery.changePassword).toHaveBeenCalledWith(
+        identity.id,
+        'current-password',
+        'a-strong-new-password-123',
+        { sourceIp: '127.0.0.1', userAgent: 'AssetPass test client', clientOrigin: null },
+      );
+      expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(response);
+      expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
     });
   });
 });

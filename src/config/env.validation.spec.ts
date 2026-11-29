@@ -1,4 +1,4 @@
-import { validateEnvironment } from './env.validation';
+import { resolveMigrationDatabaseUrl, validateEnvironment } from './env.validation';
 
 describe('validateEnvironment trusted origins', () => {
   const baseEnvironment = {
@@ -7,6 +7,31 @@ describe('validateEnvironment trusted origins', () => {
     JWT_ACCESS_SECRET: 'a'.repeat(64),
     APP_ORIGIN: 'http://localhost:3000',
   };
+
+
+  it('defaults trusted proxy hops to zero', () => {
+    const result = validateEnvironment(baseEnvironment);
+
+    expect(result.TRUST_PROXY_HOPS).toBe(0);
+  });
+
+  it('accepts an explicitly configured trusted proxy hop count', () => {
+    const result = validateEnvironment({
+      ...baseEnvironment,
+      TRUST_PROXY_HOPS: '1',
+    });
+
+    expect(result.TRUST_PROXY_HOPS).toBe(1);
+  });
+
+  it('rejects invalid trusted proxy hop counts', () => {
+    expect(() =>
+      validateEnvironment({
+        ...baseEnvironment,
+        TRUST_PROXY_HOPS: 'all',
+      }),
+    ).toThrow(/TRUST_PROXY_HOPS must be an integer/i);
+  });
 
   it('uses APP_ORIGIN as the default trusted origin', () => {
     const result = validateEnvironment(baseEnvironment);
@@ -53,21 +78,74 @@ describe('validateEnvironment trusted origins', () => {
     ).toThrow(/origins only/i);
   });
 
+  it('accepts an explicit Marketplace origin only when it is trusted', () => {
+    const result = validateEnvironment({
+      ...baseEnvironment,
+      TRUSTED_ORIGINS: 'http://localhost:3000,http://localhost:3002',
+      MARKETPLACE_ORIGIN: 'http://localhost:3002',
+    });
+    expect(result.MARKETPLACE_ORIGIN).toBe('http://localhost:3002');
+  });
+
+  it('rejects an untrusted or ambiguous Marketplace origin', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      MARKETPLACE_ORIGIN: 'http://localhost:3002',
+    })).toThrow(/included in TRUSTED_ORIGINS/i);
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      TRUSTED_ORIGINS: 'http://localhost:3000,http://localhost:3002,http://localhost:3003',
+      MARKETPLACE_ORIGIN: 'http://localhost:3000',
+    })).toThrow(/distinct origin/i);
+  });
+
   it('rejects HTTP trusted origins in production', () => {
     expect(() =>
       validateEnvironment({
         ...baseEnvironment,
         NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+        SUCCESSION_DATABASE_URL: 'postgresql://assetpass_succession_executor:secret@db.example.com/assetpass',
         APP_ORIGIN: 'https://app.example.com',
         TRUSTED_ORIGINS: 'https://app.example.com,http://localhost:3000',
       }),
     ).toThrow(/HTTPS in production/i);
   });
 
+  it('requires a dedicated succession executor credential in production', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+      APP_ORIGIN: 'https://app.example.com',
+      TRUSTED_ORIGINS: 'https://app.example.com',
+    })).toThrow(/SUCCESSION_DATABASE_URL is required in production/i);
+  });
+
+  it('requires the runtime and succession executor to use distinct production roles', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+      APP_ORIGIN: 'https://app.example.com',
+      TRUSTED_ORIGINS: 'https://app.example.com',
+      SUCCESSION_DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+    })).toThrow(/assetpass_succession_executor/i);
+  });
+
+  it('rejects a non-PostgreSQL succession executor URL', () => {
+    expect(() => validateEnvironment({
+      ...baseEnvironment,
+      SUCCESSION_DATABASE_URL: 'https://example.com/database',
+    })).toThrow(/SUCCESSION_DATABASE_URL must use the postgres/i);
+  });
+
   it('accepts HTTPS trusted origins in production', () => {
     const result = validateEnvironment({
       ...baseEnvironment,
       NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+      SUCCESSION_DATABASE_URL: 'postgresql://assetpass_succession_executor:secret@db.example.com/assetpass',
       APP_ORIGIN: 'https://app.example.com',
       TRUSTED_ORIGINS: 'https://app.example.com,https://admin.example.com',
     });
@@ -75,5 +153,24 @@ describe('validateEnvironment trusted origins', () => {
     expect(result.TRUSTED_ORIGINS).toBe(
       'https://app.example.com,https://admin.example.com',
     );
+  });
+});
+
+
+describe('resolveMigrationDatabaseUrl', () => {
+  it('requires a dedicated migration database URL', () => {
+    expect(() => resolveMigrationDatabaseUrl({})).toThrow(/MIGRATION_DATABASE_URL is required/i);
+  });
+
+  it('accepts a PostgreSQL migration connection URL', () => {
+    expect(resolveMigrationDatabaseUrl({
+      MIGRATION_DATABASE_URL: 'postgresql://assetpass_migrator:local@localhost:5432/assetpass',
+    })).toBe('postgresql://assetpass_migrator:local@localhost:5432/assetpass');
+  });
+
+  it('rejects non-PostgreSQL migration URLs', () => {
+    expect(() => resolveMigrationDatabaseUrl({
+      MIGRATION_DATABASE_URL: 'https://example.com/database',
+    })).toThrow(/postgres or postgresql protocol/i);
   });
 });

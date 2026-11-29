@@ -21,9 +21,13 @@ import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { AuthCookies } from '../src/auth/utils/auth-cookies';
 import { IdentityResolutionService } from '../src/auth/identity-resolution.service';
 import { RegistrationService } from '../src/auth/registration.service';
-import { getTrustedOrigins } from '../src/auth/utils/trusted-origins';
+import { PasswordRecoveryService } from '../src/auth/password-recovery.service';
+import { ApplicationEntitlementsService } from '../src/auth/application-entitlements.service';
+import { ProfileService } from '../src/auth/profile.service';
+import { getApplicationCorsOptions } from '../src/auth/utils/cors-options';
 
 const TRUSTED_ORIGIN = 'http://localhost:3000';
+const MARKETPLACE_ORIGIN = 'http://localhost:3002';
 const UNTRUSTED_ORIGIN = 'https://attacker.example';
 const CSRF_TOKEN = 'a'.repeat(43);
 
@@ -65,7 +69,13 @@ describe('Authentication HTTP integration (e2e)', () => {
   };
 
   const identityResolution = { resolve: jest.fn() };
+  const profileService = { updateProfile: jest.fn() };
   const registrationService = { register: jest.fn(), verify: jest.fn(), resend: jest.fn() };
+  const passwordRecoveryService = {
+    requestPasswordReset: jest.fn(),
+    resetPassword: jest.fn(),
+    changePassword: jest.fn(),
+  };
 
   const refreshTokenService = {
     createSession: jest.fn(),
@@ -77,6 +87,7 @@ describe('Authentication HTTP integration (e2e)', () => {
   const configValues: Record<string, string | number | boolean> = {
     NODE_ENV: 'test',
     APP_ORIGIN: TRUSTED_ORIGIN,
+    TRUSTED_ORIGINS: 'http://localhost:3000,http://localhost:3002',
     REFRESH_TOKEN_TTL_DAYS: 30,
     JWT_ACCESS_TTL_SECONDS: 900,
   };
@@ -106,7 +117,22 @@ describe('Authentication HTTP integration (e2e)', () => {
         { provide: AccessTokenService, useValue: accessTokenService },
         { provide: RefreshTokenService, useValue: refreshTokenService },
         { provide: IdentityResolutionService, useValue: identityResolution },
+        { provide: ProfileService, useValue: profileService },
         { provide: RegistrationService, useValue: registrationService },
+        { provide: PasswordRecoveryService, useValue: passwordRecoveryService },
+        {
+          provide: ApplicationEntitlementsService,
+          useValue: {
+            getUserEntitlements: jest.fn(),
+            optInIndividualMarketplace: jest.fn(),
+            revokeIndividualMarketplace: jest.fn(),
+            getOrganizationEntitlements: jest.fn(),
+            optInOrganizationMarketplace: jest.fn(),
+            revokeOrganizationMarketplace: jest.fn(),
+            grantOrganizationRepresentative: jest.fn(),
+            revokeOrganizationRepresentative: jest.fn(),
+          },
+        },
         AuthCookies,
         BrowserOriginGuard,
         CookieCsrfGuard,
@@ -118,24 +144,9 @@ describe('Authentication HTTP integration (e2e)', () => {
 
     app = moduleRef.createNestApplication();
 
-    const trustedOrigins = getTrustedOrigins(
-      configService as unknown as ConfigService,
-    );
-
     app.setGlobalPrefix('api/v1');
     app.use(cookieParser());
-
-    app.enableCors({
-      origin: trustedOrigins,
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: [
-        'Content-Type',
-        'Authorization',
-        'X-CSRF-Token',
-      ],
-      maxAge: 600,
-    });
+    app.enableCors(getApplicationCorsOptions(configService as unknown as ConfigService));
 
     await app.init();
   });
@@ -145,6 +156,7 @@ describe('Authentication HTTP integration (e2e)', () => {
 
     authService.validateCredentials.mockResolvedValue(identity);
     identityResolution.resolve.mockResolvedValue(identity);
+    profileService.updateProfile.mockResolvedValue({ firstName: 'Updated' });
     accessTokenService.issueAccessToken.mockResolvedValue(
       'integration-access-token',
     );
@@ -159,10 +171,42 @@ describe('Authentication HTTP integration (e2e)', () => {
     });
     refreshTokenService.revoke.mockResolvedValue(undefined);
     refreshTokenService.revokeAllForUser.mockResolvedValue(undefined);
+    passwordRecoveryService.requestPasswordReset.mockResolvedValue({
+      message: 'If an account exists for that email address, password reset instructions will be sent shortly.',
+    });
+    passwordRecoveryService.resetPassword.mockResolvedValue(undefined);
+    passwordRecoveryService.changePassword.mockResolvedValue(undefined);
   });
 
   afterAll(async () => {
     await app.close();
+  });
+
+  describe('CORS preflight', () => {
+    it('allows a trusted Marketplace origin to use the restricted onboarding session header', async () => {
+      const response = await request(app.getHttpServer())
+        .options('/api/v1/organizations/onboarding/session/evidence/upload-url')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type,x-organization-onboarding-session')
+        .expect(204);
+
+      expect(response.headers['access-control-allow-origin']).toBe(MARKETPLACE_ORIGIN);
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
+      expect(response.headers['access-control-allow-headers'].toLowerCase())
+        .toContain('x-organization-onboarding-session');
+    });
+
+    it('does not grant CORS access to an untrusted origin', async () => {
+      const response = await request(app.getHttpServer())
+        .options('/api/v1/organizations/onboarding/session/evidence/upload-url')
+        .set('Origin', UNTRUSTED_ORIGIN)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'content-type,x-organization-onboarding-session')
+        .expect(204);
+
+      expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    });
   });
 
   describe('POST /api/v1/auth/login', () => {
@@ -218,6 +262,37 @@ describe('Authentication HTTP integration (e2e)', () => {
         identity.id,
         expect.objectContaining({
           userAgent: 'AssetPass-Integration-Test/1.0',
+        }),
+      );
+    });
+
+    it('authenticates from the Marketplace origin using the same central identity contract', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .set('User-Agent', 'AssetPass-Marketplace-Integration-Test/1.0')
+        .send({
+          email: identity.email,
+          password: 'correct-password',
+        })
+        .expect(200);
+
+      expect(response.body.user).toEqual(identity);
+      expect(response.body.refreshToken).toBeUndefined();
+      expect(response.headers['set-cookie']).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining('assetpass_refresh=integration-refresh-token'),
+          expect.stringContaining('assetpass_csrf='),
+        ]),
+      );
+      expect(authService.validateCredentials).toHaveBeenCalledWith(
+        identity.email,
+        'correct-password',
+      );
+      expect(refreshTokenService.createSession).toHaveBeenCalledWith(
+        identity.id,
+        expect.objectContaining({
+          userAgent: 'AssetPass-Marketplace-Integration-Test/1.0',
         }),
       );
     });
@@ -313,6 +388,32 @@ describe('Authentication HTTP integration (e2e)', () => {
         `${refreshCookie}=rotated-refresh-token`,
       );
       expect(cookies.join(';')).toContain(`${csrfCookie}=${CSRF_TOKEN}`);
+    });
+
+    it('rotates the refresh cookie from the trusted Marketplace origin with CSRF protection', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .set(
+          'Cookie',
+          [
+            `${refreshCookie}=old-refresh-token`,
+            `${csrfCookie}=${CSRF_TOKEN}`,
+          ].join('; '),
+        )
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .expect(200);
+
+      expect(response.headers['access-control-allow-origin']).toBe(MARKETPLACE_ORIGIN);
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
+      expect(response.headers['set-cookie']).toEqual(expect.arrayContaining([
+        expect.stringContaining(`${refreshCookie}=rotated-refresh-token`),
+        expect.stringContaining(`${csrfCookie}=${CSRF_TOKEN}`),
+      ]));
+      expect(refreshTokenService.rotate).toHaveBeenCalledWith(
+        'old-refresh-token',
+        expect.any(Object),
+      );
     });
 
     it('rejects a request without a CSRF token', async () => {
@@ -451,6 +552,167 @@ describe('Authentication HTTP integration (e2e)', () => {
     });
   });
 
+
+  describe('PATCH /api/v1/auth/profile', () => {
+    it('updates the profile for the authenticated identity with CSRF protection', async () => {
+      const body = {
+        firstName: 'Updated',
+        lastName: 'Person',
+        phoneNumber: '+254712345678',
+        countryCode: 'KE',
+        preferredContactMethod: 'email',
+      };
+      const response = await request(app.getHttpServer())
+        .patch('/api/v1/auth/profile')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Authorization', 'Bearer integration-access-token')
+        .set('Cookie', `${csrfCookie}=${CSRF_TOKEN}`)
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .send(body)
+        .expect(200);
+
+      expect(response.body).toEqual({ firstName: 'Updated' });
+      expect(profileService.updateProfile).toHaveBeenCalledWith(
+        identity.id,
+        body,
+        expect.objectContaining({ sourceIp: expect.any(String) }),
+      );
+    });
+
+    it('rejects profile updates without CSRF protection', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/v1/auth/profile')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Authorization', 'Bearer integration-access-token')
+        .send({ firstName: 'Updated' })
+        .expect(403);
+      expect(profileService.updateProfile).not.toHaveBeenCalled();
+    });
+
+    it('rejects profile updates without authentication', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/v1/auth/profile')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', `${csrfCookie}=${CSRF_TOKEN}`)
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .send({ firstName: 'Updated' })
+        .expect(401);
+      expect(profileService.updateProfile).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/v1/auth/password-reset/request', () => {
+    it('returns the generic response and does not reveal account existence', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/password-reset/request')
+        .set('Origin', TRUSTED_ORIGIN)
+        .send({ email: 'unknown@example.com' })
+        .expect(202);
+
+      expect(response.body.message).toContain('If an account exists');
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(passwordRecoveryService.requestPasswordReset).toHaveBeenCalledWith(
+        'unknown@example.com',
+        expect.objectContaining({ sourceIp: expect.any(String), clientOrigin: TRUSTED_ORIGIN }),
+      );
+    });
+
+    it('accepts a password-reset request from the Marketplace origin and preserves that client origin', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/password-reset/request')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .send({ email: 'person@example.com' })
+        .expect(202);
+
+      expect(response.body.message).toContain('If an account exists');
+      expect(passwordRecoveryService.requestPasswordReset).toHaveBeenCalledWith(
+        'person@example.com',
+        expect.objectContaining({ clientOrigin: MARKETPLACE_ORIGIN }),
+      );
+    });
+
+    it('rejects an untrusted origin', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/password-reset/request')
+        .set('Origin', UNTRUSTED_ORIGIN)
+        .send({ email: 'person@example.com' })
+        .expect(403);
+
+      expect(passwordRecoveryService.requestPasswordReset).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /api/v1/auth/password-reset/confirm', () => {
+    it('consumes a reset token and clears any existing browser cookies', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/password-reset/confirm')
+        .set('Origin', TRUSTED_ORIGIN)
+        .send({ token: 'a'.repeat(43), newPassword: 'a-strong-new-password-123' })
+        .expect(204);
+
+      expect(passwordRecoveryService.resetPassword).toHaveBeenCalledWith(
+        'a'.repeat(43),
+        'a-strong-new-password-123',
+        expect.objectContaining({ sourceIp: expect.any(String), clientOrigin: TRUSTED_ORIGIN }),
+      );
+      const cookies = response.headers['set-cookie'] as string[];
+      expect(cookies.join(';')).toContain(`${refreshCookie}=;`);
+      expect(cookies.join(';')).toContain(`${csrfCookie}=;`);
+    });
+  });
+
+  describe('POST /api/v1/auth/change-password', () => {
+    it('requires authentication and CSRF, then changes the password', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/change-password')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Authorization', 'Bearer integration-access-token')
+        .set('Cookie', `${csrfCookie}=${CSRF_TOKEN}`)
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .send({
+          currentPassword: 'current-password',
+          newPassword: 'a-strong-new-password-123',
+        })
+        .expect(204);
+
+      expect(passwordRecoveryService.changePassword).toHaveBeenCalledWith(
+        identity.id,
+        'current-password',
+        'a-strong-new-password-123',
+        expect.objectContaining({ sourceIp: expect.any(String), clientOrigin: TRUSTED_ORIGIN }),
+      );
+    });
+
+    it('rejects a missing CSRF token', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/change-password')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Authorization', 'Bearer integration-access-token')
+        .send({
+          currentPassword: 'current-password',
+          newPassword: 'a-strong-new-password-123',
+        })
+        .expect(403);
+
+      expect(passwordRecoveryService.changePassword).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unauthenticated request', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/change-password')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', `${csrfCookie}=${CSRF_TOKEN}`)
+        .set('X-CSRF-Token', CSRF_TOKEN)
+        .send({
+          currentPassword: 'current-password',
+          newPassword: 'a-strong-new-password-123',
+        })
+        .expect(401);
+
+      expect(passwordRecoveryService.changePassword).not.toHaveBeenCalled();
+    });
+  });
+
   describe('CORS', () => {
     it('allows preflight requests from the configured frontend origin', async () => {
       const response = await request(app.getHttpServer())
@@ -472,6 +734,27 @@ describe('Authentication HTTP integration (e2e)', () => {
       expect(response.headers['access-control-allow-methods']).toContain(
         'POST',
       );
+      expect(
+        response.headers['access-control-allow-headers'].toLowerCase(),
+      ).toContain('x-csrf-token');
+    });
+
+    it('allows preflight requests from the Marketplace frontend origin', async () => {
+      const response = await request(app.getHttpServer())
+        .options('/api/v1/auth/login')
+        .set('Origin', MARKETPLACE_ORIGIN)
+        .set('Access-Control-Request-Method', 'POST')
+        .set(
+          'Access-Control-Request-Headers',
+          'content-type,x-csrf-token',
+        )
+        .expect(204);
+
+      expect(response.headers['access-control-allow-origin']).toBe(
+        MARKETPLACE_ORIGIN,
+      );
+      expect(response.headers['access-control-allow-credentials']).toBe('true');
+      expect(response.headers['access-control-allow-methods']).toContain('POST');
       expect(
         response.headers['access-control-allow-headers'].toLowerCase(),
       ).toContain('x-csrf-token');

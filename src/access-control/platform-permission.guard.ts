@@ -6,16 +6,18 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { In, IsNull, Repository } from 'typeorm';
 import {
   PlatformRole,
   PlatformRoleName,
 } from '../platform-governance/entities/platform-role.entity';
-import { Permission } from './entities/permission.entity';
+import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
+import { isPermissionWithinPlatformRoleCeiling } from './platform-role-permission-ceilings';
 import {
   PLATFORM_GLOBAL_ADMIN_ONLY_KEY,
   PLATFORM_PERMISSION_KEY,
+  PLATFORM_ANY_PERMISSIONS_KEY,
 } from './platform-permission.decorator';
 
 @Injectable()
@@ -40,8 +42,12 @@ export class PlatformPermissionGuard implements CanActivate {
       PLATFORM_PERMISSION_KEY,
       [context.getHandler(), context.getClass()],
     );
+    const anyPermissions = this.reflector.getAllAndOverride<string[]>(
+      PLATFORM_ANY_PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
-    if (!globalAdministratorOnly && !key) return true;
+    if (!globalAdministratorOnly && !key && !anyPermissions?.length) return true;
 
     const request = context
       .switchToHttp()
@@ -60,8 +66,8 @@ export class PlatformPermissionGuard implements CanActivate {
       (role) => role.role === PlatformRoleName.GLOBAL_ADMINISTRATOR,
     );
 
-    // The Global Administrator is the top platform authority and retains
-    // every registered platform operational permission.
+    // Global Administrator retains all registered platform operational
+    // permissions, but private-record access remains separately purpose-bound.
     if (globalAdministrator) return true;
 
     if (globalAdministratorOnly) {
@@ -70,28 +76,42 @@ export class PlatformPermissionGuard implements CanActivate {
       );
     }
 
-    const administrator = roles.find(
-      (role) =>
-        role.role === PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR,
-    );
-
-    if (!administrator || !key) {
+    const requiredKeys = anyPermissions?.length ? anyPermissions : key ? [key] : [];
+    if (!requiredKeys.length || roles.length === 0) {
       throw new ForbiddenException('Platform access is required.');
     }
 
-    const permission = await this.permissions.findOneBy({ key });
-    if (!permission) {
-      throw new ForbiddenException('Permission is not registered.');
+    const permissions = await this.permissions.find({
+      where: { key: In(requiredKeys), scope: PermissionScope.PLATFORM },
+    });
+    if (!permissions.length) {
+      throw new ForbiddenException('Platform permission is not registered.');
     }
 
-    const grant = await this.grants.findOneBy({
-      platformRoleId: administrator.id,
-      permissionId: permission.id,
-    });
+    // Keep each grant paired with the exact role whose ceiling permits it.
+    // A cross-product query here could let one role's grant authorize a key
+    // that is only permitted by another role held by the same user.
+    let grant: PlatformRolePermission | null = null;
+    for (const role of roles) {
+      const rolePermissionIds = permissions
+        .filter((permission) =>
+          isPermissionWithinPlatformRoleCeiling(role.role, permission.key),
+        )
+        .map((permission) => permission.id);
+      if (!rolePermissionIds.length) continue;
+
+      grant = await this.grants.findOne({
+        where: {
+          platformRoleId: role.id,
+          permissionId: In(rolePermissionIds),
+        },
+      });
+      if (grant) break;
+    }
 
     if (!grant) {
       throw new ForbiddenException(
-        'You do not have permission to perform this action.',
+        'You do not have permission to perform this platform action.',
       );
     }
 
