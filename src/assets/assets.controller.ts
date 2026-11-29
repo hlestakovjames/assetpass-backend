@@ -28,14 +28,14 @@ export class AssetsController {
   }
 
   @Get('registrations/platform-review')
-  @UseGuards(CookieCsrfGuard, PlatformPermissionGuard)
+  @UseGuards(PlatformPermissionGuard)
   @RequirePlatformPermission('platform.assets.review')
   listPlatformReview() {
     return this.service.listIndividualRegistrations();
   }
 
   @Post('registrations/:applicationId/platform-review')
-  @UseGuards(PlatformPermissionGuard)
+  @UseGuards(CookieCsrfGuard, PlatformPermissionGuard)
   @RequirePlatformPermission('platform.assets.review')
   reviewIndividual(
     @Req() request: AuthenticatedRequest,
