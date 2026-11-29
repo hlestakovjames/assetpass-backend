@@ -13,6 +13,7 @@ import {
 } from '../platform-governance/entities/platform-role.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
+import { isPermissionWithinPlatformRoleCeiling } from './platform-role-permission-ceilings';
 import {
   PLATFORM_GLOBAL_ADMIN_ONLY_KEY,
   PLATFORM_PERMISSION_KEY,
@@ -80,16 +81,32 @@ export class PlatformPermissionGuard implements CanActivate {
       throw new ForbiddenException('Platform access is required.');
     }
 
+    const eligibleRoles = roles.filter((role) =>
+      requiredKeys.some((requiredKey) =>
+        isPermissionWithinPlatformRoleCeiling(role.role, requiredKey),
+      ),
+    );
+    if (!eligibleRoles.length) {
+      throw new ForbiddenException(
+        'This permission is outside the assigned platform role authority.',
+      );
+    }
+
+    const eligibleKeys = requiredKeys.filter((requiredKey) =>
+      eligibleRoles.some((role) =>
+        isPermissionWithinPlatformRoleCeiling(role.role, requiredKey),
+      ),
+    );
     const permissions = await this.permissions.find({
-      where: { key: In(requiredKeys), scope: PermissionScope.PLATFORM },
+      where: { key: In(eligibleKeys), scope: PermissionScope.PLATFORM },
     });
     if (!permissions.length) {
-      throw new ForbiddenException('Platform permission is not registered.');
+      throw new ForbiddenException('Platform permission is not registered or is outside the assigned role authority.');
     }
 
     const grant = await this.grants.findOne({
       where: {
-        platformRoleId: In(roles.map((role) => role.id)),
+        platformRoleId: In(eligibleRoles.map((role) => role.id)),
         permissionId: In(permissions.map((permission) => permission.id)),
       },
     });
