@@ -113,7 +113,7 @@ describe('OrganizationsService organization authorization and membership history
     });
   });
 
-  it('keeps Founding Owner governance authority separate from operational member and role administration', async () => {
+  it('grants Founding Owner membership administration and operational role appointment without asset-operation permissions', async () => {
     const { service, queryBuilder, memberships, dataSource } = createService();
     queryBuilder.getCount.mockResolvedValue(0);
     memberships.findOneBy.mockResolvedValue({ id: 'active-membership' } as never);
@@ -122,12 +122,34 @@ describe('OrganizationsService organization authorization and membership history
     };
     (dataSource.getRepository as unknown as jest.Mock).mockReturnValue(appointmentRepository);
 
-    await expect(service.assertPermission(userId, organizationId, 'organization.governance.manage'))
-      .resolves.toBeUndefined();
-    await expect(service.assertPermission(userId, organizationId, 'organization.roles.manage'))
+    for (const permissionKey of [
+      'organization.overview.read',
+      'organization.members.read',
+      'organization.members.manage',
+      'organization.roles.read',
+      'organization.roles.manage',
+      'organization.governance.read',
+      'organization.governance.manage',
+      'organization.marketplace.participation.manage',
+      'organization.marketplace.representatives.manage',
+    ]) {
+      await expect(service.assertPermission(userId, organizationId, permissionKey)).resolves.toBeUndefined();
+    }
+
+    await expect(service.assertPermission(userId, organizationId, 'organization.roles.permissions.manage'))
       .rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.assertPermission(userId, organizationId, 'organization.members.manage'))
+    await expect(service.assertPermission(userId, organizationId, 'organization.assets.read'))
       .rejects.toBeInstanceOf(ForbiddenException);
+
+    const workspace = await service.getWorkspace(userId, organizationId);
+    expect(workspace.governancePosition).toBe('founding_owner');
+    expect(workspace.permissions).toEqual(expect.arrayContaining([
+      'organization.members.read',
+      'organization.members.manage',
+      'organization.roles.read',
+      'organization.roles.manage',
+      'organization.marketplace.representatives.manage',
+    ]));
   });
 
   it.each([
