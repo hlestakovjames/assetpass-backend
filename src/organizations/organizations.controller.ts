@@ -21,6 +21,7 @@ export class OrganizationsController {
   ) {}
 
   @Post()
+  @UseGuards(CookieCsrfGuard)
   register(@Req() request: AuthenticatedRequest, @Body() body: RegisterOrganizationInput) {
     return this.service.register(request.user.id, body);
   }
@@ -109,6 +110,7 @@ export class OrganizationsController {
   }
 
   @Post(':organizationId/members/:membershipId/accept')
+  @UseGuards(CookieCsrfGuard)
   acceptInvitation(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
