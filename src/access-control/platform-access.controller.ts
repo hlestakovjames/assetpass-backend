@@ -6,7 +6,7 @@ import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PlatformRole, PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { User, UserStatus } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
