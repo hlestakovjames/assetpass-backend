@@ -7,7 +7,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  */
 export class GrantDepartmentScopedAssetInventoryRead1796600000000
   implements MigrationInterface {
-  name = 'GrantDepartmentScopedAssetInventoryRead1796600000';
+  name = 'GrantDepartmentScopedAssetInventoryRead1796600000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     const roles = await queryRunner.query(`
