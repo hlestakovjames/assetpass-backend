@@ -11,6 +11,7 @@ import { OrganizationRolePermission } from '../access-control/entities/organizat
 import { User, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
+import { OrganizationGovernanceAppointment, OrganizationGovernanceAppointmentStatus, OrganizationGovernanceAppointmentType } from './entities/organization-governance-appointment.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { LocationsService } from '../locations/locations.service';
@@ -128,11 +129,21 @@ export class OrganizationsService {
       : [];
     const grants = roles.length ? await this.rolePermissions.find({ where: { roleId: In(roles.map((item) => item.id)) } }) : [];
     const permissionRecords = grants.length ? await this.permissions.find({ where: { id: In(grants.map((item) => item.permissionId)), scope: PermissionScope.ORGANIZATION } }) : [];
+    const governanceAppointment = await this.dataSource.getRepository(OrganizationGovernanceAppointment).findOneBy({
+      organizationId,
+      userId,
+      appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+      status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+    });
+    const governancePermissions = governanceAppointment
+      ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.members.read', 'organization.members.manage', 'organization.roles.manage']
+      : [];
     return {
       organization,
       membership: { id: membership.id, status: membership.status, joinedAt: membership.joinedAt },
       roles: roles.map((role) => ({ key: role.key, name: role.name })),
-      permissions: permissionRecords.map((permission) => permission.key),
+      governancePosition: governanceAppointment ? 'founding_owner' : null,
+      permissions: [...new Set([...permissionRecords.map((permission) => permission.key), ...governancePermissions])],
     };
   }
 
@@ -157,6 +168,15 @@ export class OrganizationsService {
           .andWhere('(role.organization_id IS NULL OR role.organization_id = :organizationId)', { organizationId })
           .getMany()
       : [];
+    const appointments = await this.dataSource.getRepository(OrganizationGovernanceAppointment).find({
+      where: {
+        organizationId,
+        userId: In(memberships.map((membership) => membership.userId)),
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      },
+    });
+    const foundingOwnerIds = new Set(appointments.map((appointment) => appointment.userId));
     const userMap = new Map(users.map((user) => [user.id, user]));
     const roleMap = new Map(roles.map((role) => [role.id, role]));
     return memberships.map((membership) => ({
@@ -165,6 +185,7 @@ export class OrganizationsService {
       joinedAt: membership.joinedAt,
       createdAt: membership.createdAt,
       user: userMap.get(membership.userId) ?? null,
+      governancePosition: foundingOwnerIds.has(membership.userId) ? 'founding_owner' : null,
       roles: assignments.filter((assignment) => assignment.membershipId === membership.id)
         .map((assignment) => roleMap.get(assignment.roleId))
         .filter((role): role is OrganizationRole => Boolean(role))
@@ -502,7 +523,28 @@ export class OrganizationsService {
       .andWhere('permission.key = :permissionKey', { permissionKey })
       .andWhere('permission.scope = :scope', { scope: 'organization' })
       .getCount();
-    if (!rows) throw new ForbiddenException('You do not have permission to perform this organization action.');
+    if (rows) return;
+
+    const foundingOwnerPermissions = new Set([
+      'organization.overview.read',
+      'organization.governance.read',
+      'organization.governance.manage',
+      'organization.members.read',
+      'organization.members.manage',
+      'organization.roles.manage',
+    ]);
+    if (foundingOwnerPermissions.has(permissionKey)) {
+      const appointmentRepository = manager?.getRepository(OrganizationGovernanceAppointment)
+        ?? this.dataSource.getRepository(OrganizationGovernanceAppointment);
+      const appointment = await appointmentRepository.findOneBy({
+        organizationId,
+        userId,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      });
+      if (appointment) return;
+    }
+    throw new ForbiddenException('You do not have permission to perform this organization action.');
   }
 
   async getMembershipHistory(actorUserId: string, organizationId: string, membershipId: string) {
@@ -596,22 +638,23 @@ export class OrganizationsService {
             reason: note?.trim() || null,
             metadata: { source: 'organization_review_approval' },
           });
-          const ownerRole = await manager.getRepository(OrganizationRole).findOne({
-            where: { organizationId: IsNull(), key: 'organization_owner', isActive: true },
+          const appointmentRepo = manager.getRepository(OrganizationGovernanceAppointment);
+          const existingFoundingOwner = await appointmentRepo.findOneBy({
+            organizationId: id,
+            appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+            status: OrganizationGovernanceAppointmentStatus.ACTIVE,
           });
-          if (!ownerRole) throw new Error('System organization owner role is missing.');
-          const assignmentRepo = manager.getRepository(OrganizationMembershipRole);
-          const existingOwnerGrant = await assignmentRepo.findOneBy({
-            membershipId: membership.id,
-            roleId: ownerRole.id,
-            revokedAt: IsNull(),
-          });
-          if (!existingOwnerGrant) {
-            await assignmentRepo.save(assignmentRepo.create({
-              membershipId: membership.id,
-              roleId: ownerRole.id,
-              assignedByUserId: actorUserId,
+          if (!existingFoundingOwner) {
+            await appointmentRepo.save(appointmentRepo.create({
+              organizationId: id,
+              userId: membership.userId,
+              appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+              status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+              appointedByUserId: actorUserId,
+              reason: 'Initial Founding Owner appointment on organization approval.',
             }));
+          } else if (existingFoundingOwner.userId !== membership.userId) {
+            throw new ConflictException('An active Founding Owner appointment already exists for this organization.');
           }
         }
       } else if (status === OrganizationStatus.REJECTED) {
