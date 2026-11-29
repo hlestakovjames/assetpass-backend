@@ -150,13 +150,23 @@ jobs:
               OR role_constraint NOT LIKE '%Moderator%' THEN
               RAISE EXCEPTION 'The complete platform role constraint is missing or incomplete.';
             END IF;
+            IF NOT EXISTS (
+              SELECT 1
+              FROM organization_role_permissions rp
+              INNER JOIN organization_roles r ON r.id = rp.role_id
+              INNER JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'asset_manager'
+                AND p.key = 'organization.assets.review'
+            ) THEN
+              RAISE EXCEPTION 'Asset Manager must receive organization asset-registration review permission.';
+            END IF;
             IF EXISTS (
               SELECT 1
               FROM organization_role_permissions rp
               INNER JOIN organization_roles r ON r.id = rp.role_id
               INNER JOIN permissions p ON p.id = rp.permission_id
               WHERE r.organization_id IS NULL AND r.key = 'auditor'
-                AND p.key IN ('organization.assets.manage', 'organization.members.manage', 'organization.roles.manage')
+                AND p.key IN ('organization.assets.manage', 'organization.assets.review', 'organization.members.manage', 'organization.roles.manage')
             ) THEN
               RAISE EXCEPTION 'Auditor must not receive organization mutation or role-management permissions.';
             END IF;
