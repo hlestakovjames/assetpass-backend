@@ -244,6 +244,10 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         v_succession_id uuid;
         v_now timestamptz := now();
       BEGIN
+        IF session_user <> 'assetpass_succession_executor' THEN
+          RAISE EXCEPTION 'Protected succession functions require the dedicated executor principal.'
+            USING ERRCODE = '42501';
+        END IF;
         IF p_actor_user_id IS NULL OR p_successor_user_id IS NULL
            OR p_actor_user_id = p_successor_user_id
            OR p_reason IS NULL OR length(btrim(p_reason)) < 5 OR length(btrim(p_reason)) > 2000 THEN
@@ -385,6 +389,11 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         v_new_role_id uuid;
         v_now timestamptz := now();
       BEGIN
+        IF session_user <> 'assetpass_succession_executor' THEN
+          RAISE EXCEPTION 'Protected succession functions require the dedicated executor principal.'
+            USING ERRCODE = '42501';
+        END IF;
+
         SELECT * INTO v_state
         FROM public.platform_governance_state
         WHERE "id" = 1
