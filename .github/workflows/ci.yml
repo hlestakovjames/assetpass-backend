@@ -203,6 +203,26 @@ jobs:
               RAISE EXCEPTION 'Auditor must not receive organization mutation or role-management permissions.';
             END IF;
             IF NOT EXISTS (
+              SELECT 1
+              FROM organization_role_permissions rp
+              INNER JOIN organization_roles r ON r.id = rp.role_id
+              INNER JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'asset_manager'
+                AND p.key = 'organization.roles.permissions.manage'
+            ) THEN
+              RAISE EXCEPTION 'Asset Manager must receive custom role permission-set administration.';
+            END IF;
+            IF EXISTS (
+              SELECT 1
+              FROM organization_role_permissions rp
+              INNER JOIN organization_roles r ON r.id = rp.role_id
+              INNER JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key <> 'asset_manager'
+                AND p.key = 'organization.roles.permissions.manage'
+            ) THEN
+              RAISE EXCEPTION 'Custom role permission-set administration must remain exclusive to Asset Manager.';
+            END IF;
+            IF NOT EXISTS (
               SELECT 1 FROM organization_role_permissions rp
               JOIN organization_roles r ON r.id = rp.role_id
               JOIN permissions p ON p.id = rp.permission_id
