@@ -1,4 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformRole, PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
 import { PlatformRoleAssignmentsController } from './platform-role-assignments.controller';
 
@@ -46,6 +47,60 @@ describe('PlatformRoleAssignmentsController protected Global Administrator', () 
       auditLogs as never,
       sensitiveAccess as never,
     );
+  });
+
+  it('assigns delegated platform roles only to active, approved, non-deactivated accounts without requiring email verification', async () => {
+    const target = {
+      id: 'target-user',
+      status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+      deactivatedAt: null,
+      emailVerifiedAt: null,
+    };
+    users.findOne.mockResolvedValue(target);
+    roles.findOne.mockResolvedValue(null);
+    roles.save.mockResolvedValue({
+      id: 'delegated-role-1',
+      userId: target.id,
+      role: PlatformRoleName.PLATFORM_OFFICER_STAFF,
+      assignedAt: new Date(),
+    });
+
+    const result = await controller.assignRole(
+      { user: { id: 'global-admin-1' } } as never,
+      {
+        userId: target.id,
+        role: PlatformRoleName.PLATFORM_OFFICER_STAFF,
+        reason: 'Approved platform support responsibility.',
+      },
+    );
+
+    expect(users.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        id: target.id,
+        status: UserStatus.ACTIVE,
+        approvalStatus: UserApprovalStatus.APPROVED,
+        deactivatedAt: expect.anything(),
+      }),
+    }));
+    expect(users.findOne.mock.calls[0][0].where).not.toHaveProperty('emailVerifiedAt');
+    expect(result).toMatchObject({ id: 'delegated-role-1', userId: target.id });
+  });
+
+  it('rejects delegated platform role assignment when the target is not active, approved and non-deactivated', async () => {
+    users.findOne.mockResolvedValue(null);
+
+    await expect(controller.assignRole(
+      { user: { id: 'global-admin-1' } } as never,
+      {
+        userId: 'unapproved-user',
+        role: PlatformRoleName.PLATFORM_OFFICER_STAFF,
+        reason: 'Attempted appointment for an unapproved account.',
+      },
+    )).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(roles.save).not.toHaveBeenCalled();
+    expect(auditLogs.save).not.toHaveBeenCalled();
   });
 
   it('does not allow Global Administrator to be appointed through ordinary role assignment', async () => {
