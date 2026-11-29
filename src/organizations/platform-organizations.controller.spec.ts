@@ -4,6 +4,18 @@ import { OrganizationStatus } from './entities/organization.entity';
 describe('PlatformOrganizationsController evidence review', () => {
   const reviewer = { user: { id: 'reviewer-1' } };
 
+  it('requires purpose-bound directory access before listing organization private profiles', async () => {
+    const organizations = { list: jest.fn().mockResolvedValue([{ id: 'organization-1' }]) };
+    const onboarding = {};
+    const sensitiveAccess = { assertActiveGrant: jest.fn().mockResolvedValue({ id: 'directory-grant-1' }) };
+    const controller = new PlatformOrganizationsController(organizations as never, onboarding as never, sensitiveAccess as never);
+
+    await expect(controller.list(reviewer as never)).resolves.toEqual([{ id: 'organization-1' }]);
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith(
+      'reviewer-1', 'platform_organization_directory', '00000000-0000-4000-8000-000000000002', null,
+    );
+  });
+
   it('requires accepted mandatory evidence before activating an organisation', async () => {
     const organizations = { review: jest.fn().mockResolvedValue({ id: 'organization-1', status: OrganizationStatus.ACTIVE }) };
     const onboarding = {
