@@ -28,6 +28,8 @@ export class CreatePlatformSensitiveAccessGrants1796100000000 implements Migrati
           ("resource_type" = 'organization_evidence' AND "organization_id" IS NOT NULL AND "resource_id" = "organization_id")
           OR ("resource_type" = 'platform_user_directory' AND "organization_id" IS NULL
               AND "resource_id" = '00000000-0000-4000-8000-000000000001'::uuid)
+          OR ("resource_type" = 'platform_organization_directory' AND "organization_id" IS NULL
+              AND "resource_id" = '00000000-0000-4000-8000-000000000002'::uuid)
         ),
         CONSTRAINT "CHK_platform_sensitive_access_purpose" CHECK ("purpose" IN ('security_incident', 'fraud_investigation', 'legal_compliance', 'dispute_resolution', 'user_support', 'data_subject_request')),
         CONSTRAINT "CHK_platform_sensitive_access_status" CHECK ("status" IN ('pending', 'approved', 'denied', 'revoked')),
