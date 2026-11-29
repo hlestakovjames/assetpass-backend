@@ -13,6 +13,7 @@ export class OrganizationAssetsController {
   constructor(private readonly service: AssetsService) {}
 
   @Post('registrations')
+  @UseGuards(CookieCsrfGuard)
   create(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
@@ -30,6 +31,7 @@ export class OrganizationAssetsController {
   }
 
   @Post('registrations/:applicationId/review')
+  @UseGuards(CookieCsrfGuard)
   review(
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
