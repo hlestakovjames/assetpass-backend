@@ -16,11 +16,8 @@ import { Organization, OrganizationStatus } from '../src/organizations/entities/
 import { OrganizationMembership, OrganizationMembershipStatus } from '../src/organizations/entities/organization-membership.entity';
 import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
 import { OrganizationRole } from '../src/access-control/entities/organization-role.entity';
-import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
 import { User, UserApprovalStatus, UserStatus } from '../src/identity/entities/user.entity';
 import { OrganizationOnboardingEvidence } from '../src/organizations/entities/organization-onboarding-evidence.entity';
-import { OrganizationOnboardingSession } from '../src/organizations/entities/organization-onboarding-session.entity';
-import { OrganizationMembershipEvent } from '../src/organizations/entities/organization-membership-event.entity';
 
 const ids = {
   organizations: [randomUUID(), randomUUID()],
@@ -109,7 +106,6 @@ async function run() {
     for (let i = 0; i < ids.claimantUsers.length; i++) await createUser(ids.claimantUsers[i], claimantEmails[i]);
     await createUser(ids.existingOwnerUser, existingOwnerEmail);
 
-    const organizations = dataSource.getRepository(Organization);
     const appointments = dataSource.getRepository(OrganizationGovernanceAppointment);
     const memberships = dataSource.getRepository(OrganizationMembership);
     const membershipRoles = dataSource.getRepository(OrganizationMembershipRole);
