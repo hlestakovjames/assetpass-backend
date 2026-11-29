@@ -197,6 +197,63 @@ export class OrganizationEvidenceStorageService {
     };
   }
 
+  async readObjectPrefix(objectKey: string, byteCount = 1024): Promise<Buffer> {
+    if (!Number.isInteger(byteCount) || byteCount < 8 || byteCount > 4096) {
+      throw new ServiceUnavailableException('The evidence signature inspection range is invalid.');
+    }
+    const config = this.getConfig();
+    const url = this.objectUrl(config, objectKey);
+    const now = new Date();
+    const amzDate = formatAmzDate(now);
+    const dateStamp = amzDate.slice(0, 8);
+    const credentialScope = `${dateStamp}/${config.region}/s3/aws4_request`;
+    const range = `bytes=0-${byteCount - 1}`;
+    const signedHeaders = 'host;range;x-amz-content-sha256;x-amz-date';
+    const canonicalHeaders = [
+      `host:${url.host}`,
+      `range:${range}`,
+      'x-amz-content-sha256:UNSIGNED-PAYLOAD',
+      `x-amz-date:${amzDate}`,
+    ].join('\\n') + '\\n';
+    const canonicalRequest = [
+      'GET',
+      url.pathname,
+      '',
+      canonicalHeaders,
+      signedHeaders,
+      'UNSIGNED-PAYLOAD',
+    ].join('\\n');
+    const stringToSign = [
+      'AWS4-HMAC-SHA256',
+      amzDate,
+      credentialScope,
+      sha256(canonicalRequest),
+    ].join('\\n');
+    const signature = hmacHex(signingKey(config.secretAccessKey, dateStamp, config.region), stringToSign);
+    const authorization = [
+      'AWS4-HMAC-SHA256',
+      `Credential=${config.accessKeyId}/${credentialScope},`,
+      `SignedHeaders=${signedHeaders},`,
+      `Signature=${signature}`,
+    ].join(' ');
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: authorization,
+        Range: range,
+        'x-amz-date': amzDate,
+        'x-amz-content-sha256': 'UNSIGNED-PAYLOAD',
+      },
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      throw new ServiceUnavailableException('The uploaded evidence file signature could not be inspected in private storage.');
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    return bytes.subarray(0, byteCount);
+  }
+
   async deleteObject(objectKey: string): Promise<void> {
     const config = this.getConfig();
     const url = this.objectUrl(config, objectKey);
