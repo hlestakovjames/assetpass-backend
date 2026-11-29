@@ -28,6 +28,7 @@ export class PlatformOrganizationsController {
     return this.service.list(status);
   }
   @Patch(':id/status') @RequirePlatformPermission('platform.organizations.review')
+  @UseGuards(CookieCsrfGuard)
   async review(@Param('id') id: string, @Req() request: AuthenticatedRequest, @Body() body: { status: OrganizationStatus; note?: string }) {
     await this.sensitiveAccess.assertActiveGrant(
       request.user.id, 'platform_organization_directory', PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID, null,
