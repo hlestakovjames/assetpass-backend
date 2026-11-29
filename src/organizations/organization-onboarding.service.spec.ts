@@ -577,13 +577,13 @@ describe('OrganizationOnboardingService', () => {
     appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      objectKey: 'organization-onboarding/pending/application-1/evidence-1', contentType: 'application/pdf',
+      objectKey: 'organization-onboarding/verified/application-1/evidence-1', contentType: 'application/pdf',
       originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
     });
     const result = await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1');
     expect(result.downloadUrl).toBe('https://storage.example/download');
     expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
-      'organization-onboarding/pending/application-1/evidence-1', 'application/pdf', 'registration.pdf', 300,
+      'organization-onboarding/verified/application-1/evidence-1', 'application/pdf', 'registration.pdf', 300,
     );
     expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({ actorUserId: 'reviewer-1' }));
   });
@@ -593,12 +593,12 @@ describe('OrganizationOnboardingService', () => {
     appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      objectKey: 'organization-onboarding/pending/application-1/evidence-1', contentType: 'application/pdf',
+      objectKey: 'organization-onboarding/verified/application-1/evidence-1', contentType: 'application/pdf',
       originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
     });
     await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1', 23);
     expect(evidenceStorage.createPresignedDownload).toHaveBeenCalledWith(
-      'organization-onboarding/pending/application-1/evidence-1', 'application/pdf', 'registration.pdf', 23,
+      'organization-onboarding/verified/application-1/evidence-1', 'application/pdf', 'registration.pdf', 23,
     );
   });
 
