@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -56,13 +56,23 @@ export class PlatformOrganizationsController {
   }
   @Get(':organizationId/evidence/:evidenceId/download-url')
   @RequirePlatformPermission('platform.organizations.review')
-  downloadEvidence(
+  async downloadEvidence(
     @Param('organizationId') organizationId: string,
     @Param('evidenceId') evidenceId: string,
     @Req() request: AuthenticatedRequest,
   ) {
-    return this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId)
-      .then(() => this.onboarding.createEvidenceDownloadUrl(organizationId, evidenceId, request.user.id));
+    const grant = await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'organization_evidence', organizationId, organizationId,
+    );
+    const remainingSeconds = grant.expiresAt
+      ? Math.floor((new Date(grant.expiresAt).getTime() - Date.now()) / 1000)
+      : 0;
+    if (remainingSeconds < 1) {
+      throw new ForbiddenException('The sensitive evidence access grant has expired.');
+    }
+    return this.onboarding.createEvidenceDownloadUrl(
+      organizationId, evidenceId, request.user.id, Math.min(300, remainingSeconds),
+    );
   }
 
   @Patch(':organizationId/evidence/:evidenceId/review')
