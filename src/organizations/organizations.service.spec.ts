@@ -302,6 +302,7 @@ describe('OrganizationsService organization authorization and membership history
     };
     const auditRepository = { save: jest.fn().mockResolvedValue(undefined) };
     const manager = {
+      query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => {
         if (entity === Organization) return organizationRepository;
         if (entity === OrganizationMembership) return membershipRepository;
