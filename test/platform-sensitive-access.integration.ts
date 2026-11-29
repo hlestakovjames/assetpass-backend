@@ -138,7 +138,7 @@ async function run() {
       'Independent approval for the documented security investigation.',
     );
     await dataSource.query(
-      'UPDATE platform_sensitive_access_grants SET expires_at = now() - interval \'1 minute\' WHERE id = $1',
+      'UPDATE platform_sensitive_access_grants SET approved_at = now() - interval \'6 minutes\', expires_at = now() - interval \'1 minute\' WHERE id = $1',
       [expiredRequest.id],
     );
     await assert.rejects(
