@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import {
   PLATFORM_ANY_PERMISSIONS_KEY,
   PLATFORM_PERMISSION_KEY,
