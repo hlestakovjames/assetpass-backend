@@ -40,6 +40,50 @@ export class OrganizationsController {
     return this.service.listRoles(request.user.id, organizationId);
   }
 
+  @Get(':organizationId/permissions')
+  listOrganizationPermissions(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.service.listOrganizationPermissions(request.user.id, organizationId);
+  }
+
+  @Post(':organizationId/roles')
+  @UseGuards(CookieCsrfGuard)
+  createCustomRole(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Body() body: { key?: unknown; name?: unknown; description?: unknown },
+  ) {
+    return this.service.createCustomRole(request.user.id, organizationId, body);
+  }
+
+  @Put(':organizationId/roles/:roleId/permissions')
+  @UseGuards(CookieCsrfGuard)
+  replaceCustomRolePermissions(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('roleId') roleId: string,
+    @Body() body: { permissionKeys?: unknown; reason?: string },
+  ) {
+    return this.service.replaceCustomRolePermissions(
+      request.user.id, organizationId, roleId, body?.permissionKeys, body?.reason ?? '',
+    );
+  }
+
+  @Delete(':organizationId/roles/:roleId')
+  @UseGuards(CookieCsrfGuard)
+  deactivateCustomRole(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('roleId') roleId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.deactivateCustomRole(
+      request.user.id, organizationId, roleId, body?.reason ?? '',
+    );
+  }
+
   @Get(':organizationId/members')
   listMembers(@Req() request: AuthenticatedRequest, @Param('organizationId') organizationId: string) {
     return this.service.listMembers(request.user.id, organizationId);
@@ -325,8 +369,8 @@ export class OrganizationsController {
     @Req() request: AuthenticatedRequest,
     @Param('organizationId') organizationId: string,
     @Param('membershipId') membershipId: string,
-    @Body() body: { roleKey: string },
+    @Body() body: { roleKey: string; reason?: string },
   ) {
-    return this.service.changeMemberRole(request.user.id, organizationId, membershipId, body?.roleKey);
+    return this.service.changeMemberRole(request.user.id, organizationId, membershipId, body?.roleKey, body?.reason ?? '');
   }
 }
