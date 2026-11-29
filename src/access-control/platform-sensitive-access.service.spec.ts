@@ -224,6 +224,46 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('allows the original requester to revoke their own approved sensitive access grant', async () => {
+    const grant = {
+      id: 'grant-1',
+      requesterUserId: actorId,
+      approverUserId: '33333333-3333-4333-8333-333333333333',
+      resourceType: 'organization_evidence',
+      resourceId: organizationId,
+      organizationId,
+      status: PlatformSensitiveAccessStatus.APPROVED,
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    };
+    const grantRepository = {
+      findOne: jest.fn().mockResolvedValue(grant),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const auditSave = jest.fn().mockResolvedValue({});
+    const query = jest.fn().mockResolvedValue([]);
+    const dataSource = {
+      transaction: jest.fn(async (callback: (manager: unknown) => Promise<unknown>) => callback({
+        getRepository: (entity: unknown) => entity === PlatformSensitiveAccessGrant
+          ? grantRepository : { save: auditSave },
+        query,
+      })),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    const result = await service.revoke(actorId, 'grant-1', 'The requested review is complete.');
+
+    expect(result.status).toBe(PlatformSensitiveAccessStatus.REVOKED);
+    expect(grantRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      revokedAt: expect.any(Date),
+      revocationReason: 'The requested review is complete.',
+    }));
+    expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: actorId,
+      action: 'platform.sensitive_access.revoked',
+      reason: 'The requested review is complete.',
+    }));
+  });
+
   it('rejects self-approval of a sensitive access request', async () => {
     const grantRepository = {
       findOne: jest.fn().mockResolvedValue({
