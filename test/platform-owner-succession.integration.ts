@@ -9,6 +9,7 @@ import { PlatformGovernanceState } from '../src/platform-governance/entities/pla
 import { PlatformOwnerSuccession, SuccessionStatus } from '../src/platform-governance/entities/platform-owner-succession.entity';
 import { PlatformRole, PlatformRoleName } from '../src/platform-governance/entities/platform-role.entity';
 import { PlatformOwnerSuccessionService } from '../src/platform-governance/platform-owner-succession.service';
+import { PlatformSuccessionExecutor } from '../src/platform-governance/platform-succession-executor';
 
 const successorId = randomUUID();
 
@@ -34,6 +35,9 @@ async function run() {
   const roleRepository = dataSource.getRepository(PlatformRole);
   const successionRepository = dataSource.getRepository(PlatformOwnerSuccession);
   const auditRepository = dataSource.getRepository(PlatformAuditLog);
+  const successionExecutor = new PlatformSuccessionExecutor(
+    process.env.SUCCESSION_DATABASE_URL ?? process.env.DATABASE_URL!,
+  );
 
   try {
     // The preceding private-record integration probe establishes an approved
@@ -68,7 +72,7 @@ async function run() {
     governanceState.currentOwnerUserId ??= ownerId;
     await stateRepository.save(governanceState);
 
-    const service = new PlatformOwnerSuccessionService(dataSource);
+    const service = new PlatformOwnerSuccessionService(dataSource, successionExecutor);
     const invitation = await service.initiateRoutineSuccession(
       ownerId,
       successorId,
@@ -128,6 +132,7 @@ async function run() {
   } finally {
     // CI owns a disposable database. Preserve the completed succession and its
     // audit evidence as a coherent final state; do not rewrite append-only history.
+    await successionExecutor.close();
     await dataSource.destroy();
   }
 }
