@@ -258,7 +258,6 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         IF EXISTS (
           SELECT 1 FROM public.platform_owner_successions
           WHERE "status" IN ('pending', 'approved')
-          FOR UPDATE
         ) THEN
           RAISE EXCEPTION 'A protected Global Administrator succession is already in progress.'
             USING ERRCODE = '23505';
