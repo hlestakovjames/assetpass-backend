@@ -267,7 +267,7 @@ async function run() {
     );
     const managerInventory = await assets.listOrganizationAssets(ids.users[0], ids.organizations[0]);
     assert.ok(managerInventory.some((item) => item.id === approvalResult.asset!.id));
-    assert.ok(managerInventory.some((item) => item.id === outsideApproval.asset!.id));
+    assert.ok(managerInventory.some((item) => item.id === outsideApprovalResult.asset!.id));
     console.log('PASS: PostgreSQL organization inventory list/detail enforces assigned-department visibility and preserves organization-wide Asset Manager access.');
 
     const rejectedApplication = await assets.createOrganizationRegistration(ids.users[0], ids.organizations[0], {
