@@ -3,13 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import cookieParser = require('cookie-parser');
 
 import { AppModule } from './app.module';
-import { getTrustedOrigins } from './auth/utils/trusted-origins';
+import { getApplicationCorsOptions } from './auth/utils/cors-options';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);
 
-  const trustedOrigins = getTrustedOrigins(config);
   const expressInstance = app.getHttpAdapter().getInstance() as {
     set: (name: string, value: number) => void;
   };
@@ -19,25 +18,7 @@ async function bootstrap() {
 
   app.use(cookieParser());
 
-  app.enableCors({
-    origin: trustedOrigins,
-    credentials: true,
-    methods: [
-      'GET',
-      'POST',
-      'PUT',
-      'PATCH',
-      'DELETE',
-      'OPTIONS',
-    ],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'X-CSRF-Token',
-      'X-Organization-Onboarding-Session',
-    ],
-    maxAge: 600,
-  });
+  app.enableCors(getApplicationCorsOptions(config));
 
   app.enableShutdownHooks();
 
