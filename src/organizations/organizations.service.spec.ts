@@ -35,6 +35,7 @@ describe('OrganizationsService organization authorization and membership history
       findOneBy: jest.fn().mockResolvedValue(null),
     };
     const users = { findOne: jest.fn() };
+    const membershipRoles = { find: jest.fn().mockResolvedValue([]) };
     const dataSource = {
       getRepository: jest.fn().mockReturnValue({ findOneBy: jest.fn().mockResolvedValue(null) }),
     } as unknown as DataSource;
@@ -43,13 +44,13 @@ describe('OrganizationsService organization authorization and membership history
       organizations as unknown as Repository<Organization>,
       memberships as unknown as Repository<OrganizationMembership>,
       {} as Repository<OrganizationRole>,
-      {} as Repository<OrganizationMembershipRole>,
+      membershipRoles as unknown as Repository<OrganizationMembershipRole>,
       {} as Repository<OrganizationRolePermission>,
       {} as Repository<Permission>,
       users as unknown as Repository<User>,
       { resolveSelection: jest.fn() } as unknown as LocationsService,
     );
-    return { service, queryBuilder, users, organizations, memberships, dataSource };
+    return { service, queryBuilder, users, organizations, memberships, membershipRoles, dataSource };
   }
 
   it('denies workspace access when the user has no active organization permission', async () => {
@@ -68,6 +69,48 @@ describe('OrganizationsService organization authorization and membership history
       'role',
       expect.stringContaining('role.organization_id = membership.organization_id'),
     );
+  });
+
+  it('returns only a minimal organization summary to ordinary active workspace members', async () => {
+    const { service, queryBuilder, memberships, organizations, membershipRoles } = createService(1);
+    queryBuilder.getCount.mockResolvedValue(1);
+    memberships.findOneBy.mockResolvedValue({
+      id: 'active-membership',
+      status: OrganizationMembershipStatus.ACTIVE,
+    } as never);
+    organizations.findOneBy.mockResolvedValue({
+      id: organizationId,
+      displayName: 'Example Organization',
+      category: 'company',
+      city: 'Nairobi',
+      county: 'Nairobi',
+      status: OrganizationStatus.ACTIVE,
+      legalName: 'Example Organization Holdings Limited',
+      registrationNumber: 'REG-PRIVATE-001',
+      contactEmail: 'private-contact@example.test',
+      contactPhone: '+254700000000',
+      taxIdentifier: 'TAX-PRIVATE-001',
+      physicalAddress: 'Private street address',
+    } as never);
+
+    const workspace = await service.getWorkspace(userId, organizationId);
+
+    expect(workspace.organization).toEqual({
+      id: organizationId,
+      displayName: 'Example Organization',
+      category: 'company',
+      city: 'Nairobi',
+      county: 'Nairobi',
+      status: OrganizationStatus.ACTIVE,
+    });
+    expect(workspace.organization).not.toHaveProperty('legalName');
+    expect(workspace.organization).not.toHaveProperty('registrationNumber');
+    expect(workspace.organization).not.toHaveProperty('contactEmail');
+    expect(workspace.organization).not.toHaveProperty('taxIdentifier');
+    expect(workspace.organization).not.toHaveProperty('physicalAddress');
+    expect(membershipRoles.find).toHaveBeenCalledWith({
+      where: { membershipId: 'active-membership', revokedAt: expect.anything() },
+    });
   });
 
   it('keeps Founding Owner governance authority separate from operational member and role administration', async () => {
