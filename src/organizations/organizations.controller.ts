@@ -35,6 +35,11 @@ export class OrganizationsController {
     return this.service.getWorkspace(request.user.id, organizationId);
   }
 
+  @Get(':organizationId/roles')
+  listRoles(@Req() request: AuthenticatedRequest, @Param('organizationId') organizationId: string) {
+    return this.service.listRoles(request.user.id, organizationId);
+  }
+
   @Get(':organizationId/members')
   listMembers(@Req() request: AuthenticatedRequest, @Param('organizationId') organizationId: string) {
     return this.service.listMembers(request.user.id, organizationId);
