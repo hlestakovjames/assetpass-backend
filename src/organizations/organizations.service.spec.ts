@@ -153,7 +153,7 @@ describe('OrganizationsService organization authorization and membership history
       organizationId,
       membership.id,
       OrganizationMembershipStatus.REMOVED,
-      'Documented removal after the member left the organization.',
+      'Membership removed after the member left the organization.',
     );
 
     expect(result).toEqual({
