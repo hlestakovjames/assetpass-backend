@@ -536,7 +536,7 @@ export class ApplicationEntitlementsService {
         organizationId,
       );
       if (
-        (authorityBasis === 'organization_owner_approval' && grantorMembership.role_key !== 'organization_owner') ||
+        (authorityBasis === 'organization_owner_approval' && !['founding_owner', 'organization_owner'].includes(grantorMembership.role_key)) ||
         (authorityBasis === 'organization_admin_approval' && grantorMembership.role_key !== 'organization_admin')
       ) {
         throw new ForbiddenException('The selected authority basis does not match the grantor organization role.');
@@ -690,6 +690,29 @@ export class ApplicationEntitlementsService {
     actorUserId: string,
     organizationId: string,
   ): Promise<MembershipPermissionRow> {
+    const foundingOwnerRows = await manager.query(
+      `SELECT membership.id AS membership_id, 'founding_owner' AS role_key
+       FROM organization_memberships membership
+       INNER JOIN organizations organization
+         ON organization.id = membership.organization_id
+       INNER JOIN users user_account ON user_account.id = membership.user_id
+       INNER JOIN organization_governance_appointments appointment
+         ON appointment.organization_id = organization.id
+         AND appointment.user_id = membership.user_id
+         AND appointment.appointment_type = 'founding_owner'
+         AND appointment.status = 'active'
+       WHERE membership.organization_id = $1
+         AND membership.user_id = $2
+         AND membership.status = 'active'
+         AND organization.status = 'active'
+         AND user_account.status = 'active'
+         AND user_account.approval_status = 'approved'
+         AND user_account.deactivated_at IS NULL
+       LIMIT 1`,
+      [organizationId, actorUserId],
+    ) as MembershipPermissionRow[];
+    if (foundingOwnerRows.length) return foundingOwnerRows[0];
+
     const rows = await manager.query(
       `SELECT DISTINCT membership.id AS membership_id, role.key AS role_key
        FROM organization_memberships membership
@@ -708,7 +731,7 @@ export class ApplicationEntitlementsService {
        INNER JOIN permissions permission
          ON permission.id = role_permission.permission_id
          AND permission.scope = 'organization'
-         AND permission.key = 'organization.marketplace.manage'
+         AND permission.key IN ('organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage')
        WHERE membership.organization_id = $1
          AND membership.user_id = $2
          AND membership.status = 'active'
