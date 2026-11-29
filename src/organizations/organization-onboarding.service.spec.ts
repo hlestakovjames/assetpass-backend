@@ -364,6 +364,37 @@ describe('OrganizationOnboardingService', () => {
     }));
     expect(result.status).toBe('active');
   });
+  it('refuses an initial claim when an active Founding Owner already exists', async () => {
+    const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, appointmentRepo, membershipRoleRepo } = setup();
+    dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
+    manager.query.mockResolvedValue([{ id: application.id }]);
+    appRepo.findOneBy.mockResolvedValue({
+      ...application,
+      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      organizationId: 'organization-1',
+      emailVerifiedAt: new Date(),
+      claimTokenHash: 'hash',
+    });
+    userRepo.findOneBy.mockResolvedValue({
+      id: 'user-1', email: 'amina@example.org', status: 'active', approvalStatus: 'approved',
+    });
+    orgRepo.findOneBy.mockResolvedValue({ id: 'organization-1', status: 'active' });
+    membershipRepo.findOneBy.mockResolvedValue(null);
+    appointmentRepo.findOneBy.mockResolvedValue({
+      id: 'existing-founding-owner', organizationId: 'organization-1', userId: 'prior-owner',
+      appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+      status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+    });
+
+    await expect(service.claimWithToken('user-1', 'c'.repeat(43))).rejects.toBeInstanceOf(ConflictException);
+
+    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
+    expect(membershipRepo.save).toHaveBeenCalled();
+    expect(membershipRoleRepo.save).toHaveBeenCalled();
+    expect(appointmentRepo.save).not.toHaveBeenCalled();
+    expect(appRepo.save).not.toHaveBeenCalled();
+  });
+
   it('fails the organization claim atomically when the system Asset Manager role is unavailable', async () => {
     const { service, manager, dataSource, appRepo, userRepo, orgRepo, membershipRepo, organizationRoleRepo, appointmentRepo } = setup();
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
