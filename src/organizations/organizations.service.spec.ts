@@ -160,6 +160,23 @@ describe('OrganizationsService organization authorization and membership history
     });
   });
 
+  it('does not expose membership history when the membership belongs to another organization', async () => {
+    const { service, memberships, dataSource } = createService(1);
+    memberships.findOneBy.mockResolvedValue(null);
+
+    await expect(service.getMembershipHistory(
+      userId,
+      organizationId,
+      'membership-from-another-organization',
+    )).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(memberships.findOneBy).toHaveBeenCalledWith({
+      id: 'membership-from-another-organization',
+      organizationId,
+    });
+    expect(dataSource.getRepository).not.toHaveBeenCalled();
+  });
+
   it('grants Founding Owner membership administration and operational role appointment without asset-operation permissions', async () => {
     const { service, queryBuilder, memberships, dataSource } = createService();
     queryBuilder.getCount.mockResolvedValue(0);
