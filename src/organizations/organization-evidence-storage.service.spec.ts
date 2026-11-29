@@ -108,10 +108,10 @@ describe('OrganizationEvidenceStorageService', () => {
     const service = new OrganizationEvidenceStorageService();
     await service.copyObject(
       'organization-onboarding/pending/application-1/evidence-1',
-      'organization-onboarding/verified/application-1/evidence-1/version-1',
+      'organization-onboarding/immutable/application-1/evidence-1/version-1',
     );
     const [requestUrl, requestOptions] = fetchMock.mock.calls[0];
-    expect(String(requestUrl)).toContain('/asset-evidence/organization-onboarding/verified/application-1/evidence-1/version-1');
+    expect(String(requestUrl)).toContain('/asset-evidence/organization-onboarding/immutable/application-1/evidence-1/version-1');
     expect(requestOptions?.method).toBe('PUT');
     const requestHeaders = requestOptions?.headers as Record<string, string>;
     expect(requestHeaders['x-amz-copy-source']).toBe('/asset-evidence/organization-onboarding/pending/application-1/evidence-1');
