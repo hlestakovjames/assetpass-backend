@@ -742,6 +742,21 @@ export class OrganizationsService {
     if (!assignment) throw new ForbiddenException('You are not assigned to this department.');
   }
 
+  async getMyFoundingOwnerSuccession(actorUserId: string, organizationId: string) {
+    const membership = await this.memberships.findOneBy({
+      organizationId, userId: actorUserId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    if (!membership) throw new ForbiddenException('An active organization membership is required.');
+    return this.dataSource.getRepository(OrganizationGovernanceSuccession).find({
+      where: {
+        organizationId,
+        proposedSuccessorUserId: actorUserId,
+        status: OrganizationGovernanceSuccessionStatus.PENDING_ACCEPTANCE,
+      },
+      order: { initiatedAt: 'DESC' },
+    });
+  }
+
   async getFoundingOwnerSuccession(actorUserId: string, organizationId: string) {
     const organization = await this.organizations.findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
     if (!organization) throw new NotFoundException('Active organization workspace not found.');
