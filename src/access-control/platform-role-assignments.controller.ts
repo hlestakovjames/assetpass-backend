@@ -18,7 +18,7 @@ import { In, IsNull, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { User, UserStatus } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import {
   PLATFORM_ROLE_DEFINITIONS,
   PlatformRole,
@@ -104,8 +104,8 @@ export class PlatformRoleAssignmentsController {
       throw new BadRequestException('Select an assignable platform role. Global Administrator appointments use the protected governance process.');
     }
     const user = await this.users.findOne({
-      where: { id: body.userId, status: UserStatus.ACTIVE },
-      select: { id: true, status: true },
+      where: { id: body.userId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: IsNull() },
+      select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
     });
     if (!user) throw new NotFoundException('An active user account was not found.');
     const existing = await this.roles.findOne({
