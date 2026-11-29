@@ -183,6 +183,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       SELECT r.id, p.id
       FROM "organization_roles" r
       JOIN "permissions" p ON p.key IN (
+        'organization.roles.read',
         'organization.marketplace.participation.manage',
         'organization.marketplace.representatives.manage'
       )
