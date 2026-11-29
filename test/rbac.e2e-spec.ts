@@ -256,6 +256,32 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     }));
   });
 
+  it('revokes a delegated platform role with a reason and records the audit event', async () => {
+    rolesRepository.findOne.mockResolvedValue({
+      id: ASSIGNMENT_ID,
+      role: PlatformRoleName.MODERATOR,
+      userId: TARGET_ID,
+      revokedAt: null,
+    });
+
+    const response = await request(app.getHttpServer())
+      .delete(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}`)
+      .send({ reason: 'Moderation appointment ended after the assigned duties concluded.' })
+      .expect(200);
+
+    expect(response.body).toEqual({ id: ASSIGNMENT_ID, revoked: true });
+    expect(rolesRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      id: ASSIGNMENT_ID,
+      revokedAt: expect.any(Date),
+    }));
+    expect(auditRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: ACTOR_ID,
+      action: 'platform.role.revoked',
+      entityId: ASSIGNMENT_ID,
+      reason: 'Moderation appointment ended after the assigned duties concluded.',
+    }));
+  });
+
   it('rejects platform role appointments for users who are not approved and active', async () => {
     usersRepository.findOne.mockResolvedValue(null);
     const response = await request(app.getHttpServer())
