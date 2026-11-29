@@ -575,7 +575,7 @@ export class OrganizationOnboardingService {
       })),
     };
   }
-  async createEvidenceDownloadUrl(organizationId: string, evidenceId: string, reviewerUserId: string) {
+  async createEvidenceDownloadUrl(organizationId: string, evidenceId: string, reviewerUserId: string, expiresInSeconds = 300) {
     const applications = await this.applications.find({
       where: { organizationId },
       order: { createdAt: 'DESC' },
@@ -587,7 +587,7 @@ export class OrganizationOnboardingService {
     if (!record || record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
       throw new NotFoundException('Uploaded organisation evidence was not found.');
     }
-    const download = this.evidenceStorage.createPresignedDownload(record.objectKey, record.contentType, record.originalFileName);
+    const download = this.evidenceStorage.createPresignedDownload(record.objectKey, record.contentType, record.originalFileName, expiresInSeconds);
     await this.dataSource.getRepository(PlatformAuditLog).save({
       actorUserId: reviewerUserId,
       action: 'organization.onboarding.evidence.review_download_url_issued',
