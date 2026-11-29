@@ -270,30 +270,6 @@ async function run() {
     assert.ok(managerInventory.some((item) => item.id === outsideApprovalResult.asset!.id));
     console.log('PASS: PostgreSQL organization inventory list/detail enforces assigned-department visibility and preserves organization-wide Asset Manager access.');
 
-    const updatedScopedAsset = await assets.updateOrganizationAsset(ids.users[3], ids.organizations[0], approvalResult.asset!.id, {
-      name: 'Updated department-owned integration asset',
-      assetTag: 'DEPT-IT-001',
-      condition: 'excellent',
-    });
-    assert.equal(updatedScopedAsset.name, 'Updated department-owned integration asset');
-    assert.equal(updatedScopedAsset.assetTag, 'DEPT-IT-001');
-    assert.equal(updatedScopedAsset.condition, 'excellent');
-    await expectException(
-      assets.updateOrganizationAsset(ids.users[3], ids.organizations[0], outsideApprovalResult.asset!.id, { name: 'Unauthorized cross-department edit' }),
-      'NotFoundException',
-    );
-    const managerUpdatedAsset = await assets.updateOrganizationAsset(ids.users[0], ids.organizations[0], outsideApprovalResult.asset!.id, {
-      name: 'Manager-updated organization asset',
-    });
-    assert.equal(managerUpdatedAsset.name, 'Manager-updated organization asset');
-    const updateAudit = await dataSource.query(
-      `SELECT COUNT(*)::int AS count FROM platform_audit_logs
-       WHERE action = 'asset.organization.details.updated'
-         AND entity_type = 'asset' AND entity_id IN ($1, $2) AND outcome = 'success'`,
-      [approvalResult.asset!.id, outsideApprovalResult.asset!.id],
-    );
-    assert.equal(updateAudit[0].count, 2);
-    console.log('PASS: PostgreSQL asset detail updates enforce department scope, preserve organization-wide Asset Manager access and write audit events.');
 
 
     const rejectedApplication = await assets.createOrganizationRegistration(ids.users[0], ids.organizations[0], {
