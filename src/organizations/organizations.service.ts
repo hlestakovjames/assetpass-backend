@@ -1483,7 +1483,7 @@ export class OrganizationsService {
     const optionalText = (key: keyof typeof input, max: number, label: string) => {
       if (input[key] === undefined) return undefined;
       if (typeof input[key] !== 'string') throw new BadRequestException(`Enter a valid ${label}.`);
-      const value = (input[key] as string).trim().replace(/\\s+/g, ' ');
+      const value = (input[key] as string).trim().replace(/\s+/g, ' ');
       if (value.length > max) throw new BadRequestException(`${label} must not exceed ${max} characters.`);
       return value || null;
     };
@@ -1499,7 +1499,7 @@ export class OrganizationsService {
     }
     const contactEmail = optionalText('contactEmail', 320, 'contact email');
     if (contactEmail !== undefined) {
-      if (!contactEmail || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contactEmail)) {
+      if (!contactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
         throw new BadRequestException('Enter a valid organization contact email.');
       }
       updates.contactEmail = contactEmail.toLowerCase();
@@ -1508,7 +1508,7 @@ export class OrganizationsService {
     if (contactPhone !== undefined) updates.contactPhone = contactPhone;
     const website = optionalText('website', 500, 'website');
     if (website !== undefined) {
-      if (website && !/^https?:\\/\\//i.test(website)) throw new BadRequestException('Website must start with http:// or https://.');
+      if (website && !/^https?:\/\//i.test(website)) throw new BadRequestException('Website must start with http:// or https://.');
       updates.website = website;
     }
     const description = optionalText('description', 5000, 'description');
