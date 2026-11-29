@@ -104,6 +104,8 @@ describe('validateEnvironment trusted origins', () => {
       validateEnvironment({
         ...baseEnvironment,
         NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+        SUCCESSION_DATABASE_URL: 'postgresql://assetpass_succession_executor:secret@db.example.com/assetpass',
         APP_ORIGIN: 'https://app.example.com',
         TRUSTED_ORIGINS: 'https://app.example.com,http://localhost:3000',
       }),
@@ -142,6 +144,8 @@ describe('validateEnvironment trusted origins', () => {
     const result = validateEnvironment({
       ...baseEnvironment,
       NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+      SUCCESSION_DATABASE_URL: 'postgresql://assetpass_succession_executor:secret@db.example.com/assetpass',
       APP_ORIGIN: 'https://app.example.com',
       TRUSTED_ORIGINS: 'https://app.example.com,https://admin.example.com',
     });
