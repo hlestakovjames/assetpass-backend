@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import dataSource from '../src/database/data-source';
 import { OrganizationsService } from '../src/organizations/organizations.service';
-import { Organization, OrganizationStatus } from '../src/organizations/entities/organization.entity';
+import { Organization } from '../src/organizations/entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from '../src/organizations/entities/organization-membership.entity';
 import { OrganizationRole } from '../src/access-control/entities/organization-role.entity';
 import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
