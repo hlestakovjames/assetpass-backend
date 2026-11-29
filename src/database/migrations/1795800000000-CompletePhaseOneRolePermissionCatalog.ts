@@ -12,7 +12,7 @@ import { MigrationInterface, QueryRunner } from 'typeorm';
  */
 export class CompletePhaseOneRolePermissionCatalog1795800000000
   implements MigrationInterface {
-  name = 'CompletePhaseOneRolePermissionCatalog1795800000';
+  name = 'CompletePhaseOneRolePermissionCatalog1795800000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
