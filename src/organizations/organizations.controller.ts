@@ -116,6 +116,19 @@ export class OrganizationsController {
     );
   }
 
+  @Post(':organizationId/governance/succession/:successionId/reject')
+  @UseGuards(CookieCsrfGuard)
+  rejectFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('successionId') successionId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.rejectFoundingOwnerSuccession(
+      request.user.id, organizationId, successionId, body?.reason ?? '',
+    );
+  }
+
   @Post(':organizationId/governance/succession/:successionId/accept')
   @UseGuards(CookieCsrfGuard)
   acceptFoundingOwnerSuccession(
