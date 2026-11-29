@@ -106,6 +106,57 @@ jobs:
         run: npm run migration:run
       - name: Verify applied migrations
         run: npm run migration:show
+      - name: Verify Phase 1 RBAC catalog and Founding Owner migration
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $rbac_catalog$
+          DECLARE
+            role_constraint text;
+          BEGIN
+            IF to_regclass('public.organization_governance_appointments') IS NULL THEN
+              RAISE EXCEPTION 'Founding Owner governance appointment table is missing.';
+            END IF;
+            IF (
+              SELECT COUNT(*) FROM organization_roles
+              WHERE organization_id IS NULL AND is_active = TRUE
+                AND key IN ('asset_manager', 'department_manager', 'technician', 'asset_custodian', 'auditor')
+            ) <> 5 THEN
+              RAISE EXCEPTION 'The five operational organization roles are not all active.';
+            END IF;
+            IF EXISTS (
+              SELECT 1 FROM organization_roles
+              WHERE organization_id IS NULL AND key = 'organization_owner' AND is_active = TRUE
+            ) THEN
+              RAISE EXCEPTION 'Legacy organization_owner must be inactive after governance separation.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM permissions WHERE key = 'organization.governance.manage' AND scope = 'organization'
+            ) OR NOT EXISTS (
+              SELECT 1 FROM permissions WHERE key = 'platform.analytics.assets.view' AND scope = 'platform'
+            ) THEN
+              RAISE EXCEPTION 'Expected Phase 1 RBAC permissions are missing.';
+            END IF;
+            SELECT pg_get_constraintdef(oid) INTO role_constraint
+            FROM pg_constraint WHERE conname = 'CHK_platform_roles_role';
+            IF role_constraint IS NULL
+              OR role_constraint NOT LIKE '%Executive/Corporate Management%'
+              OR role_constraint NOT LIKE '%Department/Business Unit Manager%'
+              OR role_constraint NOT LIKE '%Moderator%' THEN
+              RAISE EXCEPTION 'The complete platform role constraint is missing or incomplete.';
+            END IF;
+            IF EXISTS (
+              SELECT 1
+              FROM organization_role_permissions rp
+              INNER JOIN organization_roles r ON r.id = rp.role_id
+              INNER JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'auditor'
+                AND p.key IN ('organization.assets.manage', 'organization.members.manage', 'organization.roles.manage')
+            ) THEN
+              RAISE EXCEPTION 'Auditor must not receive organization mutation or role-management permissions.';
+            END IF;
+          END;
+          $rbac_catalog$;
+          SQL
       - name: Verify membership history database guards
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -339,6 +390,8 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back Phase 1 RBAC catalog and Founding Owner migration
+        run: npm run migration:revert
       - name: Roll back organisation onboarding application channel migration
         run: npm run migration:revert
       - name: Roll back organisation Marketplace consent history migration
