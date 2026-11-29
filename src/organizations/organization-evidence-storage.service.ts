@@ -29,6 +29,7 @@ type StorageConfig = {
 };
 
 const UPLOAD_URL_TTL_SECONDS = 300;
+const DOWNLOAD_URL_TTL_SECONDS = 300;
 const DEFAULT_BUCKET = 'asset-evidence';
 
 @Injectable()
@@ -65,7 +66,7 @@ export class OrganizationEvidenceStorageService {
       ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
       ['X-Amz-Credential', `${config.accessKeyId}/${credentialScope}`],
       ['X-Amz-Date', amzDate],
-      ['X-Amz-Expires', String(UPLOAD_URL_TTL_SECONDS)],
+      ['X-Amz-Expires', String(expiresInSeconds)],
       ['X-Amz-SignedHeaders', signedHeaders],
     ];
     const canonicalRequest = [
@@ -98,7 +99,10 @@ export class OrganizationEvidenceStorageService {
     };
   }
 
-  createPresignedDownload(objectKey: string, contentType: string, originalFileName: string) {
+  createPresignedDownload(objectKey: string, contentType: string, originalFileName: string, expiresInSeconds = DOWNLOAD_URL_TTL_SECONDS) {
+    if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > DOWNLOAD_URL_TTL_SECONDS) {
+      throw new ServiceUnavailableException('The private evidence download lifetime must be between 1 and 300 seconds.');
+    }
     const config = this.getConfig();
     const objectUrl = this.objectUrl(config, objectKey);
     const now = new Date();
@@ -132,7 +136,7 @@ export class OrganizationEvidenceStorageService {
     ].join('\n');
     const signature = hmacHex(signingKey(config.secretAccessKey, dateStamp, config.region), stringToSign);
     objectUrl.search = `${canonicalQuery(query)}&X-Amz-Signature=${signature}`;
-    return { downloadUrl: objectUrl.toString(), expiresAt: new Date(now.getTime() + UPLOAD_URL_TTL_SECONDS * 1000) };
+    return { downloadUrl: objectUrl.toString(), expiresAt: new Date(now.getTime() + expiresInSeconds * 1000) };
   }
   async headObject(objectKey: string): Promise<OrganizationEvidenceHeadResult> {
     const config = this.getConfig();
