@@ -333,6 +333,17 @@ export class OrganizationsService {
         .getOne();
       if (!membership) throw new NotFoundException('Organization member not found.');
       if (membership.userId === actorUserId) throw new BadRequestException('You cannot suspend or remove your own membership.');
+      if (status !== OrganizationMembershipStatus.ACTIVE) {
+        const foundingOwnerAppointment = await manager.getRepository(OrganizationGovernanceAppointment).findOneBy({
+          organizationId,
+          userId: membership.userId,
+          appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+          status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        });
+        if (foundingOwnerAppointment) {
+          throw new ConflictException('The Founding Owner must complete the protected governance succession or recovery process before membership suspension or removal.');
+        }
+      }
       if (membership.status === OrganizationMembershipStatus.REMOVED || membership.status === OrganizationMembershipStatus.REJECTED) {
         throw new ConflictException('This membership is no longer eligible for status changes.');
       }
@@ -540,6 +551,14 @@ export class OrganizationsService {
       'organization.roles.manage',
     ]);
     if (foundingOwnerPermissions.has(permissionKey)) {
+      const activeMembership = await membershipRepository.findOneBy({
+        organizationId,
+        userId,
+        status: OrganizationMembershipStatus.ACTIVE,
+      });
+      if (!activeMembership) {
+        throw new ForbiddenException('An active organization membership is required for governance authority.');
+      }
       const appointmentRepository = manager?.getRepository(OrganizationGovernanceAppointment)
         ?? this.dataSource.getRepository(OrganizationGovernanceAppointment);
       const appointment = await appointmentRepository.findOneBy({
