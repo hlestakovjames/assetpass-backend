@@ -36,6 +36,14 @@ export class OrganizationsController {
     return this.service.getWorkspace(request.user.id, organizationId);
   }
 
+  @Get(':organizationId/profile')
+  getOrganizationProfile(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.service.getOrganizationProfile(request.user.id, organizationId);
+  }
+
   @Patch(':organizationId/profile')
   @UseGuards(CookieCsrfGuard)
   updateOrganizationProfile(
