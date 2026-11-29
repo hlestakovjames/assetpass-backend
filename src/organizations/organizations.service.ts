@@ -27,7 +27,8 @@ export interface RegisterOrganizationInput {
 
 export interface InviteOrganizationMemberInput {
   email: string;
-  roleKey: 'asset_manager' | 'department_manager' | 'technician' | 'asset_custodian' | 'auditor';
+  roleKey: string;
+  reason: string;
 }
 
 @Injectable()
@@ -187,6 +188,178 @@ export class OrganizationsService {
           description: permission.description,
         })),
     }));
+  }
+
+  async listOrganizationPermissions(actorUserId: string, organizationId: string) {
+    await this.assertPermission(actorUserId, organizationId, 'organization.roles.read');
+    return this.permissions.find({
+      where: { scope: PermissionScope.ORGANIZATION },
+      order: { key: 'ASC' },
+    });
+  }
+
+  async createCustomRole(
+    actorUserId: string,
+    organizationId: string,
+    input: { key?: unknown; name?: unknown; description?: unknown },
+  ) {
+    if (!input || typeof input.key !== 'string' || typeof input.name !== 'string') {
+      throw new BadRequestException('A custom role key and display name are required.');
+    }
+    const key = input.key.trim().toLowerCase();
+    const name = input.name.trim();
+    if (!/^[a-z][a-z0-9_]{1,79}$/.test(key) || name.length < 2 || name.length > 120) {
+      throw new BadRequestException('Use a role key of 2 to 80 lowercase letters, numbers or underscores and a name of 2 to 120 characters.');
+    }
+    const description = typeof input.description === 'string' ? input.description.trim().slice(0, 1000) || null : null;
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
+        organizationId, OrganizationStatus.ACTIVE,
+      ]);
+      const roleRepo = manager.getRepository(OrganizationRole);
+      const duplicate = await roleRepo.findOne({ where: [
+        { organizationId: IsNull(), key },
+        { organizationId, key },
+      ] });
+      if (duplicate) throw new ConflictException('A system or organization role already uses this key.');
+      const role = await roleRepo.save(roleRepo.create({
+        organizationId,
+        key,
+        name,
+        description,
+        isSystem: false,
+        isActive: true,
+      }));
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.role.created',
+        entityType: 'organization_role',
+        entityId: role.id,
+        outcome: 'success',
+        reason: null,
+        metadata: { organizationId, key, name },
+      });
+      return { id: role.id, key: role.key, name: role.name, description: role.description, isSystem: false, permissions: [] };
+    });
+  }
+
+  async replaceCustomRolePermissions(
+    actorUserId: string,
+    organizationId: string,
+    roleId: string,
+    permissionKeys: unknown,
+    reason: string,
+  ) {
+    if (!Array.isArray(permissionKeys) || permissionKeys.length > 100
+      || permissionKeys.some((key) => typeof key !== 'string' || !/^[a-z][a-z0-9_.]{1,119}$/.test(key))
+      || new Set(permissionKeys).size !== permissionKeys.length) {
+      throw new BadRequestException('Provide a unique list of up to 100 valid organization permission keys.');
+    }
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
+      throw new BadRequestException('A permission-change reason of 5 to 1000 characters is required.');
+    }
+    const keys = permissionKeys as string[];
+    const nonDelegable = new Set([
+      'organization.roles.manage',
+      'organization.governance.manage',
+      'organization.members.manage',
+      'organization.departments.manage',
+      'organization.departments.assign',
+      'organization.marketplace.participation.manage',
+      'organization.marketplace.representatives.manage',
+    ]);
+    const forbidden = keys.filter((key) => nonDelegable.has(key));
+    if (forbidden.length) {
+      throw new ForbiddenException('Custom roles cannot receive governance, role administration, membership administration, department administration or Marketplace representation control permissions.');
+    }
+    const incompatiblePairs = [
+      ['organization.transfers.initiate', 'organization.transfers.complete'],
+      ['organization.disposal.request', 'organization.disposal.approve'],
+      ['organization.disposal.approve', 'organization.disposal.confirm'],
+      ['organization.disposal.request', 'organization.disposal.confirm'],
+      ['organization.inspections.create', 'organization.inspections.exception.approve'],
+    ];
+    if (incompatiblePairs.some(([left, right]) => keys.includes(left) && keys.includes(right))) {
+      throw new BadRequestException('The selected permissions violate separation-of-duties rules. Split request, approval, completion and exception-review duties across different roles.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
+        organizationId, OrganizationStatus.ACTIVE,
+      ]);
+      const roleRepo = manager.getRepository(OrganizationRole);
+      const role = await roleRepo.findOne({
+        where: { id: roleId, organizationId, isActive: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!role || role.isSystem) {
+        throw new ForbiddenException('Only active organization-specific custom roles can have their permission sets changed. System roles are centrally controlled.');
+      }
+      const permissionRepo = manager.getRepository(Permission);
+      const permissions = keys.length ? await permissionRepo.find({
+        where: { key: In(keys), scope: PermissionScope.ORGANIZATION },
+      }) : [];
+      if (permissions.length !== keys.length) {
+        throw new BadRequestException('One or more permission keys are unknown or outside the organization scope.');
+      }
+      const grantsRepo = manager.getRepository(OrganizationRolePermission);
+      await grantsRepo.delete({ roleId });
+      if (permissions.length) {
+        await grantsRepo.save(permissions.map((permission) => grantsRepo.create({
+          roleId,
+          permissionId: permission.id,
+        })));
+      }
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.role.permissions.replaced',
+        entityType: 'organization_role',
+        entityId: roleId,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId, roleKey: role.key, permissionKeys: keys },
+      });
+      return { roleId, permissionKeys: keys };
+    });
+  }
+
+  async deactivateCustomRole(actorUserId: string, organizationId: string, roleId: string, reason: string) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
+      throw new BadRequestException('A role deactivation reason of 5 to 1000 characters is required.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
+        organizationId, OrganizationStatus.ACTIVE,
+      ]);
+      const roleRepo = manager.getRepository(OrganizationRole);
+      const role = await roleRepo.findOne({
+        where: { id: roleId, organizationId, isActive: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!role || role.isSystem) {
+        throw new ForbiddenException('Only organization-specific custom roles can be deactivated.');
+      }
+      const activeAssignments = await manager.getRepository(OrganizationMembershipRole).count({
+        where: { roleId, revokedAt: IsNull() },
+      });
+      if (activeAssignments) {
+        throw new ConflictException('Remove or reassign all active members before deactivating this custom role.');
+      }
+      role.isActive = false;
+      await roleRepo.save(role);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.role.deactivated',
+        entityType: 'organization_role',
+        entityId: role.id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId, roleKey: role.key },
+      });
+      return { roleId, deactivated: true };
+    });
   }
 
   async listMembers(actorUserId: string, organizationId: string) {
