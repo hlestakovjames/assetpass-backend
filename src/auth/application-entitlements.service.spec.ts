@@ -187,7 +187,7 @@ describe('ApplicationEntitlementsService', () => {
   it('creates an organization Marketplace entitlement after the scoped permission check', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: organizationId }])
-      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }])
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: grantId, granted_at: now }])
       .mockResolvedValueOnce([]);
@@ -204,7 +204,7 @@ describe('ApplicationEntitlementsService', () => {
       grantId,
       'assetpass_app',
       membershipId,
-      'organization_owner',
+      'founding_owner',
       '2026-11-28',
       expect.any(String),
     ]);
@@ -219,7 +219,7 @@ describe('ApplicationEntitlementsService', () => {
   });
 
   it('returns organisation entitlement, representative and consent history to authorised managers', async () => {
-    manager.query.mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }]);
+    manager.query.mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }]);
     dataSource.query
       .mockResolvedValueOnce([{ id: grantId, granted_at: now, revoked_at: null }])
       .mockResolvedValueOnce([{ id: grantId, userId, fullName: 'Representative', authorityBasis: 'organization_owner_approval' }])
@@ -235,7 +235,7 @@ describe('ApplicationEntitlementsService', () => {
   it('requires active organization entitlement and membership before granting representation', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: organizationId }])
-      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }])
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
       .mockResolvedValueOnce([]);
 
     await expect(service.grantOrganizationRepresentative(userId, organizationId, {
@@ -247,6 +247,7 @@ describe('ApplicationEntitlementsService', () => {
   it('requires a matching grantor role for owner/admin authority basis', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: organizationId }])
+      .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_admin' }]);
 
     await expect(service.grantOrganizationRepresentative(userId, organizationId, {
@@ -258,7 +259,7 @@ describe('ApplicationEntitlementsService', () => {
   it('grants representation only to an active member and records the target membership identity', async () => {
     manager.query
       .mockResolvedValueOnce([{ id: organizationId }])
-      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }])
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
       .mockResolvedValueOnce([{ id: grantId }])
       .mockResolvedValueOnce([{ id: membershipId }])
       .mockResolvedValueOnce([])
@@ -288,7 +289,7 @@ describe('ApplicationEntitlementsService', () => {
 
   it('revokes organization Marketplace entitlement and active representation grants together', async () => {
     manager.query
-      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'organization_owner' }])
+      .mockResolvedValueOnce([{ membership_id: membershipId, role_key: 'founding_owner' }])
       .mockResolvedValueOnce([{ id: grantId }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]);
