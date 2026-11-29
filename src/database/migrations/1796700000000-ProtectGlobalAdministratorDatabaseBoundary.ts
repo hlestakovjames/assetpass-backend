@@ -239,6 +239,7 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
       DECLARE
         v_state public.platform_governance_state%ROWTYPE;
         v_successor public.users%ROWTYPE;
+        v_current_owner public.users%ROWTYPE;
         v_active_owner public.platform_roles%ROWTYPE;
         v_succession_id uuid;
         v_now timestamptz := now();
@@ -263,6 +264,18 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
             USING ERRCODE = '42501';
         END IF;
 
+        SELECT * INTO v_current_owner
+        FROM public.users
+        WHERE "id" = p_actor_user_id
+          AND "status" = 'active'
+          AND "approval_status" = 'approved'
+          AND "deactivated_at" IS NULL
+        FOR UPDATE;
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'The current Global Administrator account must remain approved and active to authorize routine succession.'
+            USING ERRCODE = '42501';
+        END IF;
+
         SELECT * INTO v_active_owner
         FROM public.platform_roles
         WHERE "user_id" = p_actor_user_id
@@ -283,6 +296,15 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         IF NOT FOUND THEN
           RAISE EXCEPTION 'The proposed successor must have an approved, active AssetPass account.'
             USING ERRCODE = 'P0002';
+        END IF;
+        IF EXISTS (
+          SELECT 1 FROM public.platform_roles
+          WHERE "user_id" = p_successor_user_id
+            AND "role" = 'Global Administrator'
+            AND "revoked_at" IS NULL
+        ) THEN
+          RAISE EXCEPTION 'The proposed successor already holds an active Global Administrator appointment.'
+            USING ERRCODE = '55000';
         END IF;
 
         IF EXISTS (
@@ -386,7 +408,9 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         IF v_succession."succession_type" <> 'routine'
            OR v_succession."status" <> 'approved'
            OR v_succession."approved_by_user_id" IS DISTINCT FROM v_succession."outgoing_owner_user_id"
-           OR v_succession."initiated_by_user_id" IS DISTINCT FROM v_succession."outgoing_owner_user_id" THEN
+           OR v_succession."initiated_by_user_id" IS DISTINCT FROM v_succession."outgoing_owner_user_id"
+           OR v_succession."accepted_at" IS NOT NULL
+           OR v_succession."completed_at" IS NOT NULL THEN
           RAISE EXCEPTION 'This routine succession is not fully authorized for successor acceptance.'
             USING ERRCODE = '55000';
         END IF;
