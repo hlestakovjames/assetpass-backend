@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { Permission } from '../access-control/entities/permission.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
@@ -42,6 +42,10 @@ describe('Organization department resource scope', () => {
         id: departmentId, organizationId, code: 'FIN', name: 'Finance',
         status: OrganizationDepartmentStatus.ACTIVE,
       }]),
+      findOneBy: jest.fn().mockResolvedValue({
+        id: departmentId, organizationId, code: 'FIN', name: 'Finance',
+        status: OrganizationDepartmentStatus.ACTIVE,
+      }),
     };
     const membershipDepartments = {
       find: jest.fn().mockResolvedValue([{ id: 'assignment-1', departmentId, membershipId }]),
@@ -94,5 +98,24 @@ describe('Organization department resource scope', () => {
 
     await expect(service.listDepartmentMembers(userId, organizationId, departmentId))
       .rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('does not return department members when the department is inactive, even for an Asset Manager', async () => {
+    const { service, departments } = createService();
+    departments.findOneBy.mockResolvedValue(null);
+
+    await expect(service.listDepartmentMembers(userId, organizationId, departmentId))
+      .rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('does not return department members when a Department Manager assignment points to an inactive department', async () => {
+    const { service, departments, permissionBuilder } = createService();
+    permissionBuilder.getCount
+      .mockResolvedValueOnce(1) // organization.departments.read
+      .mockResolvedValueOnce(0); // not an organization-wide Asset Manager
+    departments.findOneBy.mockResolvedValue(null);
+
+    await expect(service.listDepartmentMembers(userId, organizationId, departmentId))
+      .rejects.toBeInstanceOf(NotFoundException);
   });
 });
