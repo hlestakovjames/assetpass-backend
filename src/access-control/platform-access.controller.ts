@@ -160,7 +160,7 @@ export class PlatformAccessController {
   async replaceAdministratorPermissions(
     @Param('userId') userId: string,
     @Req() request: AuthenticatedRequest,
-    @Body() body: { permissionKeys: string[] },
+    @Body() body: { permissionKeys: string[]; reason?: unknown },
   ) {
     if (!body || !Array.isArray(body.permissionKeys) || body.permissionKeys.length > 100
       || body.permissionKeys.some((key) => typeof key !== 'string')
