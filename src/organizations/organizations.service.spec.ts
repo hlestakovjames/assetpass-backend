@@ -246,13 +246,15 @@ describe('OrganizationsService organization authorization and membership history
       deactivatedAt: null,
       emailVerifiedAt: null,
     } as never);
-    organizations.findOneBy.mockResolvedValue(null);
+    organizations.findOneBy
+      .mockResolvedValueOnce({ id: organizationId, status: OrganizationStatus.ACTIVE })
+      .mockResolvedValueOnce(null);
 
     await expect(service.inviteMember(userId, organizationId, {
       email: 'approved.unverified@example.test',
       roleKey: 'asset_manager',
       reason: 'Invite an approved active member account.',
-    })).rejects.toThrow('Active organization not found.');
+    })).rejects.toThrow('Active organization workspace not found.');
 
     expect(users.findOne).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
@@ -268,6 +270,7 @@ describe('OrganizationsService organization authorization and membership history
   it('rejects organization invitations when the target account is not active, approved and non-deactivated', async () => {
     const { service, users, organizations } = createService(1);
     users.findOne.mockResolvedValue(null);
+    organizations.findOneBy.mockResolvedValue({ id: organizationId, status: OrganizationStatus.ACTIVE });
 
     await expect(service.inviteMember(userId, organizationId, {
       email: 'unapproved@example.test',
@@ -275,7 +278,7 @@ describe('OrganizationsService organization authorization and membership history
       reason: 'Attempted invitation for an unapproved account.',
     })).rejects.toBeInstanceOf(NotFoundException);
 
-    expect(organizations.findOneBy).not.toHaveBeenCalled();
+    expect(organizations.findOneBy).toHaveBeenCalledTimes(1);
   });
 
   it('denies member invitations before looking up the invited account when the actor lacks permission', async () => {
