@@ -19,7 +19,7 @@ import { PlatformPermissionGuard } from '../src/access-control/platform-permissi
 import { PlatformRole, PlatformRoleName } from '../src/platform-governance/entities/platform-role.entity';
 import { PlatformRolePermission } from '../src/access-control/entities/platform-role-permission.entity';
 import { Permission, PermissionScope } from '../src/access-control/entities/permission.entity';
-import { User, UserStatus } from '../src/identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../src/identity/entities/user.entity';
 import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
 
 const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
@@ -125,7 +125,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     rolesRepository.findOneBy.mockResolvedValue({ id: ASSIGNMENT_ID, role: PlatformRoleName.MODERATOR, userId: TARGET_ID, revokedAt: null });
     rolesRepository.create.mockImplementation((value) => value);
     rolesRepository.save.mockImplementation(async (value) => ({ ...value, id: ASSIGNMENT_ID, assignedAt: new Date('2026-11-29T00:00:00.000Z') }));
-    usersRepository.findOne.mockResolvedValue({ id: TARGET_ID, status: UserStatus.ACTIVE });
+    usersRepository.findOne.mockResolvedValue({ id: TARGET_ID, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: null });
     permissionsRepository.find.mockResolvedValue([{ id: 'permission-1', key: 'platform.marketplace.moderate', name: 'Moderate Marketplace', scope: PermissionScope.PLATFORM }]);
     roleGrantsRepository.manager.transaction.mockImplementation(async (callback) => callback({
       getRepository: (entity: unknown) => entity === PlatformRolePermission
