@@ -74,6 +74,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ('organization.departments.read', 'View departments', 'View department records within the active organization; department-level data access must remain scoped.', 'organization'),
       ('organization.departments.manage', 'Manage departments', 'Create and manage departments and locations within the active organization.', 'organization'),
       ('organization.roles.read', 'View organization roles', 'View organization operational role definitions and assignments.', 'organization'),
+      ('organization.roles.permissions.manage', 'Manage custom role permission sets', 'Create organization-specific custom roles and delegate eligible organization permissions with separation-of-duties and audit controls.', 'organization'),
       ('organization.assignments.read', 'View asset assignments', 'View asset assignments within the active organization and authorized resource scope.', 'organization'),
       ('organization.assignments.manage', 'Manage asset assignments', 'Create, update and close asset assignments within authorized scope.', 'organization'),
       ('organization.custody.read', 'View asset custody', 'View custody records within authorized organization scope.', 'organization'),
