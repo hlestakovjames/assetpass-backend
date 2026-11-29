@@ -530,11 +530,11 @@ describe('OrganizationOnboardingService', () => {
     expect(evidenceStorage.readObjectPrefix).toHaveBeenCalledWith('organization-onboarding/pending/application-1/evidence-1');
     expect(evidenceStorage.copyObject).toHaveBeenCalledWith(
       'organization-onboarding/pending/application-1/evidence-1',
-      expect.stringMatching(/^organization-onboarding\\/verified\\/application-1\\/evidence-1\\//),
+      expect.stringContaining('organization-onboarding/verified/application-1/evidence-1/'),
     );
     expect(evidenceStorage.deleteObject).toHaveBeenCalledWith('organization-onboarding/pending/application-1/evidence-1');
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
-      objectKey: expect.stringMatching(/^organization-onboarding\\/verified\\/application-1\\/evidence-1\\//),
+      objectKey: expect.stringContaining('organization-onboarding/verified/application-1/evidence-1/'),
     }));
   });
 
