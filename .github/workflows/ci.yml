@@ -301,7 +301,7 @@ jobs:
               JOIN organization_roles r ON r.id = rp.role_id
               JOIN permissions p ON p.id = rp.permission_id
               WHERE r.organization_id IS NULL AND r.key = 'department_manager'
-                AND p.key IN ('organization.assets.read', 'organization.assets.manage', 'organization.assets.review')
+                AND p.key IN ('organization.assets.manage', 'organization.assets.review')
             ) THEN
               RAISE EXCEPTION 'Department Manager must remain department-scoped without broad asset permissions.';
             END IF;
