@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
@@ -82,6 +82,61 @@ export class OrganizationsController {
     return this.service.changeMemberStatus(request.user.id, organizationId, membershipId, body?.status);
   }
 
+
+  @Get(':organizationId/departments')
+  listDepartments(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.service.listDepartments(request.user.id, organizationId);
+  }
+
+  @Post(':organizationId/departments')
+  @UseGuards(CookieCsrfGuard)
+  createDepartment(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Body() body: { code?: unknown; name?: unknown; description?: unknown; parentDepartmentId?: unknown },
+  ) {
+    return this.service.createDepartment(request.user.id, organizationId, body);
+  }
+
+  @Get(':organizationId/departments/:departmentId/members')
+  listDepartmentMembers(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('departmentId') departmentId: string,
+  ) {
+    return this.service.listDepartmentMembers(request.user.id, organizationId, departmentId);
+  }
+
+  @Post(':organizationId/departments/:departmentId/members/:membershipId')
+  @UseGuards(CookieCsrfGuard)
+  assignMemberToDepartment(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('departmentId') departmentId: string,
+    @Param('membershipId') membershipId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.assignMemberToDepartment(
+      request.user.id, organizationId, departmentId, membershipId, body?.reason ?? '',
+    );
+  }
+
+  @Delete(':organizationId/departments/:departmentId/members/:membershipId')
+  @UseGuards(CookieCsrfGuard)
+  revokeMemberFromDepartment(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('departmentId') departmentId: string,
+    @Param('membershipId') membershipId: string,
+    @Body() body: { reason?: string },
+  ) {
+    return this.service.revokeMemberFromDepartment(
+      request.user.id, organizationId, departmentId, membershipId, body?.reason ?? '',
+    );
+  }
 
   @Get(':organizationId/governance/succession')
   getFoundingOwnerSuccession(
