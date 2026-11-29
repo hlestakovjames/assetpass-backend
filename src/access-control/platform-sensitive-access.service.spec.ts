@@ -299,8 +299,8 @@ describe('PlatformSensitiveAccessService', () => {
     const auditSave = jest.fn().mockResolvedValue({});
     const query = jest.fn(async (_sql: string, parameters?: unknown[]) => {
       if (parameters?.[0] === requesterId && parameters?.[1] === 'Global Administrator') return [{ id: 'global-role' }];
-      if (parameters?.[0] === actorId && parameters?.[1] === 'Global Administrator') return [];
       if (parameters?.[0] === actorId && parameters?.[2] === 'platform.sensitive_access.approve') return [{ id: 'approval-permission' }];
+      if (parameters?.[0] === actorId && parameters?.[1] === 'Global Administrator') return [];
       return [];
     });
     const dataSource = {
