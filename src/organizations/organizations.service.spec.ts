@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { Permission } from '../access-control/entities/permission.entity';
@@ -68,6 +68,56 @@ describe('OrganizationsService organization authorization and membership history
       'role',
       expect.stringContaining('role.organization_id = membership.organization_id'),
     );
+  });
+
+  it('keeps Founding Owner governance authority separate from operational member and role administration', async () => {
+    const { service, queryBuilder, memberships, dataSource } = createService();
+    queryBuilder.getCount.mockResolvedValue(0);
+    memberships.findOneBy.mockResolvedValue({ id: 'active-membership' } as never);
+    const appointmentRepository = {
+      findOneBy: jest.fn().mockResolvedValue({ id: 'founding-owner-appointment' }),
+    };
+    (dataSource.getRepository as unknown as jest.Mock).mockReturnValue(appointmentRepository);
+
+    await expect(service.assertPermission(userId, organizationId, 'organization.governance.manage'))
+      .resolves.toBeUndefined();
+    await expect(service.assertPermission(userId, organizationId, 'organization.roles.manage'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.assertPermission(userId, organizationId, 'organization.members.manage'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it.each([
+    'organization.roles.manage',
+    'organization.roles.permissions.manage',
+    'organization.assets.review',
+    'organization.transfers.complete',
+    'organization.inspections.exception.approve',
+    'organization.disposal.approve',
+    'organization.disposal.confirm',
+  ])('prevents custom roles from receiving privileged permission %s', async (permissionKey) => {
+    const { service } = createService(1);
+    await expect(service.replaceCustomRolePermissions(
+      userId, organizationId, 'custom-role-id', [permissionKey], 'Documented least-privilege delegation.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('prevents new invitations from using legacy organization compatibility roles', async () => {
+    const { service, users } = createService(1);
+    await expect(service.inviteMember(userId, organizationId, {
+      email: 'new.member@example.com',
+      roleKey: 'organization_admin',
+      reason: 'Attempted use of a retired compatibility role.',
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect(users.findOne).not.toHaveBeenCalled();
+  });
+
+  it('prevents role changes from assigning legacy organization compatibility roles', async () => {
+    const { service } = createService(1);
+    await expect(service.changeMemberRole(
+      userId, organizationId, 'membership-id', 'organization_admin',
+      'Attempted use of a retired compatibility role.',
+    )).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('denies member invitations before looking up the invited account when the actor lacks permission', async () => {
