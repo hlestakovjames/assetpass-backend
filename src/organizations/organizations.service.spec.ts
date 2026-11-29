@@ -254,7 +254,7 @@ describe('OrganizationsService organization authorization and membership history
       email: 'approved.unverified@example.test',
       roleKey: 'asset_manager',
       reason: 'Invite an approved active member account.',
-    })).rejects.toThrow('Active organization workspace not found.');
+    })).rejects.toThrow('Active organization not found.');
 
     expect(users.findOne).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({
