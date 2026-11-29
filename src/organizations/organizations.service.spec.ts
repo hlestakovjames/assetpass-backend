@@ -34,11 +34,16 @@ describe('OrganizationsService organization authorization and membership history
       createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
       findOneBy: jest.fn().mockResolvedValue(null),
     };
-    const users = { findOne: jest.fn() };
+    const users = { findOne: jest.fn(), find: jest.fn().mockResolvedValue([]) };
     const roles = { find: jest.fn().mockResolvedValue([]) };
     const membershipRoles = { find: jest.fn().mockResolvedValue([]) };
+    const rolePermissions = { find: jest.fn().mockResolvedValue([]) };
+    const permissions = { find: jest.fn().mockResolvedValue([]) };
     const dataSource = {
-      getRepository: jest.fn().mockReturnValue({ findOneBy: jest.fn().mockResolvedValue(null) }),
+      getRepository: jest.fn().mockReturnValue({
+        findOneBy: jest.fn().mockResolvedValue(null),
+        find: jest.fn().mockResolvedValue([]),
+      }),
     } as unknown as DataSource;
     const service = new OrganizationsService(
       dataSource,
@@ -46,12 +51,12 @@ describe('OrganizationsService organization authorization and membership history
       memberships as unknown as Repository<OrganizationMembership>,
       roles as unknown as Repository<OrganizationRole>,
       membershipRoles as unknown as Repository<OrganizationMembershipRole>,
-      {} as Repository<OrganizationRolePermission>,
-      {} as Repository<Permission>,
+      rolePermissions as unknown as Repository<OrganizationRolePermission>,
+      permissions as unknown as Repository<Permission>,
       users as unknown as Repository<User>,
       { resolveSelection: jest.fn() } as unknown as LocationsService,
     );
-    return { service, queryBuilder, users, organizations, memberships, roles, membershipRoles, dataSource };
+    return { service, queryBuilder, users, organizations, memberships, roles, membershipRoles, rolePermissions, permissions, dataSource };
   }
 
   it('returns only ordinary profile fields after the dedicated profile permission check', async () => {
@@ -177,6 +182,37 @@ describe('OrganizationsService organization authorization and membership history
     expect(membershipRoles.find).toHaveBeenCalledWith({
       where: { membershipId: 'active-membership', revokedAt: expect.anything() },
     });
+  });
+
+  it('queries organization members only inside the requested organization boundary', async () => {
+    const { service, queryBuilder, memberships, users } = createService(1);
+    queryBuilder.getCount.mockResolvedValue(1);
+    memberships.find = jest.fn().mockResolvedValue([{
+      id: 'membership-in-requested-organization',
+      organizationId,
+      userId: 'member-user-id',
+      status: OrganizationMembershipStatus.ACTIVE,
+      joinedAt: new Date('2026-01-01T00:00:00.000Z'),
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    }]);
+    users.find.mockResolvedValue([{
+      id: 'member-user-id',
+      fullName: 'Organization Member',
+      email: 'member@example.test',
+      status: UserStatus.ACTIVE,
+    }]);
+
+    const result = await service.listMembers(userId, organizationId);
+
+    expect(memberships.find).toHaveBeenCalledWith({
+      where: { organizationId },
+      order: { createdAt: 'ASC' },
+    });
+    expect(users.find).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: expect.anything() },
+    }));
+    expect(result).toHaveLength(1);
+    expect(result[0].id).toBe('membership-in-requested-organization');
   });
 
   it('lists only shared system roles and roles owned by the requested organization', async () => {
