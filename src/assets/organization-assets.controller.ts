@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
-import { AssetsService, type CreateAssetRegistrationInput, type ReviewAssetRegistrationInput } from './assets.service';
+import { AssetsService, type CreateAssetRegistrationInput, type ReviewAssetRegistrationInput, type UpdateOrganizationAssetInput } from './assets.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 
@@ -36,6 +36,17 @@ export class OrganizationAssetsController {
     @Param('organizationId') organizationId: string,
   ) {
     return this.service.listOrganizationRegistrations(request.user.id, organizationId);
+  }
+
+  @Patch(':assetId')
+  @UseGuards(CookieCsrfGuard)
+  updateAsset(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+    @Param('assetId') assetId: string,
+    @Body() body: UpdateOrganizationAssetInput,
+  ) {
+    return this.service.updateOrganizationAsset(request.user.id, organizationId, assetId, body);
   }
 
   @Get(':assetId')
