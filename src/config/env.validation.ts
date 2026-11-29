@@ -109,6 +109,22 @@ export function validateEnvironment(config: Environment): Environment {
     );
   }
 
+  const successionDatabaseUrl = String(
+    config.SUCCESSION_DATABASE_URL ?? (nodeEnv === 'production' ? '' : databaseUrl),
+  ).trim();
+  if (!successionDatabaseUrl) {
+    throw new Error('SUCCESSION_DATABASE_URL is required in production.');
+  }
+  let parsedSuccessionDatabaseUrl: URL;
+  try {
+    parsedSuccessionDatabaseUrl = new URL(successionDatabaseUrl);
+  } catch {
+    throw new Error('SUCCESSION_DATABASE_URL must be a valid PostgreSQL connection URL.');
+  }
+  if (!['postgres:', 'postgresql:'].includes(parsedSuccessionDatabaseUrl.protocol)) {
+    throw new Error('SUCCESSION_DATABASE_URL must use the postgres or postgresql protocol.');
+  }
+
   const dbSsl = parseBoolean(config.DB_SSL, false);
 
   const dbSslRejectUnauthorized = parseBoolean(
@@ -212,6 +228,7 @@ export function validateEnvironment(config: Environment): Environment {
     PORT: port,
     TRUST_PROXY_HOPS: trustProxyHops,
     DATABASE_URL: databaseUrl,
+    SUCCESSION_DATABASE_URL: successionDatabaseUrl,
     DB_SSL: dbSsl,
     DB_SSL_REJECT_UNAUTHORIZED: dbSslRejectUnauthorized,
     JWT_ACCESS_SECRET: jwtAccessSecret,
