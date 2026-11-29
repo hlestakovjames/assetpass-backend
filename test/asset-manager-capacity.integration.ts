@@ -14,7 +14,7 @@ import { LocationsService } from '../src/locations/locations.service';
 
 const ids = {
   organizations: Array.from({ length: 3 }, () => randomUUID()),
-  users: Array.from({ length: 10 }, () => randomUUID()),
+  users: Array.from({ length: 12 }, () => randomUUID()),
   assetManagerRole: '',
   auditorRole: '',
 };
@@ -170,6 +170,36 @@ async function run() {
       /retain at least one active Asset Manager/i,
     );
     console.log('PASS: last active Asset Manager cannot be suspended, removed or demoted.');
+
+    const concurrentInvitations = await Promise.allSettled([
+      organizations.inviteMember(ids.users[0], ids.organizations[1], {
+        email: `capacity-${ids.users[10]}@assetpass.test`,
+        roleKey: 'asset_manager',
+        reason: 'Concurrent Asset Manager invitation race test A',
+      }),
+      organizations.inviteMember(ids.users[0], ids.organizations[1], {
+        email: `capacity-${ids.users[11]}@assetpass.test`,
+        roleKey: 'asset_manager',
+        reason: 'Concurrent Asset Manager invitation race test B',
+      }),
+    ]);
+    assert.equal(
+      concurrentInvitations.filter((result) => result.status === 'fulfilled').length,
+      1,
+      'Exactly one concurrent Asset Manager invitation may reserve the final capacity slot.',
+    );
+    const rejectedInvitation = concurrentInvitations.find((result) => result.status === 'rejected');
+    assert.ok(rejectedInvitation && rejectedInvitation.status === 'rejected');
+    assert.match(
+      String(rejectedInvitation.reason?.message ?? rejectedInvitation.reason),
+      /at most three active or pending Asset Manager appointments/i,
+    );
+    assert.equal(
+      await organizations.countActiveAssetManagers(ids.organizations[1], undefined, true),
+      3,
+      'Concurrent service invitations must leave exactly three active-or-pending appointments.',
+    );
+    console.log('PASS: concurrent real-service Asset Manager invitations serialize; only one reserves the final slot.');
 
     const first = dataSource.createQueryRunner();
     const second = dataSource.createQueryRunner();
