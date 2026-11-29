@@ -12,6 +12,7 @@ import {
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
+import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { OrganizationOnboardingEvidence, OrganizationOnboardingEvidenceReviewStatus, OrganizationOnboardingEvidenceType, OrganizationOnboardingEvidenceUploadStatus } from './entities/organization-onboarding-evidence.entity';
@@ -844,6 +845,33 @@ export class OrganizationOnboardingService {
         newStatus: OrganizationMembershipStatus.ACTIVE,
         actorUserId: userId,
         metadata: { source: 'organization_onboarding_claim', applicationId: application.id },
+      });
+      const operationalRoleRepository = manager.getRepository(OrganizationRole);
+      const assetManagerRole = await operationalRoleRepository.findOneBy({
+        organizationId: IsNull(),
+        key: 'asset_manager',
+        isActive: true,
+      });
+      if (!assetManagerRole) {
+        throw new ConflictException('The system Asset Manager role is unavailable; the organization claim cannot be completed.');
+      }
+      const operationalAssignmentRepository = manager.getRepository(OrganizationMembershipRole);
+      const assetManagerAssignment = await operationalAssignmentRepository.save(operationalAssignmentRepository.create({
+        membershipId: membership.id,
+        roleId: assetManagerRole.id,
+        assignedByUserId: userId,
+        revokedAt: null,
+        revokedByUserId: null,
+        revocationReason: null,
+      }));
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: userId,
+        action: 'organization.operational_role.assigned',
+        entityType: 'organization_membership_role',
+        entityId: assetManagerAssignment.id,
+        outcome: 'success',
+        reason: 'Initial Asset Manager operational baseline assigned to the verified Founding Owner during organization claim.',
+        metadata: { organizationId, membershipId: membership.id, roleKey: 'asset_manager', source: 'organization_onboarding_claim' },
       });
       const appointmentRepository = manager.getRepository(OrganizationGovernanceAppointment);
       const existingFoundingOwner = await appointmentRepository.findOneBy({
