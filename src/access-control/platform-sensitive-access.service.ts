@@ -63,18 +63,30 @@ export class PlatformSensitiveAccessService {
       if (!organization) throw new NotFoundException('Organization evidence is available only for an organization under review or active.');
     }
     const repository = this.dataSource.getRepository(PlatformSensitiveAccessGrant);
+    const resourceType = input.resourceType as 'organization_evidence' | 'platform_user_directory';
+    const resourceId = input.resourceId as string;
     const pending = await repository.findOneBy({
       requesterUserId: actorUserId,
-      resourceType: input.resourceType as 'organization_evidence' | 'platform_user_directory',
-      resourceId: input.resourceId as string,
+      resourceType,
+      resourceId,
       status: PlatformSensitiveAccessStatus.PENDING,
     });
-    if (pending) throw new ConflictException('A pending sensitive access request already exists for this organization evidence collection.');
+    if (pending) throw new ConflictException('A pending sensitive access request already exists for this resource.');
+    const activeGrant = await repository.findOne({
+      where: {
+        requesterUserId: actorUserId,
+        resourceType,
+        resourceId,
+        status: PlatformSensitiveAccessStatus.APPROVED,
+        expiresAt: MoreThan(new Date()),
+      },
+    });
+    if (activeGrant) throw new ConflictException('An active sensitive access grant already exists for this resource.');
     const grant = await repository.save(repository.create({
       requesterUserId: actorUserId,
       approverUserId: null,
-      resourceType: input.resourceType as 'organization_evidence' | 'platform_user_directory',
-      resourceId: input.resourceId as string,
+      resourceType,
+      resourceId,
       organizationId: isOrganizationEvidence ? input.organizationId as string : null,
       purpose: input.purpose,
       caseReference: input.caseReference.trim(),
