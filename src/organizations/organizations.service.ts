@@ -8,7 +8,7 @@ import { Permission, PermissionScope } from '../access-control/entities/permissi
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationRolePermission } from '../access-control/entities/organization-role-permission.entity';
-import { User, UserStatus } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationGovernanceAppointment, OrganizationGovernanceAppointmentStatus, OrganizationGovernanceAppointmentType } from './entities/organization-governance-appointment.entity';
@@ -239,7 +239,10 @@ export class OrganizationsService {
     }
     const email = input.email.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid email address.');
-    const user = await this.users.findOne({ where: { email, status: UserStatus.ACTIVE }, select: { id: true, fullName: true, email: true, status: true } });
+    const user = await this.users.findOne({
+      where: { email, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: IsNull() },
+      select: { id: true, fullName: true, email: true, status: true, approvalStatus: true, deactivatedAt: true },
+    });
     if (!user) throw new NotFoundException('No active AssetPass account exists for this email. The person must register before they can be invited.');
     const organization = await this.organizations.findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
     if (!organization) throw new NotFoundException('Active organization not found.');
