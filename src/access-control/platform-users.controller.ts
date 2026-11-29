@@ -15,6 +15,7 @@ import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformRole } from '../platform-governance/entities/platform-role.entity';
@@ -68,6 +69,7 @@ export class PlatformUsersController {
   }
 
   @Patch(':userId/approval')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformPermission('platform.users.approve')
   async review(
     @Param('userId') userId: string,
