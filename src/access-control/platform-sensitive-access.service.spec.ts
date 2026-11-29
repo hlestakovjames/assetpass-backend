@@ -26,6 +26,7 @@ describe('PlatformSensitiveAccessService', () => {
     };
     const grantRepository = {
       findOneBy: jest.fn().mockResolvedValue(null),
+      findOne: jest.fn().mockResolvedValue(null),
       create: jest.fn((value) => value),
       save: jest.fn().mockResolvedValue(savedGrant),
     };
