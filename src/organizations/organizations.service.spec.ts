@@ -118,6 +118,24 @@ describe('OrganizationsService organization authorization and membership history
     );
   });
 
+  it('does not resolve a workspace when the actor has no membership in the requested organization', async () => {
+    const { service, queryBuilder, memberships, organizations } = createService(1);
+    queryBuilder.getCount.mockResolvedValue(1);
+    memberships.findOneBy.mockResolvedValue(null);
+    organizations.findOneBy.mockResolvedValue({
+      id: organizationId,
+      status: OrganizationStatus.ACTIVE,
+    } as never);
+
+    await expect(service.getWorkspace(userId, organizationId)).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(memberships.findOneBy).toHaveBeenCalledWith({
+      organizationId,
+      userId,
+      status: OrganizationMembershipStatus.ACTIVE,
+    });
+  });
+
   it('returns only a minimal organization summary to ordinary active workspace members', async () => {
     const { service, queryBuilder, memberships, organizations, membershipRoles } = createService(1);
     queryBuilder.getCount.mockResolvedValue(1);
