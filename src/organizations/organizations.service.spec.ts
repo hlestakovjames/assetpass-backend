@@ -153,6 +153,7 @@ describe('OrganizationsService organization authorization and membership history
       organizationId,
       membership.id,
       OrganizationMembershipStatus.REMOVED,
+      'Documented removal after the member left the organization.',
     );
 
     expect(result).toEqual({
@@ -327,7 +328,7 @@ describe('OrganizationsService organization authorization and membership history
       permission.users as unknown as Repository<User>,
     );
 
-    const result = await service.changeMemberRole(userId, organizationId, membership.id, 'technician');
+    const result = await service.changeMemberRole(userId, organizationId, membership.id, 'technician', 'Documented role reassignment for technical duties.');
 
     expect(result.role).toEqual({ key: 'technician', name: 'Technician' });
     expect(assignmentRepository.update).toHaveBeenCalledWith(
