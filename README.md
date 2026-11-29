@@ -41,7 +41,13 @@ The Marketplace, Central Intelligence, Central Security, Cyber Defence, document
 
 Database schema synchronization is disabled. Schema changes must be delivered through reviewed TypeORM migrations.
 
-The Nest API runtime connects through `DATABASE_URL`. TypeORM CLI migration commands and the one-time initial Global Administrator bootstrap command connect through `MIGRATION_DATABASE_URL`. Configure these as distinct PostgreSQL principals in production: the runtime principal must not own protected governance tables or have direct write privileges over the Global Administrator appointment/current-owner state; the migration principal is kept out of the application runtime and used only by controlled operator workflows. Local development may point both variables at the same disposable local database, and CI currently does so against disposable PostgreSQL only. This credential split is an architectural prerequisite, not proof that production database privileges have already been provisioned or that the succession stored procedure boundary is complete.
+The API uses three PostgreSQL principals:
+
+- `DATABASE_URL` — `assetpass_runtime`, used by NestJS for ordinary application queries and writes. It can read protected governance records and manage non-global platform role appointments, but it cannot write `platform_governance_state` or `platform_owner_successions`; database triggers reject direct Global Administrator role changes and truncation.
+- `MIGRATION_DATABASE_URL` — `assetpass_migrator`, used only by TypeORM migration and the one-time bootstrap CLI. It must not be configured in the deployed API runtime. The one-time bootstrap is allowed only while the governance state is empty; subsequent Global Administrator changes are blocked from direct table writes.
+- `SUCCESSION_DATABASE_URL` — `assetpass_succession_executor`, used only by the succession service to execute two narrowly scoped `SECURITY DEFINER` database functions. This principal has no direct table read/write grants. The functions revalidate the current owner, approved successor, pending case and acceptance before atomically changing the appointment, governance pointer and audit history.
+
+The migration `1796700000000-ProtectGlobalAdministratorDatabaseBoundary` requires all three roles to exist and must run as `assetpass_migrator`. CI provisions distinct principals and tests direct runtime DML denial, executor table-access denial and controlled function execution. Production Neon role creation, object ownership transfer and credential configuration remain a separate operator runbook/release action; no production role, migration or database has been changed by this integration work. Never grant runtime or executor membership in `assetpass_migrator`, and do not expose the migration credential to the API runtime.
 
 ## Local development
 
@@ -58,6 +64,20 @@ cp .env.example .env
 ```
 
 At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Never commit real credentials or production secrets.
+
+For a fresh local PostgreSQL database, create the three local roles before applying migrations (use a disposable database and replace the local passwords to match `.env`):
+
+```sql
+CREATE ROLE assetpass_runtime LOGIN PASSWORD 'local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE ROLE assetpass_migrator LOGIN PASSWORD 'local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+CREATE ROLE assetpass_succession_executor LOGIN PASSWORD 'local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+GRANT CONNECT ON DATABASE assetpass TO assetpass_runtime, assetpass_migrator, assetpass_succession_executor;
+ALTER DATABASE assetpass OWNER TO assetpass_migrator;
+ALTER SCHEMA public OWNER TO assetpass_migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO assetpass_migrator;
+```
+
+For an existing local database, transfer the required schema/table ownership to `assetpass_migrator` through a reviewed local-only procedure before applying the protected-boundary migration. Do not use these local credentials or commands as a production runbook.
 
 Inspect pending migrations before applying them:
 
