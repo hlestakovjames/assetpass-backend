@@ -146,7 +146,7 @@ export class OrganizationsService {
       status: OrganizationGovernanceAppointmentStatus.ACTIVE,
     });
     const governancePermissions = governanceAppointment
-      ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
+      ? ['organization.overview.read', 'organization.members.read', 'organization.members.manage', 'organization.roles.read', 'organization.roles.manage', 'organization.governance.read', 'organization.governance.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
       : [];
     // Workspace overview is intentionally a minimal organization summary.
     // Legal identifiers, private contacts, tax identifiers, and full addresses
@@ -1392,6 +1392,10 @@ export class OrganizationsService {
 
     const foundingOwnerPermissions = new Set([
       'organization.overview.read',
+      'organization.members.read',
+      'organization.members.manage',
+      'organization.roles.read',
+      'organization.roles.manage',
       'organization.governance.read',
       'organization.governance.manage',
       'organization.marketplace.participation.manage',
