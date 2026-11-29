@@ -11,6 +11,7 @@ import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User } from '../identity/entities/user.entity';
 import { Organization } from './entities/organization.entity';
 import { OrganizationMembership } from './entities/organization-membership.entity';
+import { OrganizationGovernanceAppointment } from './entities/organization-governance-appointment.entity';
 import { OrganizationMembershipEvent } from './entities/organization-membership-event.entity';
 import { OrganizationOnboardingApplication } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingEvidence } from './entities/organization-onboarding-evidence.entity';
@@ -26,7 +27,7 @@ import { OrganizationsService } from './organizations.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
-      Organization, OrganizationMembership, OrganizationMembershipEvent, OrganizationOnboardingApplication, OrganizationOnboardingEvidence, OrganizationOnboardingSession, OrganizationRole, OrganizationMembershipRole,
+      Organization, OrganizationMembership, OrganizationGovernanceAppointment, OrganizationMembershipEvent, OrganizationOnboardingApplication, OrganizationOnboardingEvidence, OrganizationOnboardingSession, OrganizationRole, OrganizationMembershipRole,
       OrganizationRolePermission, Permission, User, PlatformAuditLog,
     ]),
     AuthModule,
