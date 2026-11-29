@@ -68,7 +68,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
               delete: jest.fn().mockResolvedValue({ affected: 1 }),
               insert: jest.fn().mockResolvedValue({ identifiers: [] }),
             }
-          : { save: jest.fn().mockResolvedValue({}) },
+          : { save: permissionAuditSave },
       })),
     },
   };
@@ -82,6 +82,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
   const auditRepository = {
     save: jest.fn().mockResolvedValue({}),
   };
+  const permissionAuditSave = jest.fn().mockResolvedValue({});
   const organizationsService = {
     listRoles: jest.fn(),
   };
@@ -133,7 +134,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
             delete: jest.fn().mockResolvedValue({ affected: 1 }),
             insert: jest.fn().mockResolvedValue({ identifiers: [] }),
           }
-        : { save: jest.fn().mockResolvedValue({}) },
+        : { save: permissionAuditSave },
     }));
     auditRepository.save.mockResolvedValue({});
   });
@@ -206,6 +207,10 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
       .expect(200);
 
     expect(roleGrantsRepository.manager.transaction).toHaveBeenCalledTimes(1);
+    expect(permissionAuditSave).toHaveBeenCalledWith(expect.objectContaining({
+      reason: 'Required moderation duties.',
+      action: 'platform.role.permissions.replaced',
+    }));
   });
 
   it('restricts Department/Business Unit Manager to aggregate overview grants until department scoping exists', async () => {
