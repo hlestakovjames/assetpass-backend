@@ -100,6 +100,30 @@ describe('OrganizationEvidenceStorageService', () => {
     })).toThrow(ServiceUnavailableException);
   });
 
+  it('signs a bounded GET range request to inspect the uploaded file signature', async () => {
+    const bytes = Buffer.from('%PDF-1.7\\n', 'ascii');
+    const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+      ok: true,
+      status: 206,
+      headers: new Headers({ 'content-range': 'bytes 0-1023/2048' }),
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    } as Response);
+    const service = new OrganizationEvidenceStorageService();
+    const result = await service.readObjectPrefix('organization-onboarding/application-1/evidence-1');
+    expect(result).toEqual(bytes);
+    const [requestUrl, requestOptions] = fetchMock.mock.calls[0];
+    expect(String(requestUrl)).toContain('/asset-evidence/organization-onboarding/application-1/evidence-1');
+    expect(requestOptions?.method).toBe('GET');
+    const requestHeaders = requestOptions?.headers as Record<string, string>;
+    expect(requestHeaders.Range).toBe('bytes=0-1023');
+    expect(requestHeaders.Authorization).toContain('SignedHeaders=host;range;x-amz-content-sha256;x-amz-date');
+  });
+
+  it('rejects invalid file signature inspection ranges', async () => {
+    const service = new OrganizationEvidenceStorageService();
+    await expect(service.readObjectPrefix('key', 0)).rejects.toThrow(ServiceUnavailableException);
+  });
+
   it('signs a private HEAD request and returns stored metadata for server-side verification', async () => {
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
       ok: true,
