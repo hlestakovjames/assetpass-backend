@@ -106,17 +106,6 @@ async function createFixtures() {
   await addMembership(ids.organizations[2], ids.users[8], OrganizationMembershipStatus.ACTIVE, true);
 }
 
-async function cleanup() {
-  await dataSource.query(
-    'DELETE FROM organization_membership_roles WHERE membership_id IN (SELECT id FROM organization_memberships WHERE organization_id = ANY($1::uuid[]))',
-    [ids.organizations],
-  );
-  await dataSource.query('DELETE FROM organization_governance_appointments WHERE organization_id = ANY($1::uuid[])', [ids.organizations]);
-  await dataSource.query('DELETE FROM organization_memberships WHERE organization_id = ANY($1::uuid[])', [ids.organizations]);
-  await dataSource.query('DELETE FROM organizations WHERE id = ANY($1::uuid[])', [ids.organizations]);
-  await dataSource.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [ids.users]);
-}
-
 async function expectConflict(action: Promise<unknown>, message: RegExp) {
   await assert.rejects(action, (error: unknown) => {
     assert.match(String((error as Error)?.message ?? error), message);
@@ -125,6 +114,7 @@ async function expectConflict(action: Promise<unknown>, message: RegExp) {
 }
 
 async function run() {
+  assert.equal(process.env.CI, 'true', 'This integration test must run only against a disposable CI database.');
   await dataSource.initialize();
   try {
     await createFixtures();
@@ -229,7 +219,9 @@ async function run() {
       await second.release();
     }
   } finally {
-    await cleanup();
+    // The migrated schema deliberately makes membership events and role assignments append-only,
+    // and membership history has restrictive foreign keys. Fixtures therefore remain in this
+    // disposable CI database, which is destroyed with the workflow service container.
     await dataSource.destroy();
   }
 }
