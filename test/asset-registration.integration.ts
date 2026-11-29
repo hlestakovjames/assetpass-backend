@@ -252,10 +252,11 @@ async function run() {
       decision: 'approve',
       reason: 'Approved by organization-wide Asset Manager for inventory scope test.',
     });
-    assert.ok(outsideApproval.asset?.id, 'The unassigned-department application should be approved by the organization-wide Asset Manager.');
+    const outsideApprovalResult = outsideApproval as { asset?: { id: string } };
+    assert.ok(outsideApprovalResult.asset?.id, 'The unassigned-department application should be approved by the organization-wide Asset Manager.');
     const scopedInventory = await assets.listOrganizationAssets(ids.users[3], ids.organizations[0]);
     assert.ok(scopedInventory.some((item) => item.id === approvalResult.asset!.id), 'Department reviewer must see an asset in the assigned department.');
-    assert.ok(!scopedInventory.some((item) => item.id === outsideApproval.asset!.id), 'Department reviewer must not see an asset in an unassigned department.');
+    assert.ok(!scopedInventory.some((item) => item.id === outsideApprovalResult.asset!.id), 'Department reviewer must not see an asset in an unassigned department.');
     await expectException(
       assets.getOrganizationAsset(ids.users[3], ids.organizations[0], outsideApproval.asset!.id),
       'NotFoundException',
