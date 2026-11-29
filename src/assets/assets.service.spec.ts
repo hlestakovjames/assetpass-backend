@@ -124,3 +124,50 @@ describe('AssetsService department-scoped organization inventory reads', () => {
       .rejects.toThrow('Asset not found in this organization.');
   });
 });
+
+
+describe('AssetsService department-scoped organization asset updates', () => {
+  const userId = '11111111-1111-4111-8111-111111111111';
+  const organizationId = '22222222-2222-4222-8222-222222222222';
+  const departmentA = '33333333-3333-4333-8333-333333333333';
+  const departmentB = '44444444-4444-4444-8444-444444444444';
+  const row = {
+    id: '55555555-5555-4555-8555-555555555555', assetpassId: 'AP-2026-00000001',
+    organizationId, departmentId: departmentA, assetTag: 'OLD-TAG', name: 'Laptop',
+    description: null, serialNumber: null, manufacturer: null, model: null,
+    acquisitionDate: null, acquisitionCost: null, currencyCode: null,
+    status: AssetStatus.ACTIVE, conditionLabel: 'good', registeredByUserId: userId,
+    retiredAt: null, disposedAt: null, deactivatedAt: null, createdAt: new Date(), updatedAt: new Date(),
+  };
+  function setup(scope: string[] | null, asset = { ...row }) {
+    const repository = { findOne: jest.fn().mockResolvedValue(asset), save: jest.fn().mockImplementation(async (value) => value) };
+    const audit = { save: jest.fn().mockResolvedValue(undefined) };
+    const manager = { getRepository: jest.fn((entity) => entity === Asset ? repository : entity.name === 'PlatformAuditLog' ? audit : repository) };
+    const dataSource = { transaction: jest.fn(async (callback) => callback(manager)) } as unknown as DataSource;
+    const service = new AssetsService(dataSource);
+    jest.spyOn(service as any, 'assertOrganizationPermission').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'getDepartmentScope').mockResolvedValue(scope);
+    return { service, repository, audit };
+  }
+  it('updates allowed descriptive fields only within assigned department scope and audits the change', async () => {
+    const { service, repository, audit } = setup([departmentA]);
+    const result = await service.updateOrganizationAsset(userId, organizationId, row.id, { name: 'Updated laptop', assetTag: 'IT-042', condition: 'Excellent' });
+    expect(result.name).toBe('Updated laptop');
+    expect(result.assetTag).toBe('IT-042');
+    expect(result.condition).toBe('excellent');
+    expect(repository.save).toHaveBeenCalled();
+    expect(audit.save).toHaveBeenCalledWith(expect.objectContaining({ action: 'asset.organization.details.updated', entityId: row.id }));
+  });
+  it('hides assets outside assigned departments from mutation', async () => {
+    const { service } = setup([departmentB]);
+    await expect(service.updateOrganizationAsset(userId, organizationId, row.id, { name: 'Changed' })).rejects.toThrow('Asset not found in this organization.');
+  });
+  it('rejects protected ownership and lifecycle fields', async () => {
+    const { service } = setup(null);
+    await expect(service.updateOrganizationAsset(userId, organizationId, row.id, { status: AssetStatus.DISPOSED } as any)).rejects.toThrow(BadRequestException);
+  });
+  it('rejects disposed assets from descriptive edits', async () => {
+    const { service } = setup(null, { ...row, status: AssetStatus.DISPOSED });
+    await expect(service.updateOrganizationAsset(userId, organizationId, row.id, { name: 'Changed' })).rejects.toThrow('Disposed or deactivated assets cannot be edited.');
+  });
+});
