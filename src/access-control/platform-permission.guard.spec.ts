@@ -94,7 +94,6 @@ describe('PlatformPermissionGuard', () => {
       { id: 'security-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
     ]);
     permissions.find.mockResolvedValue([
-      { id: 'audit-permission', key: 'platform.sensitive_access.audit', scope: PermissionScope.PLATFORM },
       { id: 'approve-permission', key: 'platform.sensitive_access.approve', scope: PermissionScope.PLATFORM },
     ]);
     grants.findOne.mockResolvedValue({ id: 'grant-1' });
@@ -107,8 +106,26 @@ describe('PlatformPermissionGuard', () => {
     ]);
     expect(permissionQuery.where.scope).toBe(PermissionScope.PLATFORM);
     expect(grants.findOne.mock.calls[0][0].where.permissionId._value).toEqual([
-      'audit-permission', 'approve-permission',
+      'approve-permission',
     ]);
+  });
+
+  it('also allows a delegated auditor with only sensitive-access audit permission to view the queue', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_any_permissions'
+        ? ['platform.sensitive_access.audit', 'platform.sensitive_access.approve']
+        : undefined,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'auditor-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+    ]);
+    permissions.find.mockResolvedValue([
+      { id: 'audit-permission', key: 'platform.sensitive_access.audit', scope: PermissionScope.PLATFORM },
+    ]);
+    grants.findOne.mockResolvedValue({ id: 'grant-audit' });
+
+    await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(grants.findOne.mock.calls[0][0].where.permissionId._value).toEqual(['audit-permission']);
   });
 
   it('denies a delegated role when it has neither permission in an any-of requirement', async () => {
