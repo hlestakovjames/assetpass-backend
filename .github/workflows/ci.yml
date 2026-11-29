@@ -118,8 +118,18 @@ jobs:
             END IF;
             IF to_regclass('public.organization_governance_successions') IS NULL
               OR to_regclass('public.organization_departments') IS NULL
-              OR to_regclass('public.organization_membership_departments') IS NULL THEN
-              RAISE EXCEPTION 'Protected succession or organization department scope tables are missing.';
+              OR to_regclass('public.organization_membership_departments') IS NULL
+              OR to_regclass('public.platform_sensitive_access_grants') IS NULL THEN
+              RAISE EXCEPTION 'Protected succession, department scope or sensitive access tables are missing.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM permissions
+              WHERE key = 'platform.sensitive_access.approve' AND scope = 'platform'
+            ) OR NOT EXISTS (
+              SELECT 1 FROM permissions
+              WHERE key = 'platform.sensitive_access.request' AND scope = 'platform'
+            ) THEN
+              RAISE EXCEPTION 'Purpose-bound sensitive access permissions are missing.';
             END IF;
             IF NOT EXISTS (
               SELECT 1 FROM information_schema.columns
@@ -444,6 +454,8 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back purpose-bound sensitive access migration
+        run: npm run migration:revert
       - name: Roll back organization department scope migration
         run: npm run migration:revert
       - name: Roll back protected organization governance succession migration
