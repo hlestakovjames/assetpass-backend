@@ -73,4 +73,14 @@ describe('Phase 1 delegated platform permission ceilings', () => {
       'platform.security.manage',
     )).toBe(true);
   });
+  it('keeps asset registration review outside Phase 1 delegated platform ceilings', () => {
+    for (const role of Object.values(PlatformRoleName)) {
+      if (role === PlatformRoleName.GLOBAL_ADMINISTRATOR) continue;
+      expect(isPermissionWithinPlatformRoleCeiling(
+        role,
+        'platform.assets.review',
+      )).toBe(false);
+    }
+  });
+
 });
