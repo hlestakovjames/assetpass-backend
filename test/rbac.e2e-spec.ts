@@ -16,6 +16,7 @@ import { ApplicationEntitlementsService } from '../src/auth/application-entitlem
 import { OrganizationsController } from '../src/organizations/organizations.controller';
 import { OrganizationsService } from '../src/organizations/organizations.service';
 import { PlatformRoleAssignmentsController } from '../src/access-control/platform-role-assignments.controller';
+import { PlatformAccessController } from '../src/access-control/platform-access.controller';
 import { PlatformSensitiveAccessController } from '../src/access-control/platform-sensitive-access.controller';
 import { PlatformSensitiveAccessService } from '../src/access-control/platform-sensitive-access.service';
 import { PlatformPermissionGuard } from '../src/access-control/platform-permission.guard';
@@ -106,6 +107,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     cancelFoundingOwnerSuccession: jest.fn(),
   };
   const sensitiveAccessService = {
+    assertActiveGrant: jest.fn(),
     requestAccess: jest.fn(),
     listMyRequests: jest.fn(),
     listRequests: jest.fn(),
@@ -123,6 +125,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [
         PlatformRoleAssignmentsController,
+        PlatformAccessController,
         PlatformSensitiveAccessController,
         OrganizationsController,
       ],
@@ -183,6 +186,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     organizationsService.listDepartmentMembers.mockResolvedValue([]);
     organizationsService.assignMemberToDepartment.mockResolvedValue({ id: 'assignment-1' });
     organizationsService.revokeMemberFromDepartment.mockResolvedValue({ id: 'assignment-1', revoked: true });
+    sensitiveAccessService.assertActiveGrant.mockResolvedValue({ id: 'directory-grant-1' });
     sensitiveAccessService.requestAccess.mockResolvedValue({ id: 'sensitive-grant-1', status: 'pending' });
     sensitiveAccessService.listMyRequests.mockResolvedValue([]);
     sensitiveAccessService.listRequests.mockResolvedValue([]);
@@ -217,6 +221,66 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     }));
     expect(response.body[0]).toMatchObject({ id: TARGET_ID, fullName: 'Eligible Candidate' });
     expect(response.body[0].email).toBeUndefined();
+  });
+
+  it('protects the legacy administrator directory with the purpose-bound user-directory grant', async () => {
+    rolesRepository.find.mockResolvedValue([{
+      id: 'administrator-assignment', userId: TARGET_ID,
+      role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: null,
+    }]);
+    usersRepository.find.mockResolvedValue([{
+      id: TARGET_ID, fullName: 'Delegated Administrator', email: 'admin@example.test', status: UserStatus.ACTIVE,
+    }]);
+    roleGrantsRepository.find.mockResolvedValue([]);
+    permissionsRepository.find.mockResolvedValue([]);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/platform/administrators')
+      .expect(200);
+
+    expect(sensitiveAccessService.assertActiveGrant).toHaveBeenCalledWith(
+      ACTOR_ID, 'platform_user_directory',
+      '00000000-0000-4000-8000-000000000001', null,
+    );
+  });
+
+  it('rejects pending or deactivated targets through the legacy administrator assignment route', async () => {
+    usersRepository.findOne.mockResolvedValue({
+      id: TARGET_ID, status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.PENDING, deactivatedAt: null,
+    });
+
+    await request(app.getHttpServer())
+      .post('/api/v1/platform/administrators')
+      .send({ userId: TARGET_ID, reason: 'Delegated administration appointment.' })
+      .expect(404);
+    expect(rolesRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('requires a reason when revoking a legacy administrator assignment', async () => {
+    rolesRepository.findOne.mockResolvedValue({
+      id: ASSIGNMENT_ID, userId: TARGET_ID,
+      role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: null,
+    });
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/platform/administrators/${TARGET_ID}`)
+      .send({})
+      .expect(400);
+    expect(rolesRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('requires an audited reason when replacing legacy administrator permissions', async () => {
+    rolesRepository.findOne.mockResolvedValue({
+      id: ASSIGNMENT_ID, userId: TARGET_ID,
+      role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: null,
+    });
+
+    await request(app.getHttpServer())
+      .put(`/api/v1/platform/administrators/${TARGET_ID}/permissions`)
+      .send({ permissionKeys: ['platform.marketplace.moderate'] })
+      .expect(400);
+    expect(roleGrantsRepository.manager.transaction).not.toHaveBeenCalled();
   });
 
   it('exposes all eight platform role definitions through the protected catalogue route', async () => {
