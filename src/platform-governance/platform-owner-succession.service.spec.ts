@@ -67,7 +67,7 @@ describe('PlatformOwnerSuccessionService', () => {
   it('rejects a stale invitation after the active owner has changed', async () => {
     const ctx = setup();
     ctx.state.currentOwnerUserId = successorId;
-    await expect(ctx.service.acceptRoutineSuccession(successorId, successionId)).rejects.toThrow('The outgoing Global Administrator is no longer current.');
+    await expect(ctx.service.acceptRoutineSuccession(successorId, successionId)).rejects.toThrow('The outgoing Global Administrator is no longer current; this invitation cannot transfer authority.');
     expect(ctx.roleRepo.save).not.toHaveBeenCalled();
   });
 
