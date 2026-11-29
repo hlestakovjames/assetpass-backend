@@ -147,6 +147,45 @@ export class OrganizationsService {
     };
   }
 
+  async listRoles(actorUserId: string, organizationId: string) {
+    await this.assertPermission(actorUserId, organizationId, 'organization.roles.read');
+    const roles = await this.roles.find({
+      where: [
+        { organizationId: IsNull(), isActive: true },
+        { organizationId, isActive: true },
+      ],
+      order: { name: 'ASC' },
+    });
+    if (!roles.length) return [];
+    const grants = await this.rolePermissions.find({
+      where: { roleId: In(roles.map((role) => role.id)) },
+    });
+    const permissionIds = [...new Set(grants.map((grant) => grant.permissionId))];
+    const permissions = permissionIds.length
+      ? await this.permissions.find({
+          where: { id: In(permissionIds), scope: PermissionScope.ORGANIZATION },
+          order: { key: 'ASC' },
+        })
+      : [];
+    const permissionMap = new Map(permissions.map((permission) => [permission.id, permission]));
+    return roles.map((role) => ({
+      id: role.id,
+      key: role.key,
+      name: role.name,
+      description: role.description,
+      isSystem: role.isSystem,
+      permissions: grants
+        .filter((grant) => grant.roleId === role.id)
+        .map((grant) => permissionMap.get(grant.permissionId))
+        .filter((permission): permission is Permission => Boolean(permission))
+        .map((permission) => ({
+          key: permission.key,
+          name: permission.name,
+          description: permission.description,
+        })),
+    }));
+  }
+
   async listMembers(actorUserId: string, organizationId: string) {
     await this.assertPermission(actorUserId, organizationId, 'organization.members.read');
     const memberships = await this.memberships.find({
@@ -548,6 +587,7 @@ export class OrganizationsService {
       'organization.governance.manage',
       'organization.members.read',
       'organization.members.manage',
+      'organization.roles.read',
       'organization.roles.manage',
     ]);
     if (foundingOwnerPermissions.has(permissionKey)) {
