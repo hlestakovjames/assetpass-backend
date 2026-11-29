@@ -1,7 +1,6 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import dataSource from '../src/database/data-source';
 import { AssetsService } from '../src/assets/assets.service';
 
