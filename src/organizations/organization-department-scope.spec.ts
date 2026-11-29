@@ -1,18 +1,18 @@
 import { ForbiddenException } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
-import { Permission } from '../src/access-control/entities/permission.entity';
-import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
-import { OrganizationRole } from '../src/access-control/entities/organization-role.entity';
-import { OrganizationRolePermission } from '../src/access-control/entities/organization-role-permission.entity';
-import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
-import { User } from '../src/identity/entities/user.entity';
-import { OrganizationDepartment, OrganizationDepartmentStatus } from '../src/organizations/entities/organization-department.entity';
-import { OrganizationGovernanceAppointment } from '../src/organizations/entities/organization-governance-appointment.entity';
-import { OrganizationMembershipDepartment } from '../src/organizations/entities/organization-membership-department.entity';
-import { OrganizationMembership, OrganizationMembershipStatus } from '../src/organizations/entities/organization-membership.entity';
-import { Organization, OrganizationStatus } from '../src/organizations/entities/organization.entity';
-import { OrganizationsService } from '../src/organizations/organizations.service';
-import { LocationsService } from '../src/locations/locations.service';
+import { Permission } from '../access-control/entities/permission.entity';
+import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
+import { OrganizationRole } from '../access-control/entities/organization-role.entity';
+import { OrganizationRolePermission } from '../access-control/entities/organization-role-permission.entity';
+import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
+import { User } from '../identity/entities/user.entity';
+import { OrganizationDepartment, OrganizationDepartmentStatus } from './entities/organization-department.entity';
+import { OrganizationGovernanceAppointment } from './entities/organization-governance-appointment.entity';
+import { OrganizationMembershipDepartment } from './entities/organization-membership-department.entity';
+import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
+import { Organization, OrganizationStatus } from './entities/organization.entity';
+import { OrganizationsService } from './organizations.service';
+import { LocationsService } from '../locations/locations.service';
 
 describe('Organization department resource scope', () => {
   const organizationId = '44444444-4444-4444-8444-444444444444';
