@@ -135,7 +135,8 @@ jobs:
             FROM pg_constraint WHERE conname = 'CHK_platform_sensitive_access_resource';
             IF role_constraint IS NULL
               OR role_constraint NOT LIKE '%organization_evidence%'
-              OR role_constraint NOT LIKE '%platform_user_directory%' THEN
+              OR role_constraint NOT LIKE '%platform_user_directory%'
+              OR role_constraint NOT LIKE '%platform_organization_directory%' THEN
               RAISE EXCEPTION 'Sensitive access resource scope constraints are missing or incomplete.';
             END IF;
             IF NOT EXISTS (
