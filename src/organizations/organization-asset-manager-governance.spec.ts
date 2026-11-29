@@ -69,8 +69,9 @@ describe('OrganizationsService Asset Manager capacity query', () => {
   it('counts only non-revoked assignments and active system or same-organization roles', async () => {
     const { service, query } = setup(1);
     await service['countActiveAssetManagers'](organizationId);
+    const assignmentJoin = query.innerJoin.mock.calls.find(([entity]) => entity === OrganizationMembershipRole)?.[2] as string;
     const roleJoin = query.innerJoin.mock.calls.find(([entity]) => entity === OrganizationRole)?.[2] as string;
-    expect(roleJoin).toContain('assignment.revoked_at IS NULL');
+    expect(assignmentJoin).toContain('assignment.revoked_at IS NULL');
     expect(roleJoin).toContain('role.is_active = true');
     expect(roleJoin).toContain('role.key = :roleKey');
     expect(roleJoin).toContain('role.organization_id IS NULL OR role.organization_id = membership.organization_id');
