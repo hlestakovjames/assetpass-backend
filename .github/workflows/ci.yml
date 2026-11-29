@@ -106,6 +106,27 @@ jobs:
         run: npm run migration:run
       - name: Verify applied migrations
         run: npm run migration:show
+      - name: Verify department-scoped asset inventory permission
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $department_asset_read$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1
+              FROM organization_roles role
+              JOIN organization_role_permissions grant_row ON grant_row.role_id = role.id
+              JOIN permissions permission ON permission.id = grant_row.permission_id
+              WHERE role.organization_id IS NULL
+                AND role.key = 'department_manager'
+                AND role.is_active = true
+                AND permission.key = 'organization.assets.read'
+                AND permission.scope = 'organization'
+            ) THEN
+              RAISE EXCEPTION 'Department Manager must have the department-scoped organization asset read permission.';
+            END IF;
+          END;
+          $department_asset_read$;
+          SQL
       - name: Verify protected platform succession schema
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -640,6 +661,27 @@ jobs:
           $representation_revoke_guard$;
 
           ROLLBACK;
+          SQL
+      - name: Roll back department-scoped asset inventory read permission migration
+        run: npm run migration:revert
+      - name: Verify department-scoped asset inventory permission rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $department_asset_read_rollback$
+          BEGIN
+            IF EXISTS (
+              SELECT 1
+              FROM organization_roles role
+              JOIN organization_role_permissions grant_row ON grant_row.role_id = role.id
+              JOIN permissions permission ON permission.id = grant_row.permission_id
+              WHERE role.organization_id IS NULL
+                AND role.key = 'department_manager'
+                AND permission.key = 'organization.assets.read'
+            ) THEN
+              RAISE EXCEPTION 'Department Manager asset read grant remained after migration rollback.';
+            END IF;
+          END;
+          $department_asset_read_rollback$;
           SQL
       - name: Roll back protected platform succession workflow migration
         run: npm run migration:revert
