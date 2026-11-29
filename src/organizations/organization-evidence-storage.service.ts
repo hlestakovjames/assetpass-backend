@@ -66,7 +66,7 @@ export class OrganizationEvidenceStorageService {
       ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
       ['X-Amz-Credential', `${config.accessKeyId}/${credentialScope}`],
       ['X-Amz-Date', amzDate],
-      ['X-Amz-Expires', String(expiresInSeconds)],
+      ['X-Amz-Expires', String(UPLOAD_URL_TTL_SECONDS)],
       ['X-Amz-SignedHeaders', signedHeaders],
     ];
     const canonicalRequest = [
@@ -114,7 +114,7 @@ export class OrganizationEvidenceStorageService {
       ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
       ['X-Amz-Credential', `${config.accessKeyId}/${credentialScope}`],
       ['X-Amz-Date', amzDate],
-      ['X-Amz-Expires', String(UPLOAD_URL_TTL_SECONDS)],
+      ['X-Amz-Expires', String(expiresInSeconds)],
       ['X-Amz-SignedHeaders', 'host'],
       ['response-content-disposition', `attachment; filename=\"${safeFileName}\"`],
       ['response-content-type', contentType],
