@@ -363,6 +363,32 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
+  it('denies revocation by a third party without requester or approval authority', async () => {
+    const grant = {
+      id: 'grant-1',
+      requesterUserId: '33333333-3333-4333-8333-333333333333',
+      approverUserId: '44444444-4444-4444-8444-444444444444',
+      status: PlatformSensitiveAccessStatus.APPROVED,
+    };
+    const grantRepository = {
+      findOne: jest.fn().mockResolvedValue(grant),
+      save: jest.fn(),
+    };
+    const query = jest.fn().mockResolvedValue([]);
+    const dataSource = {
+      transaction: jest.fn(async (callback: (manager: unknown) => Promise<unknown>) => callback({
+        getRepository: (entity: unknown) => entity === PlatformSensitiveAccessGrant ? grantRepository : {},
+        query,
+      })),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.revoke(actorId, 'grant-1', 'Unauthorized third-party attempt.'))
+      .rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grantRepository.save).not.toHaveBeenCalled();
+  });
+
   it('rejects self-approval of a sensitive access request', async () => {
     const grantRepository = {
       findOne: jest.fn().mockResolvedValue({
