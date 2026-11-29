@@ -176,8 +176,8 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT ("key") WHERE "organization_id" IS NULL DO NOTHING
     `);
 
-    -- Every operational role may open its organization workspace shell. This
-    -- does not grant asset, membership, custody or other operational access.
+    // Every operational role may open its organization workspace shell. This
+    // does not grant asset, membership, custody or other operational access.
     await queryRunner.query(`
       INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
       SELECT r.id, p.id
@@ -191,7 +191,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
       ON CONFLICT ("role_id", "permission_id") DO NOTHING
     `);
 
-    -- Asset Manager is the highest ordinary operational role, not an owner/governance role.
+    // Asset Manager is the highest ordinary operational role, not an owner/governance role.
     await queryRunner.query(`
       INSERT INTO "organization_role_permissions" ("role_id", "permission_id")
       SELECT r.id, p.id
@@ -371,7 +371,7 @@ export class CompletePhaseOneRolePermissionCatalog1795800000000
         'platform.integrations.manage', 'platform.operations.manage',
         'platform.support.manage', 'platform.disputes.manage',
         'platform.owned_assets.read', 'platform.owned_assets.manage',
-        'organization.overview.read', 'organization.governance.read',
+        'organization.overview.read', 'organization.governance.read', 'organization.governance.manage',
         'organization.departments.read', 'organization.departments.manage',
         'organization.roles.read', 'organization.assignments.read',
         'organization.assignments.manage', 'organization.custody.read',
