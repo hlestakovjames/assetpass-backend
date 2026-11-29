@@ -53,6 +53,21 @@ describe('OrganizationsService organization authorization and membership history
     return { service, queryBuilder, users, organizations, memberships, membershipRoles, dataSource };
   }
 
+  it('rejects empty organization profile updates before opening a transaction', async () => {
+    const { service, dataSource } = createService();
+    await expect(service.updateOrganizationProfile(userId, organizationId, {}))
+      .rejects.toBeInstanceOf(BadRequestException);
+    expect((dataSource as unknown as { transaction?: jest.Mock }).transaction).toBeUndefined();
+  });
+
+  it('rejects invalid organization contact details before opening a transaction', async () => {
+    const { service, dataSource } = createService();
+    await expect(service.updateOrganizationProfile(userId, organizationId, {
+      contactEmail: 'not-an-email',
+    })).rejects.toBeInstanceOf(BadRequestException);
+    expect((dataSource as unknown as { transaction?: jest.Mock }).transaction).toBeUndefined();
+  });
+
   it('denies workspace access when the user has no active organization permission', async () => {
     const { service, queryBuilder } = createService();
 
