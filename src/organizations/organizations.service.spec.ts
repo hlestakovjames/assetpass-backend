@@ -75,7 +75,7 @@ describe('OrganizationsService organization authorization and membership history
 
     await expect(service.inviteMember(userId, organizationId, {
       email: 'new.member@example.com',
-      roleKey: 'organization_member',
+      roleKey: 'asset_manager',
     })).rejects.toBeInstanceOf(ForbiddenException);
 
     expect(queryBuilder.getCount).toHaveBeenCalledTimes(1);
@@ -291,7 +291,7 @@ describe('OrganizationsService organization authorization and membership history
       delete: jest.fn(),
     };
     const oldRole = { id: 'old-role-id', key: 'asset_manager', name: 'Asset Manager', isActive: true, organizationId: null };
-    const newRole = { id: 'new-role-id', key: 'organization_member', name: 'Organization Member', isActive: true, organizationId: null };
+    const newRole = { id: 'new-role-id', key: 'technician', name: 'Technician', isActive: true, organizationId: null };
     const roleQueryBuilder = {
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
@@ -327,9 +327,9 @@ describe('OrganizationsService organization authorization and membership history
       permission.users as unknown as Repository<User>,
     );
 
-    const result = await service.changeMemberRole(userId, organizationId, membership.id, 'organization_member');
+    const result = await service.changeMemberRole(userId, organizationId, membership.id, 'technician');
 
-    expect(result.role).toEqual({ key: 'organization_member', name: 'Organization Member' });
+    expect(result.role).toEqual({ key: 'technician', name: 'Technician' });
     expect(assignmentRepository.update).toHaveBeenCalledWith(
       { membershipId: membership.id, revokedAt: expect.anything() },
       expect.objectContaining({
