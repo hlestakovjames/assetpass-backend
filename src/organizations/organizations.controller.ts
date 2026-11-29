@@ -135,7 +135,7 @@ export class OrganizationsController {
     @Body() body: { reason?: string },
   ) {
     return this.service.cancelFoundingOwnerSuccession(
-      request.user.id, organizationId, successionId, body?.reason,
+      request.user.id, organizationId, successionId, body?.reason ?? '',
     );
   }
 
