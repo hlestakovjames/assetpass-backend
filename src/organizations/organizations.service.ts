@@ -13,6 +13,8 @@ import { Organization, OrganizationStatus } from './entities/organization.entity
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationGovernanceAppointment, OrganizationGovernanceAppointmentStatus, OrganizationGovernanceAppointmentType } from './entities/organization-governance-appointment.entity';
 import { OrganizationGovernanceSuccession, OrganizationGovernanceSuccessionStatus } from './entities/organization-governance-succession.entity';
+import { OrganizationDepartment, OrganizationDepartmentStatus } from './entities/organization-department.entity';
+import { OrganizationMembershipDepartment } from './entities/organization-membership-department.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { LocationsService } from '../locations/locations.service';
@@ -533,6 +535,213 @@ export class OrganizationsService {
     });
   }
 
+  async listDepartments(actorUserId: string, organizationId: string) {
+    await this.assertPermission(actorUserId, organizationId, 'organization.departments.read');
+    const [assetManager, foundingOwner] = await Promise.all([
+      this.isActiveAssetManager(this.dataSource.manager, actorUserId, organizationId),
+      this.dataSource.getRepository(OrganizationGovernanceAppointment).findOneBy({
+        organizationId,
+        userId: actorUserId,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      }),
+    ]);
+    const repository = this.dataSource.getRepository(OrganizationDepartment);
+    if (assetManager || foundingOwner) {
+      return repository.find({
+        where: { organizationId },
+        order: { name: 'ASC' },
+      });
+    }
+    const membership = await this.memberships.findOneBy({
+      organizationId,
+      userId: actorUserId,
+      status: OrganizationMembershipStatus.ACTIVE,
+    });
+    if (!membership) throw new ForbiddenException('An active organization membership is required.');
+    const assignments = await this.dataSource.getRepository(OrganizationMembershipDepartment).find({
+      where: { organizationId, membershipId: membership.id, revokedAt: IsNull() },
+    });
+    if (!assignments.length) return [];
+    return repository.find({
+      where: { organizationId, id: In(assignments.map((item) => item.departmentId)), status: OrganizationDepartmentStatus.ACTIVE },
+      order: { name: 'ASC' },
+    });
+  }
+
+  async createDepartment(
+    actorUserId: string,
+    organizationId: string,
+    input: { code?: unknown; name?: unknown; description?: unknown; parentDepartmentId?: unknown },
+  ) {
+    if (!input || typeof input.code !== 'string' || typeof input.name !== 'string') {
+      throw new BadRequestException('A department code and name are required.');
+    }
+    const code = input.code.trim().toUpperCase();
+    const name = input.name.trim();
+    if (!/^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code) || name.length < 2 || name.length > 120) {
+      throw new BadRequestException('Use a department code of 2 to 40 letters, numbers, hyphens or underscores and a name of 2 to 120 characters.');
+    }
+    const description = typeof input.description === 'string' ? input.description.trim().slice(0, 2000) || null : null;
+    const parentDepartmentId = typeof input.parentDepartmentId === 'string' && input.parentDepartmentId.trim()
+      ? input.parentDepartmentId.trim()
+      : null;
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.departments.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
+        organizationId, OrganizationStatus.ACTIVE,
+      ]);
+      if (parentDepartmentId) {
+        const parent = await manager.getRepository(OrganizationDepartment).findOneBy({
+          id: parentDepartmentId,
+          organizationId,
+          status: OrganizationDepartmentStatus.ACTIVE,
+        });
+        if (!parent) throw new BadRequestException('The parent department must be active in this organization.');
+      }
+      const departmentRepo = manager.getRepository(OrganizationDepartment);
+      const duplicate = await departmentRepo.findOneBy({ organizationId, code });
+      if (duplicate) throw new ConflictException('A department with this code already exists in the organization.');
+      const department = await departmentRepo.save(departmentRepo.create({
+        organizationId,
+        parentDepartmentId,
+        code,
+        name,
+        description,
+        status: OrganizationDepartmentStatus.ACTIVE,
+        createdByUserId: actorUserId,
+      }));
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.department.created',
+        entityType: 'organization_department',
+        entityId: department.id,
+        outcome: 'success',
+        reason: null,
+        metadata: { organizationId, code, parentDepartmentId },
+      });
+      return department;
+    });
+  }
+
+  async assignMemberToDepartment(
+    actorUserId: string,
+    organizationId: string,
+    departmentId: string,
+    membershipId: string,
+    reason: string,
+  ) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
+      throw new BadRequestException('A department assignment reason of 5 to 1000 characters is required.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.departments.assign', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
+        organizationId, OrganizationStatus.ACTIVE,
+      ]);
+      const department = await manager.getRepository(OrganizationDepartment).findOneBy({
+        id: departmentId, organizationId, status: OrganizationDepartmentStatus.ACTIVE,
+      });
+      if (!department) throw new NotFoundException('Active department not found in this organization.');
+      const membership = await manager.getRepository(OrganizationMembership).findOneBy({
+        id: membershipId, organizationId, status: OrganizationMembershipStatus.ACTIVE,
+      });
+      if (!membership) throw new NotFoundException('Active organization membership not found.');
+      const assignmentRepo = manager.getRepository(OrganizationMembershipDepartment);
+      const existing = await assignmentRepo.findOneBy({
+        organizationId, membershipId, departmentId, revokedAt: IsNull(),
+      });
+      if (existing) throw new ConflictException('This member is already assigned to the department.');
+      const assignment = await assignmentRepo.save(assignmentRepo.create({
+        organizationId, membershipId, departmentId, assignedByUserId: actorUserId,
+        revokedAt: null, revokedByUserId: null, reason: reason.trim(),
+      }));
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.department.member.assigned',
+        entityType: 'organization_membership_department',
+        entityId: assignment.id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId, departmentId, membershipId, targetUserId: membership.userId },
+      });
+      return assignment;
+    });
+  }
+
+  async revokeMemberFromDepartment(
+    actorUserId: string,
+    organizationId: string,
+    departmentId: string,
+    membershipId: string,
+    reason: string,
+  ) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
+      throw new BadRequestException('A department revocation reason of 5 to 1000 characters is required.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertPermission(actorUserId, organizationId, 'organization.departments.assign', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
+        organizationId, OrganizationStatus.ACTIVE,
+      ]);
+      const assignmentRepo = manager.getRepository(OrganizationMembershipDepartment);
+      const assignment = await assignmentRepo.findOne({
+        where: { organizationId, departmentId, membershipId, revokedAt: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!assignment) throw new NotFoundException('Active department assignment not found.');
+      assignment.revokedAt = new Date();
+      assignment.revokedByUserId = actorUserId;
+      assignment.reason = reason.trim();
+      await assignmentRepo.save(assignment);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.department.member.assignment_revoked',
+        entityType: 'organization_membership_department',
+        entityId: assignment.id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId, departmentId, membershipId },
+      });
+      return { id: assignment.id, revoked: true };
+    });
+  }
+
+  async listDepartmentMembers(actorUserId: string, organizationId: string, departmentId: string) {
+    await this.assertPermission(actorUserId, organizationId, 'organization.departments.read');
+    await this.assertDepartmentScope(actorUserId, organizationId, departmentId);
+    const assignments = await this.dataSource.getRepository(OrganizationMembershipDepartment).find({
+      where: { organizationId, departmentId, revokedAt: IsNull() },
+    });
+    if (!assignments.length) return [];
+    const memberships = await this.memberships.find({
+      where: { id: In(assignments.map((item) => item.membershipId)), organizationId, status: OrganizationMembershipStatus.ACTIVE },
+    });
+    if (!memberships.length) return [];
+    const users = await this.users.find({
+      where: { id: In(memberships.map((item) => item.userId)) },
+      select: { id: true, fullName: true, email: true },
+    });
+    const userMap = new Map(users.map((user) => [user.id, user]));
+    return memberships.map((membership) => ({
+      membershipId: membership.id,
+      user: userMap.get(membership.userId) ?? null,
+      assignedAt: assignments.find((item) => item.membershipId === membership.id)?.assignedAt ?? null,
+    }));
+  }
+
+  private async assertDepartmentScope(actorUserId: string, organizationId: string, departmentId: string) {
+    if (await this.isActiveAssetManager(this.dataSource.manager, actorUserId, organizationId)) return;
+    const membership = await this.memberships.findOneBy({
+      organizationId, userId: actorUserId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    if (!membership) throw new ForbiddenException('An active organization membership is required.');
+    const assignment = await this.dataSource.getRepository(OrganizationMembershipDepartment).findOneBy({
+      organizationId, membershipId: membership.id, departmentId, revokedAt: IsNull(),
+    });
+    if (!assignment) throw new ForbiddenException('You are not assigned to this department.');
+  }
+
   async getFoundingOwnerSuccession(actorUserId: string, organizationId: string) {
     const organization = await this.organizations.findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
     if (!organization) throw new NotFoundException('Active organization workspace not found.');
@@ -964,6 +1173,7 @@ export class OrganizationsService {
       'organization.overview.read',
       'organization.governance.read',
       'organization.governance.manage',
+      'organization.departments.read',
       'organization.members.read',
       'organization.members.manage',
       'organization.roles.read',
