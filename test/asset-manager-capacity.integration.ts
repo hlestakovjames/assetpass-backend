@@ -15,7 +15,7 @@ import { LocationsService } from '../src/locations/locations.service';
 const ids = {
   organizations: [randomUUID(), randomUUID()],
   users: Array.from({ length: 8 }, () => randomUUID()),
-  role: randomUUID(),
+  role: '',
 };
 
 function service(): OrganizationsService {
@@ -49,11 +49,11 @@ async function createFixtures() {
     );
   }
 
-  await dataSource.query(
-    `INSERT INTO organization_roles (id, organization_id, key, name, is_system, is_active)
-     VALUES ($1, NULL, 'asset_manager', 'Asset Manager', true, true)`,
-    [ids.role],
+  const assetManagerRole = await dataSource.query(
+    `SELECT id FROM organization_roles WHERE organization_id IS NULL AND key = 'asset_manager' AND is_active = true`,
   );
+  assert.equal(assetManagerRole.length, 1, 'The active system Asset Manager role must exist after migrations.');
+  ids.role = assetManagerRole[0].id;
 
   // Org A verifies active/pending counting and confirms governance appointments
   // do not become operational Asset Manager assignments.
@@ -98,7 +98,6 @@ async function cleanup() {
   await dataSource.query('DELETE FROM organization_governance_appointments WHERE organization_id = ANY($1::uuid[])', [ids.organizations]);
   await dataSource.query('DELETE FROM organization_memberships WHERE organization_id = ANY($1::uuid[])', [ids.organizations]);
   await dataSource.query('DELETE FROM organizations WHERE id = ANY($1::uuid[])', [ids.organizations]);
-  await dataSource.query('DELETE FROM organization_roles WHERE id = $1', [ids.role]);
   await dataSource.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [ids.users]);
 }
 
