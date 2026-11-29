@@ -125,6 +125,16 @@ export function validateEnvironment(config: Environment): Environment {
     throw new Error('SUCCESSION_DATABASE_URL must use the postgres or postgresql protocol.');
   }
 
+  if (nodeEnv === 'production' && parsedDatabaseUrl.username !== 'assetpass_runtime') {
+    throw new Error('Production DATABASE_URL must use the restricted assetpass_runtime role.');
+  }
+  if (
+    nodeEnv === 'production' &&
+    parsedSuccessionDatabaseUrl.username !== 'assetpass_succession_executor'
+  ) {
+    throw new Error('Production SUCCESSION_DATABASE_URL must use assetpass_succession_executor.');
+  }
+
   const dbSsl = parseBoolean(config.DB_SSL, false);
 
   const dbSslRejectUnauthorized = parseBoolean(
@@ -261,6 +271,13 @@ export function resolveMigrationDatabaseUrl(config: Environment): string {
 
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol)) {
     throw new Error('MIGRATION_DATABASE_URL must use the postgres or postgresql protocol.');
+  }
+
+  if (
+    String(config.NODE_ENV ?? 'development') === 'production' &&
+    parsed.username !== 'assetpass_migrator'
+  ) {
+    throw new Error('Production MIGRATION_DATABASE_URL must use assetpass_migrator.');
   }
 
   return value;
