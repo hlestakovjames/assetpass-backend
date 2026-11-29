@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { Organization, OrganizationStatus } from '../organizations/entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
+import { OrganizationDepartment, OrganizationDepartmentStatus } from '../organizations/entities/organization-department.entity';
 import { AssetParty, AssetPartyType } from './entities/asset-party.entity';
 import { AssetRegistrationApplication, AssetRegistrationStatus } from './entities/asset-registration-application.entity';
 import { AssetRegistrationEvidence, EvidenceVerificationStatus } from './entities/asset-registration-evidence.entity';
@@ -24,11 +25,12 @@ export type CreateAssetRegistrationInput = {
   currencyCode?: string;
   ownershipBasis: string;
   evidence: EvidenceInput[];
+  departmentId?: string;
 };
 
 export type ReviewAssetRegistrationInput = { decision: 'approve' | 'reject'; reason: string };
 
-type ValidatedAssetRegistration = { name: string; condition: string; ownershipBasis: string; evidence: EvidenceInput[]; description: string | null; serialNumber: string | null; manufacturer: string | null; model: string | null; acquisitionDate: string | null; acquisitionCost: string | null; currencyCode: string | null };
+type ValidatedAssetRegistration = { name: string; condition: string; ownershipBasis: string; evidence: EvidenceInput[]; description: string | null; serialNumber: string | null; manufacturer: string | null; model: string | null; acquisitionDate: string | null; acquisitionCost: string | null; currencyCode: string | null; departmentId: string | null };
 
 const OWNERSHIP_BASES = ['purchase', 'gift', 'inheritance', 'self_created', 'other'];
 const CONDITIONS = ['new', 'excellent', 'good', 'fair', 'poor', 'unknown'];
@@ -79,12 +81,17 @@ export class AssetsService {
       acquisitionDate: date || null,
       acquisitionCost: cost === undefined ? null : cost.toFixed(2),
       currencyCode: currency || null,
+      departmentId: input.departmentId == null || input.departmentId === '' ? null
+        : typeof input.departmentId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.departmentId.trim())
+          ? input.departmentId.trim()
+          : (() => { throw new BadRequestException('Choose a valid organization department.'); })(),
     };
   }
 
   async createIndividualRegistration(userId: string, input: CreateAssetRegistrationInput) {
     const data = this.validateInput(input);
     return this.dataSource.transaction(async (manager) => {
+      if (data.departmentId) throw new BadRequestException('Individual asset registrations cannot be assigned to an organization department.');
       const partyRepo = manager.getRepository(AssetParty);
       let party = await partyRepo.findOneBy({ userId });
       if (!party) party = await partyRepo.save(partyRepo.create({ partyType: AssetPartyType.INDIVIDUAL, userId, organizationId: null, isAssetpassPlatformParty: false }));
@@ -98,6 +105,12 @@ export class AssetsService {
       const organization = await manager.getRepository(Organization).findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
       if (!organization) throw new NotFoundException('An active organization is required to register organization assets.');
       await this.assertOrganizationPermission(manager, userId, organizationId, 'organization.assets.manage');
+      if (data.departmentId) {
+        const department = await manager.getRepository(OrganizationDepartment).findOneBy({
+          id: data.departmentId, organizationId, status: OrganizationDepartmentStatus.ACTIVE,
+        });
+        if (!department) throw new BadRequestException('The selected department must be active in this organization.');
+      }
       const partyRepo = manager.getRepository(AssetParty);
       let party = await partyRepo.findOneBy({ organizationId });
       if (!party) party = await partyRepo.save(partyRepo.create({ partyType: AssetPartyType.ORGANIZATION, userId: null, organizationId, isAssetpassPlatformParty: false }));
@@ -113,6 +126,7 @@ export class AssetsService {
       applicantUserId: userId,
       registrationContextPartyId: party.id,
       proposedOwnerPartyId: party.id,
+      departmentId: organizationId ? data.departmentId : null,
       status: AssetRegistrationStatus.UNDER_REVIEW,
       assetName: data.name,
       description: data.description,
@@ -218,6 +232,7 @@ export class AssetsService {
       const asset = await manager.getRepository(Asset).save(manager.getRepository(Asset).create({
         assetpassId,
         organizationId: party.partyType === AssetPartyType.ORGANIZATION ? party.organizationId : null,
+        departmentId: application.departmentId,
         assetTag: null,
         name: application.assetName,
         description: application.description,
@@ -288,7 +303,7 @@ export class AssetsService {
       name: item.assetName, description: item.description, serialNumber: item.serialNumber,
       manufacturer: item.manufacturer, model: item.model, condition: item.conditionLabel,
       ownershipBasis: item.ownershipBasis, submittedAt: item.submittedAt, reviewedAt: item.reviewedAt,
-      decisionReason: item.decisionReason, assetId: item.approvedAssetId,
+      decisionReason: item.decisionReason, assetId: item.approvedAssetId, departmentId: item.departmentId,
     };
   }
 }
