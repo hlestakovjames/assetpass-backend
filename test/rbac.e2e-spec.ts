@@ -86,6 +86,11 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
   const permissionAuditSave = jest.fn().mockResolvedValue({});
   const organizationsService = {
     listRoles: jest.fn(),
+    listDepartments: jest.fn(),
+    createDepartment: jest.fn(),
+    listDepartmentMembers: jest.fn(),
+    assignMemberToDepartment: jest.fn(),
+    revokeMemberFromDepartment: jest.fn(),
     getFoundingOwnerSuccession: jest.fn(),
     initiateFoundingOwnerSuccession: jest.fn(),
     approveFoundingOwnerSuccession: jest.fn(),
@@ -146,6 +151,11 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
         : { save: permissionAuditSave },
     }));
     auditRepository.save.mockResolvedValue({});
+    organizationsService.listDepartments.mockResolvedValue([{ id: 'department-1', code: 'FIN', name: 'Finance' }]);
+    organizationsService.createDepartment.mockResolvedValue({ id: 'department-1', code: 'FIN', name: 'Finance' });
+    organizationsService.listDepartmentMembers.mockResolvedValue([]);
+    organizationsService.assignMemberToDepartment.mockResolvedValue({ id: 'assignment-1' });
+    organizationsService.revokeMemberFromDepartment.mockResolvedValue({ id: 'assignment-1', revoked: true });
     organizationsService.getFoundingOwnerSuccession.mockResolvedValue({ currentAppointment: null, history: [] });
     organizationsService.initiateFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_approval' });
     organizationsService.approveFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_acceptance' });
@@ -271,6 +281,40 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
 
     expect(response.body.message).toContain('not platform-scoped');
     expect(roleGrantsRepository.manager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('routes department listing and creation to organization-scoped service methods', async () => {
+    const list = await request(app.getHttpServer())
+      .get(`/api/v1/organizations/${ORGANIZATION_ID}/departments`)
+      .expect(200);
+    expect(list.body[0]).toMatchObject({ code: 'FIN', name: 'Finance' });
+    expect(organizationsService.listDepartments).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/departments`)
+      .send({ code: 'FIN', name: 'Finance', description: 'Finance department' })
+      .expect(201);
+    expect(organizationsService.createDepartment).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID, {
+      code: 'FIN', name: 'Finance', description: 'Finance department',
+    });
+  });
+
+  it('routes department member assignment and revocation with documented reasons', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/departments/department-1/members/membership-1`)
+      .send({ reason: 'Assign finance department duties.' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .delete(`/api/v1/organizations/${ORGANIZATION_ID}/departments/department-1/members/membership-1`)
+      .send({ reason: 'Department responsibilities changed.' })
+      .expect(200);
+
+    expect(organizationsService.assignMemberToDepartment).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'department-1', 'membership-1', 'Assign finance department duties.',
+    );
+    expect(organizationsService.revokeMemberFromDepartment).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'department-1', 'membership-1', 'Department responsibilities changed.',
+    );
   });
 
   it('exposes Founding Owner succession history through the organization governance route', async () => {
