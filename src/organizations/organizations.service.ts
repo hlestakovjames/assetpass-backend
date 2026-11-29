@@ -324,6 +324,7 @@ export class OrganizationsService {
     }
     return this.dataSource.transaction(async (manager) => {
       await this.assertPermission(actorUserId, organizationId, 'organization.members.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
       const membershipRepo = manager.getRepository(OrganizationMembership);
       const membership = await membershipRepo.createQueryBuilder('membership')
         .setLock('pessimistic_write')
@@ -367,26 +368,14 @@ export class OrganizationsService {
             .andWhere('(role.organization_id IS NULL OR role.organization_id = :organizationId)', { organizationId })
             .getMany()
         : [];
-      if (status !== OrganizationMembershipStatus.ACTIVE && assignedRoles.some((role) => role.key === 'organization_owner')) {
-        const otherOwners = await manager.createQueryBuilder()
-          .select('COUNT(DISTINCT membership.id)', 'count')
-          .from(OrganizationMembership, 'membership')
-          .innerJoin(
-            OrganizationMembershipRole,
-            'assignment',
-            'assignment.membership_id = membership.id AND assignment.revoked_at IS NULL',
-          )
-          .innerJoin(
-            OrganizationRole,
-            'role',
-            'role.id = assignment.role_id AND role.is_active = true AND (role.organization_id IS NULL OR role.organization_id = membership.organization_id)',
-          )
-          .where('membership.organization_id = :organizationId', { organizationId })
-          .andWhere('membership.status = :active', { active: OrganizationMembershipStatus.ACTIVE })
-          .andWhere('role.key = :owner', { owner: 'organization_owner' })
-          .andWhere('membership.id != :membershipId', { membershipId })
-          .getRawOne<{ count: string }>();
-        if (Number(otherOwners?.count ?? 0) === 0) throw new ConflictException('The last Organization Owner cannot be suspended or removed.');
+      const isAssetManager = assignedRoles.some((role) => role.key === 'asset_manager');
+      if (isAssetManager && membership.status === OrganizationMembershipStatus.ACTIVE && status !== OrganizationMembershipStatus.ACTIVE) {
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        if (managerCount <= 1) throw new ConflictException('The organization must retain at least one active Asset Manager.');
+      }
+      if (isAssetManager && membership.status === OrganizationMembershipStatus.SUSPENDED && status === OrganizationMembershipStatus.ACTIVE) {
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        if (managerCount >= 3) throw new ConflictException('An organization may have at most three active Asset Managers.');
       }
 
       const previousStatus = membership.status;
@@ -430,6 +419,7 @@ export class OrganizationsService {
     }
     return this.dataSource.transaction(async (manager) => {
       await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
+      await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
       const membership = await manager.getRepository(OrganizationMembership).createQueryBuilder('membership')
         .setLock('pessimistic_write')
         .where('membership.id = :membershipId', { membershipId })
@@ -457,7 +447,6 @@ export class OrganizationsService {
       if (!role || (role.organizationId !== null && role.organizationId !== organizationId)) {
         throw new BadRequestException('The selected organization role is not available.');
       }
-      await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
       const currentlyAssetManager = currentRoles.some((item) => item.key === 'asset_manager' && item.isActive);
       if (role.key === 'asset_manager' && !currentlyAssetManager) {
         const managerCount = await this.countActiveAssetManagers(organizationId, manager);
