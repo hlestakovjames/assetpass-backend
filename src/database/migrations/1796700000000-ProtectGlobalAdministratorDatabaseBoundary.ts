@@ -380,6 +380,7 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         v_state public.platform_governance_state%ROWTYPE;
         v_succession public.platform_owner_successions%ROWTYPE;
         v_successor public.users%ROWTYPE;
+        v_outgoing_user public.users%ROWTYPE;
         v_outgoing_role public.platform_roles%ROWTYPE;
         v_new_role_id uuid;
         v_now timestamptz := now();
@@ -424,10 +425,23 @@ export class ProtectGlobalAdministratorDatabaseBoundary1796700000000
         WHERE "id" = p_actor_user_id
           AND "status" = 'active'
           AND "approval_status" = 'approved'
-          AND "deactivated_at" IS NULL;
+          AND "deactivated_at" IS NULL
+        FOR UPDATE;
         IF NOT FOUND THEN
           RAISE EXCEPTION 'The successor account must remain approved and active at acceptance.'
             USING ERRCODE = '42501';
+        END IF;
+
+        SELECT * INTO v_outgoing_user
+        FROM public.users
+        WHERE "id" = v_succession."outgoing_owner_user_id"
+          AND "status" = 'active'
+          AND "approval_status" = 'approved'
+          AND "deactivated_at" IS NULL
+        FOR UPDATE;
+        IF NOT FOUND THEN
+          RAISE EXCEPTION 'Routine succession cannot complete while the outgoing Global Administrator account is inactive or unapproved.'
+            USING ERRCODE = '55000';
         END IF;
 
         SELECT * INTO v_outgoing_role
