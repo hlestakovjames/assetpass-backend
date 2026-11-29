@@ -102,15 +102,18 @@ describe('OrganizationsService organization authorization and membership history
     )).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('prevents new invitations from using legacy organization compatibility roles', async () => {
-    const { service, users } = createService(1);
-    await expect(service.inviteMember(userId, organizationId, {
-      email: 'new.member@example.com',
-      roleKey: 'organization_admin',
-      reason: 'Attempted use of a retired compatibility role.',
-    })).rejects.toBeInstanceOf(BadRequestException);
-    expect(users.findOne).not.toHaveBeenCalled();
-  });
+  it.each(['organization_owner', 'organization_admin', 'organization_member'])(
+    'prevents new invitations from using legacy compatibility role %s',
+    async (roleKey) => {
+      const { service, users } = createService(1);
+      await expect(service.inviteMember(userId, organizationId, {
+        email: 'new.member@example.com',
+        roleKey,
+        reason: 'Attempted use of a retired compatibility role.',
+      })).rejects.toBeInstanceOf(BadRequestException);
+      expect(users.findOne).not.toHaveBeenCalled();
+    },
+  );
 
   it('prevents role changes from assigning legacy organization compatibility roles', async () => {
     const { service } = createService(1);
