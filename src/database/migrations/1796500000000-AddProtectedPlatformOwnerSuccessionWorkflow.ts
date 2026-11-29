@@ -39,7 +39,7 @@ export class AddProtectedPlatformOwnerSuccessionWorkflow1796500000000
 
     await queryRunner.query(`
       CREATE UNIQUE INDEX "uq_platform_owner_succession_pending"
-      ON "platform_owner_successions" ("succession_type")
+      ON "platform_owner_successions" ((1))
       WHERE "status" IN ('pending', 'approved')
     `);
   }
