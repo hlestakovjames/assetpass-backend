@@ -1,11 +1,11 @@
-import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DataSource, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { Permission } from '../access-control/entities/permission.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationRolePermission } from '../access-control/entities/organization-role-permission.entity';
-import { User } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationMembershipEvent, OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
@@ -233,6 +233,49 @@ describe('OrganizationsService organization authorization and membership history
       userId, organizationId, 'membership-id', 'organization_admin',
       'Attempted use of a retired compatibility role.',
     )).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('allows an active approved organization invitee without email verification', async () => {
+    const { service, users, organizations } = createService(1);
+    users.findOne.mockResolvedValue({
+      id: 'approved-unverified-user',
+      fullName: 'Approved Unverified User',
+      email: 'approved.unverified@example.test',
+      status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+      deactivatedAt: null,
+      emailVerifiedAt: null,
+    } as never);
+    organizations.findOneBy.mockResolvedValue(null);
+
+    await expect(service.inviteMember(userId, organizationId, {
+      email: 'approved.unverified@example.test',
+      roleKey: 'asset_manager',
+      reason: 'Invite an approved active member account.',
+    })).rejects.toThrow('Active organization not found.');
+
+    expect(users.findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        email: 'approved.unverified@example.test',
+        status: UserStatus.ACTIVE,
+        approvalStatus: UserApprovalStatus.APPROVED,
+        deactivatedAt: expect.anything(),
+      }),
+    }));
+    expect(users.findOne.mock.calls[0][0].where).not.toHaveProperty('emailVerifiedAt');
+  });
+
+  it('rejects organization invitations when the target account is not active, approved and non-deactivated', async () => {
+    const { service, users, organizations } = createService(1);
+    users.findOne.mockResolvedValue(null);
+
+    await expect(service.inviteMember(userId, organizationId, {
+      email: 'unapproved@example.test',
+      roleKey: 'asset_manager',
+      reason: 'Attempted invitation for an unapproved account.',
+    })).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(organizations.findOneBy).not.toHaveBeenCalled();
   });
 
   it('denies member invitations before looking up the invited account when the actor lacks permission', async () => {
