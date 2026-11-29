@@ -89,6 +89,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     getFoundingOwnerSuccession: jest.fn(),
     initiateFoundingOwnerSuccession: jest.fn(),
     approveFoundingOwnerSuccession: jest.fn(),
+    rejectFoundingOwnerSuccession: jest.fn(),
     acceptFoundingOwnerSuccession: jest.fn(),
     cancelFoundingOwnerSuccession: jest.fn(),
   };
@@ -148,6 +149,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     organizationsService.getFoundingOwnerSuccession.mockResolvedValue({ currentAppointment: null, history: [] });
     organizationsService.initiateFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_approval' });
     organizationsService.approveFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_acceptance' });
+    organizationsService.rejectFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'rejected' });
     organizationsService.acceptFoundingOwnerSuccession.mockResolvedValue({ successionId: 'succession-1', status: 'completed' });
     organizationsService.cancelFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'cancelled' });
   });
@@ -290,6 +292,17 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
       ACTOR_ID, ORGANIZATION_ID, TARGET_ID, 'Planned governance transition.',
     );
     expect(response.body.status).toBe('pending_approval');
+  });
+
+  it('routes independent Asset Manager rejection with a documented reason', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/governance/succession/succession-1/reject`)
+      .send({ reason: 'The proposed successor is not eligible.' })
+      .expect(201);
+
+    expect(organizationsService.rejectFoundingOwnerSuccession).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'succession-1', 'The proposed successor is not eligible.',
+    );
   });
 
   it('routes independent Asset Manager approval and successor acceptance', async () => {
