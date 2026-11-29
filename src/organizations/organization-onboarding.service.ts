@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
+import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
 import {
   OrganizationGovernanceAppointment,
   OrganizationGovernanceAppointmentStatus,
