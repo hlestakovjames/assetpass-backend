@@ -19,6 +19,7 @@ export enum OrganizationMembershipEventType {
   MEMBERSHIP_REINVITED = 'membership_reinvited',
   MEMBERSHIP_REJOINED = 'membership_rejoined',
   MEMBERSHIP_BASELINE_RECORDED = 'membership_baseline_recorded',
+  MEMBERSHIP_ROLE_CHANGED = 'membership_role_changed',
 }
 
 @Entity('organization_membership_events')
