@@ -116,6 +116,20 @@ jobs:
             IF to_regclass('public.organization_governance_appointments') IS NULL THEN
               RAISE EXCEPTION 'Founding Owner governance appointment table is missing.';
             END IF;
+            IF to_regclass('public.organization_governance_successions') IS NULL
+              OR to_regclass('public.organization_departments') IS NULL
+              OR to_regclass('public.organization_membership_departments') IS NULL THEN
+              RAISE EXCEPTION 'Protected succession or organization department scope tables are missing.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'assets' AND column_name = 'department_id'
+            ) OR NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'asset_registration_applications' AND column_name = 'department_id'
+            ) THEN
+              RAISE EXCEPTION 'Asset and registration department references are missing.';
+            END IF;
             IF (
               SELECT COUNT(*) FROM organization_roles
               WHERE organization_id IS NULL AND is_active = TRUE
@@ -169,6 +183,30 @@ jobs:
                 AND p.key IN ('organization.assets.manage', 'organization.assets.review', 'organization.members.manage', 'organization.roles.manage')
             ) THEN
               RAISE EXCEPTION 'Auditor must not receive organization mutation or role-management permissions.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM organization_role_permissions rp
+              JOIN organization_roles r ON r.id = rp.role_id
+              JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'department_manager'
+                AND p.key = 'organization.departments.read'
+            ) OR EXISTS (
+              SELECT 1 FROM organization_role_permissions rp
+              JOIN organization_roles r ON r.id = rp.role_id
+              JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'department_manager'
+                AND p.key IN ('organization.assets.read', 'organization.assets.manage', 'organization.assets.review')
+            ) THEN
+              RAISE EXCEPTION 'Department Manager must remain department-scoped without broad asset permissions.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM organization_role_permissions rp
+              JOIN organization_roles r ON r.id = rp.role_id
+              JOIN permissions p ON p.id = rp.permission_id
+              WHERE r.organization_id IS NULL AND r.key = 'asset_manager'
+                AND p.key = 'organization.departments.assign'
+            ) THEN
+              RAISE EXCEPTION 'Asset Manager must receive department assignment administration permission.';
             END IF;
           END;
           $rbac_catalog$;
@@ -406,6 +444,8 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back organization department scope migration
+        run: npm run migration:revert
       - name: Roll back protected organization governance succession migration
         run: npm run migration:revert
       - name: Roll back Phase 1 RBAC catalog and Founding Owner migration
