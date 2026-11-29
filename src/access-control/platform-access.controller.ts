@@ -52,7 +52,7 @@ export class PlatformAccessController {
     });
     const grants = await this.grants.find({ where: { platformRoleId: In(roles.map((role) => role.id)) } });
     const permissions = grants.length
-      ? await this.permissions.find({ where: { id: In(grants.map((grant) => grant.permissionId)) } })
+      ? await this.permissions.find({ where: { id: In(grants.map((grant) => grant.permissionId)), scope: PermissionScope.PLATFORM } })
       : [];
     const permissionMap = new Map(permissions.map((permission) => [permission.id, permission.key]));
     const userMap = new Map(users.map((user) => [user.id, user]));
