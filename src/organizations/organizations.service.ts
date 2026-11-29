@@ -139,7 +139,7 @@ export class OrganizationsService {
       status: OrganizationGovernanceAppointmentStatus.ACTIVE,
     });
     const governancePermissions = governanceAppointment
-      ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.departments.read', 'organization.members.read', 'organization.members.manage', 'organization.roles.read', 'organization.roles.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
+      ? ['organization.overview.read', 'organization.governance.read', 'organization.governance.manage', 'organization.members.read', 'organization.members.manage', 'organization.roles.read', 'organization.roles.manage', 'organization.marketplace.participation.manage', 'organization.marketplace.representatives.manage']
       : [];
     return {
       organization,
@@ -537,17 +537,9 @@ export class OrganizationsService {
 
   async listDepartments(actorUserId: string, organizationId: string) {
     await this.assertPermission(actorUserId, organizationId, 'organization.departments.read');
-    const [assetManager, foundingOwner] = await Promise.all([
-      this.isActiveAssetManager(this.dataSource.manager, actorUserId, organizationId),
-      this.dataSource.getRepository(OrganizationGovernanceAppointment).findOneBy({
-        organizationId,
-        userId: actorUserId,
-        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
-        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
-      }),
-    ]);
+    const assetManager = await this.isActiveAssetManager(this.dataSource.manager, actorUserId, organizationId);
     const repository = this.dataSource.getRepository(OrganizationDepartment);
-    if (assetManager || foundingOwner) {
+    if (assetManager) {
       return repository.find({
         where: { organizationId },
         order: { name: 'ASC' },
@@ -1188,7 +1180,6 @@ export class OrganizationsService {
       'organization.overview.read',
       'organization.governance.read',
       'organization.governance.manage',
-      'organization.departments.read',
       'organization.members.read',
       'organization.members.manage',
       'organization.roles.read',
