@@ -21,7 +21,7 @@ export class PlatformSensitiveAccessGrant {
   approverUserId: string | null;
 
   @Column({ name: 'resource_type', type: 'varchar', length: 60 })
-  resourceType: 'organization_evidence' | 'platform_user_directory';
+  resourceType: 'organization_evidence' | 'platform_user_directory' | 'platform_organization_directory';
 
   @Column({ name: 'resource_id', type: 'uuid' })
   resourceId: string;
