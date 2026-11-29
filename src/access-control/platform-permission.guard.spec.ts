@@ -58,7 +58,7 @@ describe('PlatformPermissionGuard', () => {
     await expect(guard.canActivate(context())).resolves.toBe(true);
     expect(grants.findOne).toHaveBeenCalledTimes(1);
     const grantQuery = grants.findOne.mock.calls[0][0];
-    expect(grantQuery.where.permissionId).toBe('permission-1');
+    expect(grantQuery.where.permissionId._value).toEqual(['permission-1']);
     expect(grantQuery.where.platformRoleId._value).toEqual(['moderator-assignment']);
   });
 
@@ -100,12 +100,12 @@ describe('PlatformPermissionGuard', () => {
     grants.findOne.mockResolvedValue({ id: 'grant-1' });
 
     await expect(guard.canActivate(context())).resolves.toBe(true);
-    expect(permissions.find).toHaveBeenCalledWith({
-      where: {
-        key: { _type: 'in', _value: ['platform.sensitive_access.audit', 'platform.sensitive_access.approve'] },
-        scope: PermissionScope.PLATFORM,
-      },
-    });
+    const permissionQuery = permissions.find.mock.calls[0][0];
+    expect(permissionQuery.where.key._value).toEqual([
+      'platform.sensitive_access.audit',
+      'platform.sensitive_access.approve',
+    ]);
+    expect(permissionQuery.where.scope).toBe(PermissionScope.PLATFORM);
     expect(grants.findOne.mock.calls[0][0].where.permissionId._value).toEqual([
       'audit-permission', 'approve-permission',
     ]);
@@ -150,7 +150,7 @@ describe('PlatformPermissionGuard', () => {
     platformRoles.find.mockResolvedValue([
       { id: 'admin-assignment', role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR },
     ]);
-    permissions.findOne.mockResolvedValue(null);
+    permissions.find.mockResolvedValue([]);
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
     expect(permissions.find).toHaveBeenCalledWith({
