@@ -240,9 +240,14 @@ describe('OrganizationsService organization authorization and membership history
       save: jest.fn().mockImplementation(async (value) => value),
     };
     const auditRepository = { save: jest.fn().mockResolvedValue(undefined) };
+    const membershipEventRepository = {
+      create: jest.fn((value) => value),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
     const manager = {
       query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => {
+        if (entity === OrganizationMembershipEvent) return membershipEventRepository;
         if (entity === Organization) return organizationRepository;
         if (entity === OrganizationGovernanceAppointment) return { findOneBy: jest.fn().mockResolvedValue(null) };
         if (entity === OrganizationMembership) return membershipRepository;
@@ -467,5 +472,19 @@ describe('OrganizationsService organization authorization and membership history
       }),
     );
     expect(assignmentRepository.delete).not.toHaveBeenCalled();
+    expect(membershipEventRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      membershipId: membership.id,
+      eventType: OrganizationMembershipEventType.MEMBERSHIP_ROLE_CHANGED,
+      previousStatus: OrganizationMembershipStatus.ACTIVE,
+      newStatus: OrganizationMembershipStatus.ACTIVE,
+      actorUserId: userId,
+      reason: 'Documented role reassignment for technical duties.',
+      metadata: expect.objectContaining({
+        organizationId,
+        targetUserId: membership.userId,
+        previousRoleKeys: ['asset_manager'],
+        newRoleKey: 'technician',
+      }),
+    }));
   });
 });
