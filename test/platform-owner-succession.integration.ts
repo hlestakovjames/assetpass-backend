@@ -10,7 +10,6 @@ import { PlatformOwnerSuccession, SuccessionStatus } from '../src/platform-gover
 import { PlatformRole, PlatformRoleName } from '../src/platform-governance/entities/platform-role.entity';
 import { PlatformOwnerSuccessionService } from '../src/platform-governance/platform-owner-succession.service';
 
-const ownerId = randomUUID();
 const successorId = randomUUID();
 
 async function createApprovedUser(id: string, label: string) {
@@ -37,28 +36,37 @@ async function run() {
   const auditRepository = dataSource.getRepository(PlatformAuditLog);
 
   try {
-    const existingOwners = await roleRepository.count({
-      where: { role: PlatformRoleName.GLOBAL_ADMINISTRATOR, revokedAt: IsNull() },
+    // The preceding private-record integration probe establishes an approved
+    // Global Administrator identity. Reuse that existing appointment rather
+    // than creating another owner or invoking the one-time bootstrap path.
+    const existingOwnerRole = await roleRepository.findOneBy({
+      role: PlatformRoleName.GLOBAL_ADMINISTRATOR,
+      revokedAt: IsNull(),
     });
-    assert.equal(existingOwners, 0, 'Disposable integration database must not contain an existing Global Administrator.');
+    assert.ok(existingOwnerRole, 'The disposable integration database must provide its existing Global Administrator fixture.');
+    const ownerId = existingOwnerRole.userId;
+    const existingOwner = await dataSource.getRepository(User).findOneByOrFail({ id: ownerId });
+    assert.equal(existingOwner.status, UserStatus.ACTIVE);
+    assert.equal(existingOwner.approvalStatus, UserApprovalStatus.APPROVED);
 
-    await createApprovedUser(ownerId, 'Protected Succession Integration Owner');
     await createApprovedUser(successorId, 'Protected Succession Integration Successor');
 
-    await roleRepository.save(roleRepository.create({
-      userId: ownerId,
-      role: PlatformRoleName.GLOBAL_ADMINISTRATOR,
-      assignedByUserId: null,
-      revokedAt: null,
-      reason: 'Isolated CI governance fixture.',
-    }));
-
-    await stateRepository.save(stateRepository.create({
-      id: 1,
-      bootstrapCompletedAt: new Date(),
-      initialOwnerUserId: ownerId,
-      currentOwnerUserId: ownerId,
-    }));
+    // The prior access-control probe seeds the active appointment but not the
+    // one-time bootstrap metadata. Complete only the disposable test fixture's
+    // governance state; do not create a user/role or call bootstrap.
+    const governanceState = await stateRepository.findOneByOrFail({ id: 1 });
+    assert.ok(
+      governanceState.currentOwnerUserId === null || governanceState.currentOwnerUserId === ownerId,
+      'Current-owner pointer must not conflict with the existing active appointment.',
+    );
+    assert.ok(
+      governanceState.initialOwnerUserId === null || governanceState.initialOwnerUserId === ownerId,
+      'Initial-owner reference must not conflict with the existing active appointment.',
+    );
+    governanceState.bootstrapCompletedAt ??= existingOwnerRole.assignedAt ?? new Date();
+    governanceState.initialOwnerUserId ??= ownerId;
+    governanceState.currentOwnerUserId ??= ownerId;
+    await stateRepository.save(governanceState);
 
     const service = new PlatformOwnerSuccessionService(dataSource);
     const invitation = await service.initiateRoutineSuccession(
