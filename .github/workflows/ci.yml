@@ -406,6 +406,8 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back protected organization governance succession migration
+        run: npm run migration:revert
       - name: Roll back Phase 1 RBAC catalog and Founding Owner migration
         run: npm run migration:revert
       - name: Roll back organisation onboarding application channel migration
