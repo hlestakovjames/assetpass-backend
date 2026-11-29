@@ -9,3 +9,7 @@ export const RequireGlobalAdministrator = () =>
 export const RequirePlatformOwner = RequireGlobalAdministrator;
 export const RequirePlatformPermission = (permission: string) =>
   SetMetadata(PLATFORM_PERMISSION_KEY, permission);
+
+export const PLATFORM_ANY_PERMISSIONS_KEY = 'platform_any_permissions';
+export const RequireAnyPlatformPermission = (...permissions: string[]) =>
+  SetMetadata(PLATFORM_ANY_PERMISSIONS_KEY, permissions);
