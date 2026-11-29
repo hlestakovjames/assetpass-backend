@@ -81,35 +81,33 @@ export class PlatformPermissionGuard implements CanActivate {
       throw new ForbiddenException('Platform access is required.');
     }
 
-    const eligibleRoles = roles.filter((role) =>
-      requiredKeys.some((requiredKey) =>
-        isPermissionWithinPlatformRoleCeiling(role.role, requiredKey),
-      ),
-    );
-    if (!eligibleRoles.length) {
-      throw new ForbiddenException(
-        'This permission is outside the assigned platform role authority.',
-      );
-    }
-
-    const eligibleKeys = requiredKeys.filter((requiredKey) =>
-      eligibleRoles.some((role) =>
-        isPermissionWithinPlatformRoleCeiling(role.role, requiredKey),
-      ),
-    );
     const permissions = await this.permissions.find({
-      where: { key: In(eligibleKeys), scope: PermissionScope.PLATFORM },
+      where: { key: In(requiredKeys), scope: PermissionScope.PLATFORM },
     });
     if (!permissions.length) {
-      throw new ForbiddenException('Platform permission is not registered or is outside the assigned role authority.');
+      throw new ForbiddenException('Platform permission is not registered.');
     }
 
-    const grant = await this.grants.findOne({
-      where: {
-        platformRoleId: In(eligibleRoles.map((role) => role.id)),
-        permissionId: In(permissions.map((permission) => permission.id)),
-      },
-    });
+    // Keep each grant paired with the exact role whose ceiling permits it.
+    // A cross-product query here could let one role's grant authorize a key
+    // that is only permitted by another role held by the same user.
+    let grant: PlatformRolePermission | null = null;
+    for (const role of roles) {
+      const rolePermissionIds = permissions
+        .filter((permission) =>
+          isPermissionWithinPlatformRoleCeiling(role.role, permission.key),
+        )
+        .map((permission) => permission.id);
+      if (!rolePermissionIds.length) continue;
+
+      grant = await this.grants.findOne({
+        where: {
+          platformRoleId: role.id,
+          permissionId: In(rolePermissionIds),
+        },
+      });
+      if (grant) break;
+    }
 
     if (!grant) {
       throw new ForbiddenException(
