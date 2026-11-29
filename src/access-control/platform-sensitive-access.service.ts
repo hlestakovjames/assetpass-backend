@@ -234,7 +234,7 @@ export class PlatformSensitiveAccessService {
         requesterUserId: actorUserId,
         resourceType,
         resourceId,
-        organizationId,
+        organizationId: organizationId === null ? IsNull() : organizationId,
         status: PlatformSensitiveAccessStatus.APPROVED,
         expiresAt: MoreThan(now),
       },
