@@ -104,6 +104,8 @@ jobs:
         run: npm run migration:show
       - name: Apply all migrations
         run: npm run migration:run
+      - name: Verify Asset Manager capacity against PostgreSQL
+        run: npx ts-node -r tsconfig-paths/register test/asset-manager-capacity.integration.ts
       - name: Verify applied migrations
         run: npm run migration:show
       - name: Verify Phase 1 RBAC catalog and Founding Owner migration
