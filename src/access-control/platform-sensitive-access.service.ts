@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource, IsNull, MoreThan } from 'typeorm';
+import { DataSource, In, IsNull, MoreThan } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
 import { Organization, OrganizationStatus } from '../organizations/entities/organization.entity';
@@ -51,7 +51,7 @@ export class PlatformSensitiveAccessService {
     if (!platformRoles.length) throw new ForbiddenException('A current platform appointment is required to request platform sensitive access.');
     const organization = await this.dataSource.getRepository(Organization).findOneBy({
       id: input.organizationId,
-      status: OrganizationStatus.ACTIVE,
+      status: In([OrganizationStatus.PENDING_REVIEW, OrganizationStatus.ACTIVE]),
     });
     if (!organization) throw new NotFoundException('Active organization not found.');
     const repository = this.dataSource.getRepository(PlatformSensitiveAccessGrant);
