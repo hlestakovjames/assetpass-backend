@@ -135,6 +135,7 @@ describe('completePlatformOwnerBootstrap', () => {
       expect.objectContaining({ id: 1 }),
       expect.objectContaining({
         initialOwnerUserId: ownerId,
+        currentOwnerUserId: ownerId,
         bootstrapCompletedAt: expect.any(Date),
       }),
     );
