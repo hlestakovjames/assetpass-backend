@@ -43,8 +43,8 @@ async function addMembership(
   const membershipId = randomUUID();
   await dataSource.query(
     `INSERT INTO organization_memberships (id, organization_id, user_id, status, invited_by_user_id, joined_at)
-     VALUES ($1, $2, $3, $4, $5, CASE WHEN $4 = 'active' THEN NOW() ELSE NULL END)`,
-    [membershipId, organizationId, userId, status, ids.users[0]],
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [membershipId, organizationId, userId, status, ids.users[0], status === OrganizationMembershipStatus.ACTIVE ? new Date() : null],
   );
   membershipIds.set(`${organizationId}:${userId}`, membershipId);
   if (assignAssetManager) {
