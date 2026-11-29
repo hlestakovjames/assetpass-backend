@@ -4,7 +4,6 @@ import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
-import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { resolveApplicationRegistrationSource } from '../auth/utils/application-registration-source';
 import { ApplicationEntitlementsService } from '../auth/application-entitlements.service';
 import { OrganizationsService, type InviteOrganizationMemberInput, type RegisterOrganizationInput } from './organizations.service';
@@ -100,7 +99,7 @@ export class OrganizationsController {
     @Body() body: { successorUserId?: string; reason?: string },
   ) {
     return this.service.initiateFoundingOwnerSuccession(
-      request.user.id, organizationId, body?.successorUserId, body?.reason,
+      request.user.id, organizationId, body?.successorUserId ?? '', body?.reason ?? '',
     );
   }
 
@@ -113,7 +112,7 @@ export class OrganizationsController {
     @Body() body: { reason?: string },
   ) {
     return this.service.approveFoundingOwnerSuccession(
-      request.user.id, organizationId, successionId, body?.reason,
+      request.user.id, organizationId, successionId, body?.reason ?? '',
     );
   }
 
