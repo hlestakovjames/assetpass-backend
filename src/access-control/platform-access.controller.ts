@@ -13,6 +13,7 @@ import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformOwner, RequirePlatformPermission } from './platform-permission.decorator';
+import { isPermissionWithinPlatformRoleCeiling } from './platform-role-permission-ceilings';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 
@@ -179,6 +180,14 @@ export class PlatformAccessController {
       ? await this.permissions.find({ where: { key: In(keys), scope: PermissionScope.PLATFORM } })
       : [];
     if (permissions.length !== keys.length) throw new BadRequestException('One or more permission keys are invalid or not platform-scoped.');
+    const outsideRoleCeiling = keys.filter((key) =>
+      !isPermissionWithinPlatformRoleCeiling(PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, key),
+    );
+    if (outsideRoleCeiling.length) {
+      throw new BadRequestException(
+        `Permission(s) outside the Central Platform Administrator authority ceiling: ${outsideRoleCeiling.join(', ')}.`,
+      );
+    }
 
     await this.grants.manager.transaction(async (manager) => {
       await manager.getRepository(PlatformRolePermission).delete({ platformRoleId: role.id });
