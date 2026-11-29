@@ -106,6 +106,28 @@ jobs:
         run: npm run migration:run
       - name: Verify applied migrations
         run: npm run migration:show
+      - name: Verify protected platform succession schema
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $platform_succession_schema$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'platform_governance_state'
+                AND column_name = 'current_owner_user_id'
+            ) OR NOT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'platform_owner_successions'
+                AND column_name = 'accepted_at'
+            ) THEN
+              RAISE EXCEPTION 'Protected platform succession owner/acceptance columns are missing.';
+            END IF;
+            IF to_regclass('public.uq_platform_owner_succession_pending') IS NULL THEN
+              RAISE EXCEPTION 'Single-pending platform succession guard is missing.';
+            END IF;
+          END;
+          $platform_succession_schema$;
+          SQL
       - name: Verify Phase 1 RBAC catalog and Founding Owner migration
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
@@ -618,6 +640,27 @@ jobs:
           $representation_revoke_guard$;
 
           ROLLBACK;
+          SQL
+      - name: Roll back protected platform succession workflow migration
+        run: npm run migration:revert
+      - name: Verify protected platform succession rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $platform_succession_rollback$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'platform_governance_state'
+                AND column_name = 'current_owner_user_id'
+            ) OR EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_name = 'platform_owner_successions'
+                AND column_name = 'accepted_at'
+            ) OR to_regclass('public.uq_platform_owner_succession_pending') IS NOT NULL THEN
+              RAISE EXCEPTION 'Protected platform succession migration did not fully roll back.';
+            END IF;
+          END;
+          $platform_succession_rollback$;
           SQL
       - name: Roll back platform directory permissions migration
         run: npm run migration:revert
