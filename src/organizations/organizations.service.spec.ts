@@ -359,6 +359,12 @@ describe('OrganizationsService organization authorization and membership history
       userId: 'founding-owner-user',
       status: OrganizationMembershipStatus.ACTIVE,
     };
+    const permissionQuery = {
+      innerJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getCount: jest.fn().mockResolvedValue(1),
+    };
     const membershipQuery = {
       setLock: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
@@ -366,8 +372,13 @@ describe('OrganizationsService organization authorization and membership history
       getOne: jest.fn().mockResolvedValue(membership),
     };
     const membershipRepository = {
-      createQueryBuilder: jest.fn().mockReturnValue(membershipQuery),
+      createQueryBuilder: jest.fn()
+        .mockReturnValueOnce(permissionQuery)
+        .mockReturnValue(membershipQuery),
       save: jest.fn(),
+    };
+    const organizationRepository = {
+      findOneBy: jest.fn().mockResolvedValue({ id: organizationId, status: OrganizationStatus.ACTIVE }),
     };
     const appointmentRepository = {
       findOneBy: jest.fn().mockResolvedValue({
@@ -379,6 +390,7 @@ describe('OrganizationsService organization authorization and membership history
     const manager = {
       query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => {
+        if (entity === Organization) return organizationRepository;
         if (entity === OrganizationMembership) return membershipRepository;
         if (entity === OrganizationGovernanceAppointment) return appointmentRepository;
         throw new Error('Unexpected repository requested.');
