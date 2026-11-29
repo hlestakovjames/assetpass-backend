@@ -21,13 +21,13 @@ export class PlatformSensitiveAccessGrant {
   approverUserId: string | null;
 
   @Column({ name: 'resource_type', type: 'varchar', length: 60 })
-  resourceType: 'organization_evidence';
+  resourceType: 'organization_evidence' | 'platform_user_directory';
 
   @Column({ name: 'resource_id', type: 'uuid' })
   resourceId: string;
 
-  @Column({ name: 'organization_id', type: 'uuid' })
-  organizationId: string;
+  @Column({ name: 'organization_id', type: 'uuid', nullable: true })
+  organizationId: string | null;
 
   @Column({ type: 'varchar', length: 40 })
   purpose: string;
