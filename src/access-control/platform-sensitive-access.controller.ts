@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/comm
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformPermission } from './platform-permission.decorator';
 import { PlatformSensitiveAccessService } from './platform-sensitive-access.service';
@@ -14,6 +15,7 @@ export class PlatformSensitiveAccessController {
   constructor(private readonly service: PlatformSensitiveAccessService) {}
 
   @Post('requests')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformPermission('platform.sensitive_access.request')
   requestAccess(
     @Req() request: AuthenticatedRequest,
@@ -37,6 +39,7 @@ export class PlatformSensitiveAccessController {
   }
 
   @Post('requests/:grantId/approve')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformPermission('platform.sensitive_access.approve')
   approve(
     @Req() request: AuthenticatedRequest,
@@ -47,6 +50,7 @@ export class PlatformSensitiveAccessController {
   }
 
   @Post('requests/:grantId/deny')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformPermission('platform.sensitive_access.approve')
   deny(
     @Req() request: AuthenticatedRequest,
@@ -57,6 +61,7 @@ export class PlatformSensitiveAccessController {
   }
 
   @Post('requests/:grantId/revoke')
+  @UseGuards(CookieCsrfGuard)
   @RequirePlatformPermission('platform.sensitive_access.approve')
   revoke(
     @Req() request: AuthenticatedRequest,
