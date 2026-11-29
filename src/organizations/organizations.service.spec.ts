@@ -235,15 +235,11 @@ describe('OrganizationsService organization authorization and membership history
       update: jest.fn().mockResolvedValue({ affected: 1 }),
       delete: jest.fn(),
     };
-    const eventRepository = {
-      create: jest.fn((value) => value),
-      save: jest.fn().mockImplementation(async (value) => value),
-    };
-    const auditRepository = { save: jest.fn().mockResolvedValue(undefined) };
     const membershipEventRepository = {
       create: jest.fn((value) => value),
       save: jest.fn().mockImplementation(async (value) => value),
     };
+    const auditRepository = { save: jest.fn().mockResolvedValue(undefined) };
     const manager = {
       query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => {
@@ -252,7 +248,6 @@ describe('OrganizationsService organization authorization and membership history
         if (entity === OrganizationGovernanceAppointment) return { findOneBy: jest.fn().mockResolvedValue(null) };
         if (entity === OrganizationMembership) return membershipRepository;
         if (entity === OrganizationMembershipRole) return assignmentRepository;
-        if (entity === OrganizationMembershipEvent) return eventRepository;
         if (entity === PlatformAuditLog) return auditRepository;
         throw new Error('Unexpected repository requested.');
       }),
@@ -293,7 +288,7 @@ describe('OrganizationsService organization authorization and membership history
       }),
     );
     expect(assignmentRepository.delete).not.toHaveBeenCalled();
-    expect(eventRepository.save).toHaveBeenCalledWith(
+    expect(membershipEventRepository.save).toHaveBeenCalledWith(
       expect.objectContaining({
         membershipId: membership.id,
         eventType: OrganizationMembershipEventType.MEMBERSHIP_REMOVED,
@@ -428,9 +423,14 @@ describe('OrganizationsService organization authorization and membership history
       findOne: jest.fn().mockResolvedValue(newRole),
     };
     const auditRepository = { save: jest.fn().mockResolvedValue(undefined) };
+    const membershipEventRepository = {
+      create: jest.fn((value) => value),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
     const manager = {
       query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity) => {
+        if (entity === OrganizationMembershipEvent) return membershipEventRepository;
         if (entity === Organization) return organizationRepository;
         if (entity === OrganizationMembership) return membershipRepository;
         if (entity === OrganizationMembershipRole) return assignmentRepository;
