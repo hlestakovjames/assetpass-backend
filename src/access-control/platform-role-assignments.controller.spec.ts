@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { PlatformRole, PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
 import { PlatformRoleAssignmentsController } from './platform-role-assignments.controller';
@@ -13,6 +13,7 @@ describe('PlatformRoleAssignmentsController protected Global Administrator', () 
 
   let controller: PlatformRoleAssignmentsController;
   let roles: {
+    find: jest.Mock;
     findOne: jest.Mock;
     findOneBy: jest.Mock;
     create: jest.Mock;
@@ -20,12 +21,13 @@ describe('PlatformRoleAssignmentsController protected Global Administrator', () 
   };
   let grants: { createQueryBuilder: jest.Mock; manager: { transaction: jest.Mock } };
   let permissions: { find: jest.Mock };
-  let users: { findOne: jest.Mock };
+  let users: { find: jest.Mock; findOne: jest.Mock };
   let auditLogs: { save: jest.Mock };
   let sensitiveAccess: { assertActiveGrant: jest.Mock };
 
   beforeEach(() => {
     roles = {
+      find: jest.fn(),
       findOne: jest.fn(),
       findOneBy: jest.fn(),
       create: jest.fn((value) => value),
@@ -36,7 +38,7 @@ describe('PlatformRoleAssignmentsController protected Global Administrator', () 
       manager: { transaction: jest.fn() },
     };
     permissions = { find: jest.fn() };
-    users = { findOne: jest.fn() };
+    users = { find: jest.fn(), findOne: jest.fn() };
     auditLogs = { save: jest.fn() };
     sensitiveAccess = { assertActiveGrant: jest.fn() };
     controller = new PlatformRoleAssignmentsController(
@@ -47,6 +49,32 @@ describe('PlatformRoleAssignmentsController protected Global Administrator', () 
       auditLogs as never,
       sensitiveAccess as never,
     );
+  });
+
+  it('denies active role-assignment listing before querying records without a directory grant', async () => {
+    sensitiveAccess.assertActiveGrant.mockRejectedValue(new ForbiddenException('A directory grant is required.'));
+
+    await expect(controller.listAssignments(
+      { user: { id: 'global-admin-1' } } as never,
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith(
+      'global-admin-1', 'platform_user_directory', '00000000-0000-4000-8000-000000000001', null,
+    );
+    expect(roles.find).not.toHaveBeenCalled();
+  });
+
+  it('denies role-candidate listing before querying users without a directory grant', async () => {
+    sensitiveAccess.assertActiveGrant.mockRejectedValue(new ForbiddenException('A directory grant is required.'));
+
+    await expect(controller.listRoleCandidates(
+      { user: { id: 'global-admin-1' } } as never,
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(sensitiveAccess.assertActiveGrant).toHaveBeenCalledWith(
+      'global-admin-1', 'platform_user_directory', '00000000-0000-4000-8000-000000000001', null,
+    );
+    expect(users.find).not.toHaveBeenCalled();
   });
 
   it('assigns delegated platform roles only to active, approved, non-deactivated accounts without requiring email verification', async () => {
