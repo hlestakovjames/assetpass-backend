@@ -1,4 +1,4 @@
-import { validateEnvironment } from './env.validation';
+import { resolveMigrationDatabaseUrl, validateEnvironment } from './env.validation';
 
 describe('validateEnvironment trusted origins', () => {
   const baseEnvironment = {
@@ -121,5 +121,24 @@ describe('validateEnvironment trusted origins', () => {
     expect(result.TRUSTED_ORIGINS).toBe(
       'https://app.example.com,https://admin.example.com',
     );
+  });
+});
+
+
+describe('resolveMigrationDatabaseUrl', () => {
+  it('requires a dedicated migration database URL', () => {
+    expect(() => resolveMigrationDatabaseUrl({})).toThrow(/MIGRATION_DATABASE_URL is required/i);
+  });
+
+  it('accepts a PostgreSQL migration connection URL', () => {
+    expect(resolveMigrationDatabaseUrl({
+      MIGRATION_DATABASE_URL: 'postgresql://assetpass_migrator:local@localhost:5432/assetpass',
+    })).toBe('postgresql://assetpass_migrator:local@localhost:5432/assetpass');
+  });
+
+  it('rejects non-PostgreSQL migration URLs', () => {
+    expect(() => resolveMigrationDatabaseUrl({
+      MIGRATION_DATABASE_URL: 'https://example.com/database',
+    })).toThrow(/postgres or postgresql protocol/i);
   });
 });
