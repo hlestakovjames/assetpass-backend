@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { randomBytes } from 'node:crypto';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { Organization, OrganizationStatus } from '../organizations/entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
+import { OrganizationMembershipDepartment } from '../organizations/entities/organization-membership-department.entity';
 import { OrganizationDepartment, OrganizationDepartmentStatus } from '../organizations/entities/organization-department.entity';
 import { AssetParty, AssetPartyType } from './entities/asset-party.entity';
 import { AssetRegistrationApplication, AssetRegistrationStatus } from './entities/asset-registration-application.entity';
@@ -168,8 +169,12 @@ export class AssetsService {
     await this.assertOrganizationPermission(this.dataSource.manager, userId, organizationId, 'organization.assets.review');
     const party = await this.dataSource.getRepository(AssetParty).findOneBy({ organizationId });
     if (!party) return [];
+    const departmentScope = await this.getDepartmentScope(this.dataSource.manager, userId, organizationId);
     const applications = await this.dataSource.getRepository(AssetRegistrationApplication).find({
-      where: { registrationContextPartyId: party.id }, order: { createdAt: 'DESC' },
+      where: departmentScope === null
+        ? { registrationContextPartyId: party.id }
+        : { registrationContextPartyId: party.id, departmentId: In(departmentScope) },
+      order: { createdAt: 'DESC' },
     });
     return applications.map((item) => this.toApplicationSummary(item));
   }
@@ -196,12 +201,18 @@ export class AssetsService {
     }
     return this.dataSource.transaction(async (manager) => {
       if (organizationId) await this.assertOrganizationPermission(manager, actorUserId, organizationId, 'organization.assets.review');
+      const departmentScope = organizationId
+        ? await this.getDepartmentScope(manager, actorUserId, organizationId)
+        : null;
       const appRepo = manager.getRepository(AssetRegistrationApplication);
       const application = await appRepo.findOne({ where: { id: applicationId }, lock: { mode: 'pessimistic_write' } });
       if (!application) throw new NotFoundException('Asset registration application not found.');
       const party = await manager.getRepository(AssetParty).findOneBy({ id: application.registrationContextPartyId });
       if (!party || (organizationId && party.organizationId !== organizationId) || (!organizationId && party.partyType !== AssetPartyType.INDIVIDUAL)) {
         throw new NotFoundException('Asset registration application not found in this review queue.');
+      }
+      if (organizationId && departmentScope !== null && (!application.departmentId || !departmentScope.includes(application.departmentId))) {
+        throw new NotFoundException('Asset registration application not found in an assigned department review scope.');
       }
       if (application.status !== AssetRegistrationStatus.UNDER_REVIEW && application.status !== AssetRegistrationStatus.SUBMITTED) {
         throw new ConflictException('This registration application has already received a decision.');
@@ -271,6 +282,32 @@ export class AssetsService {
       });
       return { ...this.toApplicationSummary(application), asset: { id: asset.id, assetpassId: asset.assetpassId, name: asset.name, status: asset.status } };
     });
+  }
+
+  private async getDepartmentScope(manager: EntityManager, userId: string, organizationId: string): Promise<string[] | null> {
+    const membership = await manager.getRepository(OrganizationMembership).findOneBy({
+      organizationId, userId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    if (!membership) throw new ForbiddenException('An active organization membership is required.');
+
+    const assetManager = await manager.query(`
+      SELECT 1
+      FROM organization_membership_roles assignment
+      JOIN organization_roles role
+        ON role.id = assignment.role_id
+       AND role.is_active = true
+       AND role.key = 'asset_manager'
+       AND (role.organization_id IS NULL OR role.organization_id = $2)
+      WHERE assignment.membership_id = $1
+        AND assignment.revoked_at IS NULL
+      LIMIT 1
+    `, [membership.id, organizationId]);
+    if (assetManager.length) return null;
+
+    const assignments = await manager.getRepository(OrganizationMembershipDepartment).find({
+      where: { organizationId, membershipId: membership.id, revokedAt: IsNull() },
+    });
+    return assignments.map((assignment) => assignment.departmentId);
   }
 
   private async assertOrganizationPermission(manager: EntityManager, userId: string, organizationId: string, permissionKey: string) {
