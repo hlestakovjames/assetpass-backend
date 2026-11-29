@@ -88,7 +88,15 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
   };
   const permissionAuditSave = jest.fn().mockResolvedValue({});
   const organizationsService = {
+    findMine: jest.fn(),
+    getWorkspace: jest.fn(),
     listRoles: jest.fn(),
+    listMembers: jest.fn(),
+    getMembershipHistory: jest.fn(),
+    inviteMember: jest.fn(),
+    acceptInvitation: jest.fn(),
+    changeMemberStatus: jest.fn(),
+    changeMemberRole: jest.fn(),
     listOrganizationPermissions: jest.fn(),
     createCustomRole: jest.fn(),
     replaceCustomRolePermissions: jest.fn(),
@@ -171,6 +179,20 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
         : { save: permissionAuditSave },
     }));
     auditRepository.save.mockResolvedValue({});
+    organizationsService.findMine.mockResolvedValue([]);
+    organizationsService.getWorkspace.mockResolvedValue({
+      organization: { id: ORGANIZATION_ID, displayName: 'Example Organization', category: 'company', city: 'Nairobi', county: 'Nairobi', status: 'active' },
+      membership: { id: 'membership-1', status: 'active', joinedAt: null },
+      roles: [{ key: 'asset_manager', name: 'Asset Manager' }],
+      permissions: ['organization.overview.read'],
+    });
+    organizationsService.listRoles.mockResolvedValue([]);
+    organizationsService.listMembers.mockResolvedValue([]);
+    organizationsService.getMembershipHistory.mockResolvedValue({ membership: { id: 'membership-1' }, events: [], roleAssignments: [] });
+    organizationsService.inviteMember.mockResolvedValue({ id: 'membership-1', status: 'pending', email: 'new.member@example.test' });
+    organizationsService.acceptInvitation.mockResolvedValue({ membershipId: 'membership-1', organizationId: ORGANIZATION_ID, status: 'active' });
+    organizationsService.changeMemberStatus.mockResolvedValue({ membershipId: 'membership-1', status: 'suspended' });
+    organizationsService.changeMemberRole.mockResolvedValue({ membershipId: 'membership-1', role: { key: 'auditor', name: 'Auditor' } });
     organizationsService.listOrganizationPermissions.mockResolvedValue([{
       key: 'organization.assets.read', name: 'Read assets', description: 'Read organization assets.', scope: 'organization',
     }]);
@@ -669,6 +691,59 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     expect(organizationsService.deactivateCustomRole).toHaveBeenCalledWith(
       ACTOR_ID, ORGANIZATION_ID, 'custom-role-1', 'Role no longer required by this organization.',
     );
+  });
+
+  it('routes organization member invitation and acceptance through the authenticated identity', async () => {
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/invitations`)
+      .send({ email: 'new.member@example.test', roleKey: 'technician', reason: 'Assign technical maintenance duties.' })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/organizations/${ORGANIZATION_ID}/members/membership-1/accept`)
+      .send({})
+      .expect(201);
+
+    expect(organizationsService.inviteMember).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID, expect.objectContaining({
+      email: 'new.member@example.test', roleKey: 'technician',
+    }));
+    expect(organizationsService.acceptInvitation).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID, 'membership-1');
+  });
+
+  it('routes membership suspension, reactivation, removal and role changes with documented reasons', async () => {
+    for (const status of ['suspended', 'active', 'removed']) {
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/${ORGANIZATION_ID}/members/membership-1/status`)
+        .send({ status, reason: `Documented membership status change to ${status}.` })
+        .expect(200);
+    }
+
+    await request(app.getHttpServer())
+      .put(`/api/v1/organizations/${ORGANIZATION_ID}/members/membership-1/role`)
+      .send({ roleKey: 'auditor', reason: 'Reassign member to independent audit duties.' })
+      .expect(200);
+
+    expect(organizationsService.changeMemberStatus).toHaveBeenNthCalledWith(
+      1, ACTOR_ID, ORGANIZATION_ID, 'membership-1', 'suspended', 'Documented membership status change to suspended.',
+    );
+    expect(organizationsService.changeMemberStatus).toHaveBeenNthCalledWith(
+      2, ACTOR_ID, ORGANIZATION_ID, 'membership-1', 'active', 'Documented membership status change to active.',
+    );
+    expect(organizationsService.changeMemberStatus).toHaveBeenNthCalledWith(
+      3, ACTOR_ID, ORGANIZATION_ID, 'membership-1', 'removed', 'Documented membership status change to removed.',
+    );
+    expect(organizationsService.changeMemberRole).toHaveBeenCalledWith(
+      ACTOR_ID, ORGANIZATION_ID, 'membership-1', 'auditor', 'Reassign member to independent audit duties.',
+    );
+  });
+
+  it('exposes membership history only through the organization-scoped route', async () => {
+    const response = await request(app.getHttpServer())
+      .get(`/api/v1/organizations/${ORGANIZATION_ID}/members/membership-1/history`)
+      .expect(200);
+
+    expect(response.body.membership.id).toBe('membership-1');
+    expect(organizationsService.getMembershipHistory).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID, 'membership-1');
   });
 
   it('exposes the organization role catalogue and permission mapping endpoint', async () => {
