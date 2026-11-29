@@ -11,7 +11,7 @@ export class CreatePlatformSensitiveAccessGrants1796100000000 implements Migrati
         "approver_user_id" uuid REFERENCES "users"("id") ON DELETE RESTRICT,
         "resource_type" varchar(60) NOT NULL,
         "resource_id" uuid NOT NULL,
-        "organization_id" uuid NOT NULL REFERENCES "organizations"("id") ON DELETE RESTRICT,
+        "organization_id" uuid REFERENCES "organizations"("id") ON DELETE RESTRICT,
         "purpose" varchar(40) NOT NULL,
         "case_reference" varchar(150) NOT NULL,
         "reason" text NOT NULL,
@@ -24,7 +24,11 @@ export class CreatePlatformSensitiveAccessGrants1796100000000 implements Migrati
         "denial_reason" text,
         "revoked_at" timestamptz,
         "revocation_reason" text,
-        CONSTRAINT "CHK_platform_sensitive_access_resource" CHECK ("resource_type" = 'organization_evidence' AND "resource_id" = "organization_id"),
+        CONSTRAINT "CHK_platform_sensitive_access_resource" CHECK (
+          ("resource_type" = 'organization_evidence' AND "organization_id" IS NOT NULL AND "resource_id" = "organization_id")
+          OR ("resource_type" = 'platform_user_directory' AND "organization_id" IS NULL
+              AND "resource_id" = '00000000-0000-4000-8000-000000000001'::uuid)
+        ),
         CONSTRAINT "CHK_platform_sensitive_access_purpose" CHECK ("purpose" IN ('security_incident', 'fraud_investigation', 'legal_compliance', 'dispute_resolution', 'user_support', 'data_subject_request')),
         CONSTRAINT "CHK_platform_sensitive_access_status" CHECK ("status" IN ('pending', 'approved', 'denied', 'revoked')),
         CONSTRAINT "CHK_platform_sensitive_access_duration" CHECK ("requested_duration_minutes" BETWEEN 5 AND 30),
