@@ -219,11 +219,11 @@ async function run() {
 
     const promotionResults = await Promise.allSettled([
       organizations.changeMemberRole(
-        ids.users[0], ids.organizations[4], auditorOne, 'asset_manager',
+        ids.users[0], ids.organizations[4], membershipIds.get(`${ids.organizations[4]}:${ids.users[16]}`)!, 'asset_manager',
         'Concurrent Asset Manager promotion race test A',
       ),
       organizations.changeMemberRole(
-        ids.users[0], ids.organizations[4], auditorTwo, 'asset_manager',
+        ids.users[0], ids.organizations[4], membershipIds.get(`${ids.organizations[4]}:${ids.users[17]}`)!, 'asset_manager',
         'Concurrent Asset Manager promotion race test B',
       ),
     ]);
