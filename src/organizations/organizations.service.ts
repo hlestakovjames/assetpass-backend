@@ -424,7 +424,7 @@ export class OrganizationsService {
         if (managerCount <= 1) throw new ConflictException('The organization must retain at least one active Asset Manager.');
       }
       if (isAssetManager && membership.status === OrganizationMembershipStatus.SUSPENDED && status === OrganizationMembershipStatus.ACTIVE) {
-        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager, true);
         if (managerCount >= 3) throw new ConflictException('An organization may have at most three active Asset Managers.');
       }
 
@@ -499,7 +499,7 @@ export class OrganizationsService {
       }
       const currentlyAssetManager = currentRoles.some((item) => item.key === 'asset_manager' && item.isActive);
       if (role.key === 'asset_manager' && !currentlyAssetManager) {
-        const managerCount = await this.countActiveAssetManagers(organizationId, manager);
+        const managerCount = await this.countActiveAssetManagers(organizationId, manager, true);
         if (managerCount >= 3) throw new ConflictException('An organization may have at most three active Asset Managers.');
       }
       if (currentlyAssetManager && role.key !== 'asset_manager') {
