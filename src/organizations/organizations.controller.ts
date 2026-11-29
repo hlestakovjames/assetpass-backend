@@ -138,6 +138,14 @@ export class OrganizationsController {
     );
   }
 
+  @Get(':organizationId/governance/succession/mine')
+  getMyFoundingOwnerSuccession(
+    @Req() request: AuthenticatedRequest,
+    @Param('organizationId') organizationId: string,
+  ) {
+    return this.service.getMyFoundingOwnerSuccession(request.user.id, organizationId);
+  }
+
   @Get(':organizationId/governance/succession')
   getFoundingOwnerSuccession(
     @Req() request: AuthenticatedRequest,
