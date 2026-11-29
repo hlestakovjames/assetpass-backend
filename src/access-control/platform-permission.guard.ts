@@ -16,6 +16,7 @@ import { PlatformRolePermission } from './entities/platform-role-permission.enti
 import {
   PLATFORM_GLOBAL_ADMIN_ONLY_KEY,
   PLATFORM_PERMISSION_KEY,
+  PLATFORM_ANY_PERMISSIONS_KEY,
 } from './platform-permission.decorator';
 
 @Injectable()
@@ -40,8 +41,12 @@ export class PlatformPermissionGuard implements CanActivate {
       PLATFORM_PERMISSION_KEY,
       [context.getHandler(), context.getClass()],
     );
+    const anyPermissions = this.reflector.getAllAndOverride<string[]>(
+      PLATFORM_ANY_PERMISSIONS_KEY,
+      [context.getHandler(), context.getClass()],
+    );
 
-    if (!globalAdministratorOnly && !key) return true;
+    if (!globalAdministratorOnly && !key && !anyPermissions?.length) return true;
 
     const request = context
       .switchToHttp()
@@ -70,21 +75,22 @@ export class PlatformPermissionGuard implements CanActivate {
       );
     }
 
-    if (!key || roles.length === 0) {
+    const requiredKeys = anyPermissions?.length ? anyPermissions : key ? [key] : [];
+    if (!requiredKeys.length || roles.length === 0) {
       throw new ForbiddenException('Platform access is required.');
     }
 
-    const permission = await this.permissions.findOne({
-      where: { key, scope: PermissionScope.PLATFORM },
+    const permissions = await this.permissions.find({
+      where: { key: In(requiredKeys), scope: PermissionScope.PLATFORM },
     });
-    if (!permission) {
+    if (!permissions.length) {
       throw new ForbiddenException('Platform permission is not registered.');
     }
 
     const grant = await this.grants.findOne({
       where: {
         platformRoleId: In(roles.map((role) => role.id)),
-        permissionId: permission.id,
+        permissionId: In(permissions.map((permission) => permission.id)),
       },
     });
 
