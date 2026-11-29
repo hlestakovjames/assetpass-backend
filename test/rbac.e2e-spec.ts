@@ -188,6 +188,23 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     await app.close();
   });
 
+  it('exposes only approved active minimal platform role candidates', async () => {
+    usersRepository.find.mockResolvedValue([{
+      id: TARGET_ID, fullName: 'Eligible Candidate', status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+    }]);
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/platform/role-candidates')
+      .expect(200);
+
+    expect(usersRepository.find).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED }),
+      select: expect.objectContaining({ id: true, fullName: true }),
+    }));
+    expect(response.body[0]).toMatchObject({ id: TARGET_ID, fullName: 'Eligible Candidate' });
+    expect(response.body[0].email).toBeUndefined();
+  });
+
   it('exposes all eight platform role definitions through the protected catalogue route', async () => {
     const response = await request(app.getHttpServer())
       .get('/api/v1/platform/roles')
