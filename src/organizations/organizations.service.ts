@@ -410,8 +410,10 @@ export class OrganizationsService {
 
   async inviteMember(actorUserId: string, organizationId: string, input: InviteOrganizationMemberInput) {
     await this.assertPermission(actorUserId, organizationId, 'organization.members.manage');
-    if (!input || typeof input.email !== 'string' || !['asset_manager', 'department_manager', 'technician', 'asset_custodian', 'auditor'].includes(input.roleKey)) {
-      throw new BadRequestException('Provide a valid user email and organization role.');
+    if (!input || typeof input.email !== 'string' || typeof input.roleKey !== 'string'
+      || !/^[a-z][a-z0-9_]{1,79}$/.test(input.roleKey)
+      || typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 1000) {
+      throw new BadRequestException('Provide a valid user email, active organization role and invitation reason.');
     }
     const email = input.email.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid email address.');
@@ -493,7 +495,7 @@ export class OrganizationsService {
       });
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId, action: 'organization.member.invited', entityType: 'organization_membership',
-        entityId: savedMembership.id, outcome: 'success', reason: null,
+        entityId: savedMembership.id, outcome: 'success', reason: input.reason.trim(),
         metadata: { organizationId, invitedUserId: user.id, roleKey: currentRole.key },
       });
       return { id: savedMembership.id, status: savedMembership.status, email: user.email, fullName: user.fullName, role: currentRole.name };
@@ -642,9 +644,12 @@ export class OrganizationsService {
     });
   }
 
-  async changeMemberRole(actorUserId: string, organizationId: string, membershipId: string, roleKey: string) {
-    if (!['asset_manager', 'department_manager', 'technician', 'asset_custodian', 'auditor', 'organization_admin', 'organization_member'].includes(roleKey)) {
-      throw new BadRequestException('The selected role cannot be assigned through member management.');
+  async changeMemberRole(actorUserId: string, organizationId: string, membershipId: string, roleKey: string, reason: string) {
+    if (typeof roleKey !== 'string' || !/^[a-z][a-z0-9_]{1,79}$/.test(roleKey)) {
+      throw new BadRequestException('The selected organization role key is invalid.');
+    }
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 1000) {
+      throw new BadRequestException('A role-change reason of 5 to 1000 characters is required.');
     }
     return this.dataSource.transaction(async (manager) => {
       await this.assertPermission(actorUserId, organizationId, 'organization.roles.manage', manager);
@@ -701,7 +706,7 @@ export class OrganizationsService {
       );
       await manager.getRepository(PlatformAuditLog).save({
         actorUserId, action: 'organization.member.role.changed', entityType: 'organization_membership',
-        entityId: membershipId, outcome: 'success', reason: null,
+        entityId: membershipId, outcome: 'success', reason: reason.trim(),
         metadata: { organizationId, targetUserId: membership.userId, roleKey },
       });
       return { membershipId, role: { key: role.key, name: role.name } };
