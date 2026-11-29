@@ -282,6 +282,26 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     }));
   });
 
+  it('prevents generic revocation of the protected Global Administrator appointment', async () => {
+    rolesRepository.findOne.mockResolvedValue({
+      id: ASSIGNMENT_ID,
+      role: PlatformRoleName.GLOBAL_ADMINISTRATOR,
+      userId: TARGET_ID,
+      revokedAt: null,
+    });
+
+    const response = await request(app.getHttpServer())
+      .delete(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}`)
+      .send({ reason: 'Attempted generic removal of the protected appointment.' })
+      .expect(400);
+
+    expect(response.body.message).toContain('protected governance process');
+    expect(rolesRepository.save).not.toHaveBeenCalled();
+    expect(auditRepository.save).not.toHaveBeenCalledWith(expect.objectContaining({
+      action: 'platform.role.revoked',
+    }));
+  });
+
   it('rejects platform role appointments for users who are not approved and active', async () => {
     usersRepository.findOne.mockResolvedValue(null);
     const response = await request(app.getHttpServer())
