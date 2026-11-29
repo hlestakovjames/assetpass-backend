@@ -181,7 +181,7 @@ async function run() {
         roleKey: 'asset_manager',
         reason: 'Concurrent Asset Manager invitation race test A',
       }),
-      organizations.inviteMember(ids.users[0], ids.organizations[1], {
+      organizations.inviteMember(ids.users[0], ids.organizations[3], {
         email: `capacity-${ids.users[11]}@assetpass.test`,
         roleKey: 'asset_manager',
         reason: 'Concurrent Asset Manager invitation race test B',
