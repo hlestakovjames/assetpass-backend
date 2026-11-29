@@ -114,6 +114,7 @@ describe('validateEnvironment trusted origins', () => {
     expect(() => validateEnvironment({
       ...baseEnvironment,
       NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
       APP_ORIGIN: 'https://app.example.com',
       TRUSTED_ORIGINS: 'https://app.example.com',
     })).toThrow(/SUCCESSION_DATABASE_URL is required in production/i);
@@ -123,6 +124,7 @@ describe('validateEnvironment trusted origins', () => {
     expect(() => validateEnvironment({
       ...baseEnvironment,
       NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
       APP_ORIGIN: 'https://app.example.com',
       TRUSTED_ORIGINS: 'https://app.example.com',
       SUCCESSION_DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
