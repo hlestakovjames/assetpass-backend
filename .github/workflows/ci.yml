@@ -661,3 +661,5 @@ jobs:
         run: npm run migration:show
       - name: Verify Asset Manager capacity against PostgreSQL
         run: npx ts-node -r tsconfig-paths/register test/asset-manager-capacity.integration.ts
+      - name: Verify asset registration authorization and review against PostgreSQL
+        run: npx ts-node -r tsconfig-paths/register test/asset-registration.integration.ts
