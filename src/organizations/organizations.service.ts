@@ -12,6 +12,7 @@ import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationGovernanceAppointment, OrganizationGovernanceAppointmentStatus, OrganizationGovernanceAppointmentType } from './entities/organization-governance-appointment.entity';
+import { OrganizationGovernanceSuccession, OrganizationGovernanceSuccessionStatus } from './entities/organization-governance-succession.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
 import { LocationsService } from '../locations/locations.service';
@@ -529,6 +530,311 @@ export class OrganizationsService {
         metadata: { organizationId, targetUserId: membership.userId, roleKey },
       });
       return { membershipId, role: { key: role.key, name: role.name } };
+    });
+  }
+
+  async getFoundingOwnerSuccession(actorUserId: string, organizationId: string) {
+    await this.assertPermission(actorUserId, organizationId, 'organization.governance.read');
+    const currentAppointment = await this.dataSource.getRepository(OrganizationGovernanceAppointment).findOneBy({
+      organizationId,
+      appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+      status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+    });
+    const history = await this.dataSource.getRepository(OrganizationGovernanceSuccession).find({
+      where: { organizationId },
+      order: { initiatedAt: 'DESC' },
+    });
+    return { currentAppointment, history };
+  }
+
+  async initiateFoundingOwnerSuccession(
+    actorUserId: string,
+    organizationId: string,
+    proposedSuccessorUserId: string,
+    reason: string,
+  ) {
+    if (typeof proposedSuccessorUserId !== 'string' || !proposedSuccessorUserId.trim()
+      || typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 2000) {
+      throw new BadRequestException('A successor account and a reason of 5 to 2000 characters are required.');
+    }
+    if (proposedSuccessorUserId === actorUserId) {
+      throw new BadRequestException('The current Founding Owner cannot nominate themselves as successor.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      const locked = await manager.query(
+        'SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE',
+        [organizationId, OrganizationStatus.ACTIVE],
+      );
+      if (!locked.length) throw new NotFoundException('Active organization not found.');
+      const appointmentRepo = manager.getRepository(OrganizationGovernanceAppointment);
+      const current = await appointmentRepo.findOne({
+        where: {
+          organizationId,
+          appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+          status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current || current.userId !== actorUserId) {
+        throw new ForbiddenException('Only the current Founding Owner can initiate routine succession.');
+      }
+      const successor = await manager.getRepository(User).findOne({
+        where: {
+          id: proposedSuccessorUserId,
+          status: UserStatus.ACTIVE,
+          approvalStatus: UserApprovalStatus.APPROVED,
+          deactivatedAt: IsNull(),
+        },
+        select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
+      });
+      if (!successor) throw new NotFoundException('The proposed successor must have an approved, active AssetPass account.');
+      const successorMembership = await manager.getRepository(OrganizationMembership).findOneBy({
+        organizationId,
+        userId: proposedSuccessorUserId,
+        status: OrganizationMembershipStatus.ACTIVE,
+      });
+      if (!successorMembership) {
+        throw new ConflictException('The proposed successor must first hold active membership in this organization.');
+      }
+      const pending = await manager.getRepository(OrganizationGovernanceSuccession).findOne({
+        where: [
+          { organizationId, status: OrganizationGovernanceSuccessionStatus.PENDING_APPROVAL },
+          { organizationId, status: OrganizationGovernanceSuccessionStatus.PENDING_ACCEPTANCE },
+          { organizationId, status: OrganizationGovernanceSuccessionStatus.PENDING_FORMAL_GOVERNANCE },
+        ],
+      });
+      if (pending) throw new ConflictException('An organization governance succession is already pending.');
+      const successionRepo = manager.getRepository(OrganizationGovernanceSuccession);
+      const succession = await successionRepo.save(successionRepo.create({
+        organizationId,
+        successionType: 'routine',
+        status: OrganizationGovernanceSuccessionStatus.PENDING_APPROVAL,
+        initiatedByUserId: actorUserId,
+        outgoingOwnerUserId: actorUserId,
+        proposedSuccessorUserId,
+        approvedByUserId: null,
+        governanceApprovalReference: null,
+        reason: reason.trim(),
+        approvedAt: null,
+        acceptedAt: null,
+        completedAt: null,
+        rejectedAt: null,
+        rejectionReason: null,
+        cancelledAt: null,
+        cancellationReason: null,
+      }));
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.founding_owner.succession.initiated',
+        entityType: 'organization_governance_succession',
+        entityId: succession.id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId, outgoingOwnerUserId: actorUserId, proposedSuccessorUserId },
+      });
+      return succession;
+    });
+  }
+
+  async approveFoundingOwnerSuccession(
+    actorUserId: string,
+    organizationId: string,
+    successionId: string,
+    reason: string,
+  ) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 2000) {
+      throw new BadRequestException('An independent approval reason of 5 to 2000 characters is required.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      const locked = await manager.query(
+        'SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE',
+        [organizationId, OrganizationStatus.ACTIVE],
+      );
+      if (!locked.length) throw new NotFoundException('Active organization not found.');
+      const successionRepo = manager.getRepository(OrganizationGovernanceSuccession);
+      const succession = await successionRepo.findOne({
+        where: { id: successionId, organizationId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!succession) throw new NotFoundException('Organization succession request not found.');
+      if (succession.status !== OrganizationGovernanceSuccessionStatus.PENDING_APPROVAL
+        || succession.successionType !== 'routine') {
+        throw new ConflictException('This succession request is not awaiting routine independent approval.');
+      }
+      if ([succession.initiatedByUserId, succession.outgoingOwnerUserId, succession.proposedSuccessorUserId].includes(actorUserId)) {
+        throw new ForbiddenException('The outgoing owner, requester and proposed successor cannot independently approve this succession.');
+      }
+      const assetManager = await manager.query(`
+        SELECT 1
+        FROM organization_memberships membership
+        JOIN organization_membership_roles assignment
+          ON assignment.membership_id = membership.id AND assignment.revoked_at IS NULL
+        JOIN organization_roles role
+          ON role.id = assignment.role_id AND role.is_active = true
+         AND role.key = 'asset_manager'
+         AND (role.organization_id IS NULL OR role.organization_id = membership.organization_id)
+        WHERE membership.organization_id = $1
+          AND membership.user_id = $2
+          AND membership.status = 'active'
+        LIMIT 1
+      `, [organizationId, actorUserId]);
+      if (!assetManager.length) {
+        throw new ForbiddenException('Routine Founding Owner succession requires an independent active Asset Manager.');
+      }
+      const current = await manager.getRepository(OrganizationGovernanceAppointment).findOne({
+        where: {
+          organizationId,
+          userId: succession.outgoingOwnerUserId,
+          appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+          status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) throw new ConflictException('The outgoing Founding Owner appointment is no longer current.');
+      succession.status = OrganizationGovernanceSuccessionStatus.PENDING_ACCEPTANCE;
+      succession.approvedByUserId = actorUserId;
+      succession.approvedAt = new Date();
+      await successionRepo.save(succession);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.founding_owner.succession.approved',
+        entityType: 'organization_governance_succession',
+        entityId: succession.id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId, proposedSuccessorUserId: succession.proposedSuccessorUserId },
+      });
+      return succession;
+    });
+  }
+
+  async acceptFoundingOwnerSuccession(
+    actorUserId: string,
+    organizationId: string,
+    successionId: string,
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const locked = await manager.query(
+        'SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE',
+        [organizationId, OrganizationStatus.ACTIVE],
+      );
+      if (!locked.length) throw new NotFoundException('Active organization not found.');
+      const successionRepo = manager.getRepository(OrganizationGovernanceSuccession);
+      const succession = await successionRepo.findOne({
+        where: { id: successionId, organizationId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!succession) throw new NotFoundException('Organization succession request not found.');
+      if (succession.proposedSuccessorUserId !== actorUserId) {
+        throw new ForbiddenException('Only the proposed successor can accept this appointment.');
+      }
+      if (succession.status !== OrganizationGovernanceSuccessionStatus.PENDING_ACCEPTANCE
+        || succession.successionType !== 'routine'
+        || !succession.approvedByUserId) {
+        throw new ConflictException('This succession request has not received independent approval.');
+      }
+      const successor = await manager.getRepository(User).findOne({
+        where: {
+          id: actorUserId,
+          status: UserStatus.ACTIVE,
+          approvalStatus: UserApprovalStatus.APPROVED,
+          deactivatedAt: IsNull(),
+        },
+        select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
+      });
+      if (!successor) throw new ForbiddenException('The successor account must remain approved and active.');
+      const membership = await manager.getRepository(OrganizationMembership).findOneBy({
+        organizationId,
+        userId: actorUserId,
+        status: OrganizationMembershipStatus.ACTIVE,
+      });
+      if (!membership) throw new ForbiddenException('The successor must retain active organization membership.');
+      const appointmentRepo = manager.getRepository(OrganizationGovernanceAppointment);
+      const outgoing = await appointmentRepo.findOne({
+        where: {
+          organizationId,
+          userId: succession.outgoingOwnerUserId,
+          appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+          status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!outgoing) throw new ConflictException('The current Founding Owner appointment changed before acceptance.');
+      const now = new Date();
+      outgoing.status = OrganizationGovernanceAppointmentStatus.SUPERSEDED;
+      outgoing.revokedAt = now;
+      outgoing.reason = `Superseded by approved succession ${succession.id}.`;
+      await appointmentRepo.save(outgoing);
+      const incoming = await appointmentRepo.save(appointmentRepo.create({
+        organizationId,
+        userId: actorUserId,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        appointedByUserId: succession.approvedByUserId,
+        appointedAt: now,
+        revokedAt: null,
+        reason: `Accepted succession ${succession.id}: ${succession.reason}`,
+      }));
+      succession.status = OrganizationGovernanceSuccessionStatus.COMPLETED;
+      succession.acceptedAt = now;
+      succession.completedAt = now;
+      await successionRepo.save(succession);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.founding_owner.succession.completed',
+        entityType: 'organization_governance_succession',
+        entityId: succession.id,
+        outcome: 'success',
+        reason: succession.reason,
+        metadata: {
+          organizationId,
+          outgoingOwnerUserId: succession.outgoingOwnerUserId,
+          incomingOwnerUserId: actorUserId,
+          approvalActorUserId: succession.approvedByUserId,
+          incomingAppointmentId: incoming.id,
+        },
+      });
+      return { successionId: succession.id, status: succession.status, foundingOwnerUserId: actorUserId, appointmentId: incoming.id };
+    });
+  }
+
+  async cancelFoundingOwnerSuccession(
+    actorUserId: string,
+    organizationId: string,
+    successionId: string,
+    reason: string,
+  ) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 2000) {
+      throw new BadRequestException('A cancellation reason of 5 to 2000 characters is required.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      await manager.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [organizationId]);
+      const successionRepo = manager.getRepository(OrganizationGovernanceSuccession);
+      const succession = await successionRepo.findOne({
+        where: { id: successionId, organizationId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!succession) throw new NotFoundException('Organization succession request not found.');
+      if (succession.initiatedByUserId !== actorUserId || succession.outgoingOwnerUserId !== actorUserId) {
+        throw new ForbiddenException('Only the outgoing Founding Owner who initiated the request can cancel it.');
+      }
+      if (![OrganizationGovernanceSuccessionStatus.PENDING_APPROVAL, OrganizationGovernanceSuccessionStatus.PENDING_ACCEPTANCE].includes(succession.status)) {
+        throw new ConflictException('This succession request can no longer be cancelled.');
+      }
+      succession.status = OrganizationGovernanceSuccessionStatus.CANCELLED;
+      succession.cancelledAt = new Date();
+      succession.cancellationReason = reason.trim();
+      await successionRepo.save(succession);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.founding_owner.succession.cancelled',
+        entityType: 'organization_governance_succession',
+        entityId: succession.id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: { organizationId },
+      });
+      return succession;
     });
   }
 
