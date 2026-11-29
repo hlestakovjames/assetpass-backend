@@ -9,6 +9,7 @@ export class Asset {
   @PrimaryGeneratedColumn('uuid') id: string;
   @Column({ name: 'assetpass_id', type: 'varchar', length: 64, unique: true }) assetpassId: string;
   @Column({ name: 'organization_id', type: 'uuid', nullable: true }) organizationId: string | null;
+  @Column({ name: 'department_id', type: 'uuid', nullable: true }) departmentId: string | null;
   @Column({ name: 'asset_tag', type: 'varchar', length: 100, nullable: true }) assetTag: string | null;
   @Column({ type: 'varchar', length: 200 }) name: string;
   @Column({ type: 'text', nullable: true }) description: string | null;
