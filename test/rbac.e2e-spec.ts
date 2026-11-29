@@ -1,0 +1,228 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  INestApplication,
+  Injectable,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import type { Request } from 'express';
+import request = require('supertest');
+
+import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
+import { ApplicationEntitlementsService } from '../src/auth/application-entitlements.service';
+import { OrganizationsController } from '../src/organizations/organizations.controller';
+import { OrganizationsService } from '../src/organizations/organizations.service';
+import { PlatformRoleAssignmentsController } from '../src/access-control/platform-role-assignments.controller';
+import { PlatformPermissionGuard } from '../src/access-control/platform-permission.guard';
+import { PlatformRole, PlatformRoleName } from '../src/platform-governance/entities/platform-role.entity';
+import { PlatformRolePermission } from '../src/access-control/entities/platform-role-permission.entity';
+import { Permission, PermissionScope } from '../src/access-control/entities/permission.entity';
+import { User, UserStatus } from '../src/identity/entities/user.entity';
+import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
+
+const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
+const TARGET_ID = '22222222-2222-4222-8222-222222222222';
+const ASSIGNMENT_ID = '33333333-3333-4333-8333-333333333333';
+const ORGANIZATION_ID = '44444444-4444-4444-8444-444444444444';
+
+@Injectable()
+class IntegrationIdentityGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const req = context.switchToHttp().getRequest<Request & { user?: unknown }>();
+    req.user = {
+      id: ACTOR_ID,
+      fullName: 'Global Administrator',
+      email: 'global-admin@example.test',
+      status: UserStatus.ACTIVE,
+    };
+    return true;
+  }
+}
+
+@Injectable()
+class AllowPlatformPermissionGuard implements CanActivate {
+  canActivate(): boolean {
+    return true;
+  }
+}
+
+describe('Phase 1 RBAC HTTP integration (e2e)', () => {
+  let app: INestApplication;
+
+  const rolesRepository = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+    findOneBy: jest.fn(),
+    create: jest.fn((value) => value),
+    save: jest.fn(),
+  };
+  const roleGrantsRepository = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+    manager: {
+      transaction: jest.fn(async (callback: (manager: unknown) => Promise<unknown>) => callback({
+        getRepository: (entity: unknown) => entity === PlatformRolePermission
+          ? {
+              delete: jest.fn().mockResolvedValue({ affected: 1 }),
+              insert: jest.fn().mockResolvedValue({ identifiers: [] }),
+            }
+          : { save: jest.fn().mockResolvedValue({}) },
+      })),
+    },
+  };
+  const permissionsRepository = {
+    find: jest.fn(),
+  };
+  const usersRepository = {
+    find: jest.fn(),
+    findOne: jest.fn(),
+  };
+  const auditRepository = {
+    save: jest.fn().mockResolvedValue({}),
+  };
+  const organizationsService = {
+    listRoles: jest.fn(),
+  };
+  const applicationEntitlements = {};
+  const configService = {
+    get: jest.fn(),
+    getOrThrow: jest.fn(),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      controllers: [
+        PlatformRoleAssignmentsController,
+        OrganizationsController,
+      ],
+      providers: [
+        { provide: getRepositoryToken(PlatformRole), useValue: rolesRepository },
+        { provide: getRepositoryToken(PlatformRolePermission), useValue: roleGrantsRepository },
+        { provide: getRepositoryToken(Permission), useValue: permissionsRepository },
+        { provide: getRepositoryToken(User), useValue: usersRepository },
+        { provide: getRepositoryToken(PlatformAuditLog), useValue: auditRepository },
+        { provide: OrganizationsService, useValue: organizationsService },
+        { provide: ApplicationEntitlementsService, useValue: applicationEntitlements },
+        { provide: ConfigService, useValue: configService },
+      ],
+    })
+      .overrideGuard(JwtAuthGuard)
+      .useClass(IntegrationIdentityGuard)
+      .overrideGuard(PlatformPermissionGuard)
+      .useClass(AllowPlatformPermissionGuard)
+      .compile();
+
+    app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.init();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    rolesRepository.findOne.mockResolvedValue(null);
+    rolesRepository.findOneBy.mockResolvedValue({ id: ASSIGNMENT_ID, role: PlatformRoleName.MODERATOR, userId: TARGET_ID, revokedAt: null });
+    rolesRepository.create.mockImplementation((value) => value);
+    rolesRepository.save.mockImplementation(async (value) => ({ ...value, id: ASSIGNMENT_ID, assignedAt: new Date('2026-11-29T00:00:00.000Z') }));
+    usersRepository.findOne.mockResolvedValue({ id: TARGET_ID, status: UserStatus.ACTIVE });
+    permissionsRepository.find.mockResolvedValue([{ id: 'permission-1', key: 'platform.marketplace.moderate', name: 'Moderate Marketplace', scope: PermissionScope.PLATFORM }]);
+    roleGrantsRepository.manager.transaction.mockImplementation(async (callback) => callback({
+      getRepository: (entity: unknown) => entity === PlatformRolePermission
+        ? {
+            delete: jest.fn().mockResolvedValue({ affected: 1 }),
+            insert: jest.fn().mockResolvedValue({ identifiers: [] }),
+          }
+        : { save: jest.fn().mockResolvedValue({}) },
+    }));
+    auditRepository.save.mockResolvedValue({});
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('exposes all eight platform role definitions through the protected catalogue route', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/platform/roles')
+      .expect(200);
+
+    expect(response.body).toHaveLength(8);
+    expect(response.body.map((role: { role: string }) => role.role)).toEqual([
+      PlatformRoleName.GLOBAL_ADMINISTRATOR,
+      PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR,
+      PlatformRoleName.EXECUTIVE_CORPORATE_MANAGEMENT,
+      PlatformRoleName.DEPARTMENT_BUSINESS_UNIT_MANAGER,
+      PlatformRoleName.APPLICATION_ADMINISTRATOR,
+      PlatformRoleName.FUNCTIONAL_MANAGER,
+      PlatformRoleName.PLATFORM_OFFICER_STAFF,
+      PlatformRoleName.MODERATOR,
+    ]);
+  });
+
+  it('assigns a non-global platform role with a reason and records the audit event', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/platform/role-assignments')
+      .send({ userId: TARGET_ID, role: PlatformRoleName.MODERATOR, reason: 'Trust and safety moderation duties.' })
+      .expect(201);
+
+    expect(response.body).toMatchObject({ id: ASSIGNMENT_ID, userId: TARGET_ID, role: PlatformRoleName.MODERATOR });
+    expect(rolesRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      userId: TARGET_ID,
+      role: PlatformRoleName.MODERATOR,
+      assignedByUserId: ACTOR_ID,
+      reason: 'Trust and safety moderation duties.',
+    }));
+    expect(auditRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: ACTOR_ID,
+      action: 'platform.role.assigned',
+    }));
+  });
+
+  it('rejects generic Global Administrator appointments', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/api/v1/platform/role-assignments')
+      .send({ userId: TARGET_ID, role: PlatformRoleName.GLOBAL_ADMINISTRATOR, reason: 'Attempted generic appointment.' })
+      .expect(400);
+
+    expect(response.body.message).toContain('protected governance process');
+    expect(rolesRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('replaces permission grants only with platform-scoped permission keys', async () => {
+    const response = await request(app.getHttpServer())
+      .put(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}/permissions`)
+      .send({ permissionKeys: ['platform.marketplace.moderate'] })
+      .expect(200);
+
+    expect(response.body).toEqual({ id: ASSIGNMENT_ID, permissionKeys: ['platform.marketplace.moderate'] });
+    expect(roleGrantsRepository.manager.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects organization-scoped keys from a platform assignment grant', async () => {
+    permissionsRepository.find.mockResolvedValue([]);
+    const response = await request(app.getHttpServer())
+      .put(`/api/v1/platform/role-assignments/${ASSIGNMENT_ID}/permissions`)
+      .send({ permissionKeys: ['organization.assets.read'] })
+      .expect(400);
+
+    expect(response.body.message).toContain('not platform-scoped');
+    expect(roleGrantsRepository.manager.transaction).not.toHaveBeenCalled();
+  });
+
+  it('exposes the organization role catalogue and permission mapping endpoint', async () => {
+    organizationsService.listRoles.mockResolvedValue([{
+      id: 'role-1',
+      key: 'auditor',
+      name: 'Auditor',
+      permissions: [{ key: 'organization.assets.read', name: 'Read assets', description: 'Read-only.' }],
+    }]);
+
+    const response = await request(app.getHttpServer())
+      .get(`/api/v1/organizations/${ORGANIZATION_ID}/roles`)
+      .expect(200);
+
+    expect(organizationsService.listRoles).toHaveBeenCalledWith(ACTOR_ID, ORGANIZATION_ID);
+    expect(response.body[0]).toMatchObject({ key: 'auditor', permissions: [{ key: 'organization.assets.read' }] });
+  });
+});
