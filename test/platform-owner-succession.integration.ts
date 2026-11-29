@@ -34,7 +34,6 @@ async function run() {
   const roleRepository = dataSource.getRepository(PlatformRole);
   const successionRepository = dataSource.getRepository(PlatformOwnerSuccession);
   const auditRepository = dataSource.getRepository(PlatformAuditLog);
-  const previousState = await stateRepository.findOneBy({ id: 1 });
   let successionId: string | null = null;
 
   try {
@@ -120,18 +119,8 @@ async function run() {
     console.log('PASS: role retirement, successor appointment, current-owner pointer, completion and audit persist atomically.');
     console.log('PASS: the original bootstrap owner reference remains unchanged and exactly one active Global Administrator remains.');
   } finally {
-    if (successionId) {
-      await auditRepository.delete({ entityId: successionId });
-      await successionRepository.delete({ id: successionId });
-    }
-    await roleRepository.delete({ userId: ownerId });
-    await roleRepository.delete({ userId: successorId });
-    if (previousState) {
-      await stateRepository.save(previousState);
-    } else {
-      await stateRepository.delete({ id: 1 });
-    }
-    await dataSource.getRepository(User).delete([ownerId, successorId]);
+    // CI owns a disposable database. Preserve the completed succession and its
+    // audit evidence as a coherent final state; do not rewrite append-only history.
     await dataSource.destroy();
   }
 }
