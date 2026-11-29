@@ -35,6 +35,7 @@ describe('OrganizationsService organization authorization and membership history
       findOneBy: jest.fn().mockResolvedValue(null),
     };
     const users = { findOne: jest.fn() };
+    const roles = { find: jest.fn().mockResolvedValue([]) };
     const membershipRoles = { find: jest.fn().mockResolvedValue([]) };
     const dataSource = {
       getRepository: jest.fn().mockReturnValue({ findOneBy: jest.fn().mockResolvedValue(null) }),
@@ -43,14 +44,14 @@ describe('OrganizationsService organization authorization and membership history
       dataSource,
       organizations as unknown as Repository<Organization>,
       memberships as unknown as Repository<OrganizationMembership>,
-      {} as Repository<OrganizationRole>,
+      roles as unknown as Repository<OrganizationRole>,
       membershipRoles as unknown as Repository<OrganizationMembershipRole>,
       {} as Repository<OrganizationRolePermission>,
       {} as Repository<Permission>,
       users as unknown as Repository<User>,
       { resolveSelection: jest.fn() } as unknown as LocationsService,
     );
-    return { service, queryBuilder, users, organizations, memberships, membershipRoles, dataSource };
+    return { service, queryBuilder, users, organizations, memberships, roles, membershipRoles, dataSource };
   }
 
   it('returns only ordinary profile fields after the dedicated profile permission check', async () => {
@@ -175,6 +176,21 @@ describe('OrganizationsService organization authorization and membership history
     expect(workspace.organization).not.toHaveProperty('physicalAddress');
     expect(membershipRoles.find).toHaveBeenCalledWith({
       where: { membershipId: 'active-membership', revokedAt: expect.anything() },
+    });
+  });
+
+  it('lists only shared system roles and roles owned by the requested organization', async () => {
+    const { service, queryBuilder, roles } = createService(1);
+    queryBuilder.getCount.mockResolvedValue(1);
+
+    await expect(service.listRoles(userId, organizationId)).resolves.toEqual([]);
+
+    expect(roles.find).toHaveBeenCalledWith({
+      where: [
+        { organizationId: expect.anything(), isActive: true },
+        { organizationId, isActive: true },
+      ],
+      order: { name: 'ASC' },
     });
   });
 
