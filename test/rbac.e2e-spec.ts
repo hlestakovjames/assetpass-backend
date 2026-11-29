@@ -16,6 +16,8 @@ import { ApplicationEntitlementsService } from '../src/auth/application-entitlem
 import { OrganizationsController } from '../src/organizations/organizations.controller';
 import { OrganizationsService } from '../src/organizations/organizations.service';
 import { PlatformRoleAssignmentsController } from '../src/access-control/platform-role-assignments.controller';
+import { PlatformSensitiveAccessController } from '../src/access-control/platform-sensitive-access.controller';
+import { PlatformSensitiveAccessService } from '../src/access-control/platform-sensitive-access.service';
 import { PlatformPermissionGuard } from '../src/access-control/platform-permission.guard';
 import { PlatformRole, PlatformRoleName } from '../src/platform-governance/entities/platform-role.entity';
 import { PlatformRolePermission } from '../src/access-control/entities/platform-role-permission.entity';
@@ -99,6 +101,14 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     acceptFoundingOwnerSuccession: jest.fn(),
     cancelFoundingOwnerSuccession: jest.fn(),
   };
+  const sensitiveAccessService = {
+    requestAccess: jest.fn(),
+    listMyRequests: jest.fn(),
+    listRequests: jest.fn(),
+    approve: jest.fn(),
+    deny: jest.fn(),
+    revoke: jest.fn(),
+  };
   const applicationEntitlements = {};
   const configService = {
     get: jest.fn(),
@@ -109,6 +119,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [
         PlatformRoleAssignmentsController,
+        PlatformSensitiveAccessController,
         OrganizationsController,
       ],
       providers: [
@@ -118,6 +129,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
         { provide: getRepositoryToken(User), useValue: usersRepository },
         { provide: getRepositoryToken(PlatformAuditLog), useValue: auditRepository },
         { provide: OrganizationsService, useValue: organizationsService },
+        { provide: PlatformSensitiveAccessService, useValue: sensitiveAccessService },
         { provide: ApplicationEntitlementsService, useValue: applicationEntitlements },
         { provide: ConfigService, useValue: configService },
       ],
@@ -157,6 +169,12 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     organizationsService.listDepartmentMembers.mockResolvedValue([]);
     organizationsService.assignMemberToDepartment.mockResolvedValue({ id: 'assignment-1' });
     organizationsService.revokeMemberFromDepartment.mockResolvedValue({ id: 'assignment-1', revoked: true });
+    sensitiveAccessService.requestAccess.mockResolvedValue({ id: 'sensitive-grant-1', status: 'pending' });
+    sensitiveAccessService.listMyRequests.mockResolvedValue([]);
+    sensitiveAccessService.listRequests.mockResolvedValue([]);
+    sensitiveAccessService.approve.mockResolvedValue({ id: 'sensitive-grant-1', status: 'approved' });
+    sensitiveAccessService.deny.mockResolvedValue({ id: 'sensitive-grant-1', status: 'denied' });
+    sensitiveAccessService.revoke.mockResolvedValue({ id: 'sensitive-grant-1', status: 'revoked' });
     organizationsService.getFoundingOwnerSuccession.mockResolvedValue({ currentAppointment: null, history: [] });
     organizationsService.getMyFoundingOwnerSuccession.mockResolvedValue([]);
     organizationsService.initiateFoundingOwnerSuccession.mockResolvedValue({ id: 'succession-1', status: 'pending_approval' });
@@ -386,6 +404,51 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     expect(organizationsService.cancelFoundingOwnerSuccession).toHaveBeenCalledWith(
       ACTOR_ID, ORGANIZATION_ID, 'succession-1', 'The transition is no longer required.',
     );
+  });
+
+  it('routes purpose-bound sensitive access requests and requester-only status reads', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/platform/sensitive-access/requests')
+      .send({
+        resourceType: 'organization_evidence',
+        resourceId: ORGANIZATION_ID,
+        organizationId: ORGANIZATION_ID,
+        purpose: 'legal_compliance',
+        caseReference: 'CASE-2026-0042',
+        reason: 'Review evidence for the documented compliance case.',
+        durationMinutes: 15,
+      })
+      .expect(201);
+    await request(app.getHttpServer())
+      .get('/api/v1/platform/sensitive-access/requests/mine')
+      .expect(200);
+
+    expect(sensitiveAccessService.requestAccess).toHaveBeenCalledWith(ACTOR_ID, expect.objectContaining({
+      resourceType: 'organization_evidence',
+      resourceId: ORGANIZATION_ID,
+      organizationId: ORGANIZATION_ID,
+      durationMinutes: 15,
+    }));
+    expect(sensitiveAccessService.listMyRequests).toHaveBeenCalledWith(ACTOR_ID);
+  });
+
+  it('routes independent sensitive access approval, denial and revocation', async () => {
+    await request(app.getHttpServer())
+      .post('/api/v1/platform/sensitive-access/requests/grant-1/approve')
+      .send({ reason: 'Independent security approval.' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/platform/sensitive-access/requests/grant-1/deny')
+      .send({ reason: 'The case reference is insufficient.' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/platform/sensitive-access/requests/grant-1/revoke')
+      .send({ reason: 'The approved review has concluded.' })
+      .expect(201);
+
+    expect(sensitiveAccessService.approve).toHaveBeenCalledWith(ACTOR_ID, 'grant-1', 'Independent security approval.');
+    expect(sensitiveAccessService.deny).toHaveBeenCalledWith(ACTOR_ID, 'grant-1', 'The case reference is insufficient.');
+    expect(sensitiveAccessService.revoke).toHaveBeenCalledWith(ACTOR_ID, 'grant-1', 'The approved review has concluded.');
   });
 
   it('exposes the organization role catalogue and permission mapping endpoint', async () => {
