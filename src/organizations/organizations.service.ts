@@ -1441,6 +1441,31 @@ export class OrganizationsService {
   }
 
 
+  async getOrganizationProfile(actorUserId: string, organizationId: string) {
+    await this.assertPermission(actorUserId, organizationId, 'organization.profile.manage');
+    const organization = await this.organizations.findOneBy({
+      id: organizationId,
+      status: OrganizationStatus.ACTIVE,
+    });
+    if (!organization) throw new NotFoundException('Active organization workspace not found.');
+    return {
+      id: organization.id,
+      displayName: organization.displayName,
+      category: organization.category,
+      contactEmail: organization.contactEmail,
+      contactPhone: organization.contactPhone,
+      website: organization.website,
+      description: organization.description,
+      countryCode: organization.countryCode,
+      county: organization.county,
+      city: organization.city,
+      physicalAddress: organization.physicalAddress,
+      postalAddress: organization.postalAddress,
+      postalCode: organization.postalCode,
+      updatedAt: organization.updatedAt,
+    };
+  }
+
   async updateOrganizationProfile(
     actorUserId: string,
     organizationId: string,
