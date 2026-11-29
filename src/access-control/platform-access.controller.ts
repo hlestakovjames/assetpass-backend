@@ -83,7 +83,10 @@ export class PlatformAccessController {
       },
       select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
     });
-    if (!user || user.status !== UserStatus.ACTIVE) throw new NotFoundException('An active user account was not found.');
+    if (!user || user.status !== UserStatus.ACTIVE
+      || user.approvalStatus !== UserApprovalStatus.APPROVED || user.deactivatedAt) {
+      throw new NotFoundException('An active, internally approved user account was not found.');
+    }
     const existing = await this.platformRoles.findOne({
       where: { userId: body.userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },
     });
