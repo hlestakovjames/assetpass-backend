@@ -5,7 +5,6 @@ import dataSource from '../src/database/data-source';
 import { OrganizationsService } from '../src/organizations/organizations.service';
 import { Organization } from '../src/organizations/entities/organization.entity';
 import { OrganizationMembership } from '../src/organizations/entities/organization-membership.entity';
-import { OrganizationRole } from '../src/access-control/entities/organization-role.entity';
 import { OrganizationMembershipRole } from '../src/access-control/entities/organization-membership-role.entity';
 import { OrganizationRolePermission } from '../src/access-control/entities/organization-role-permission.entity';
 import { Permission } from '../src/access-control/entities/permission.entity';
@@ -122,14 +121,19 @@ async function run() {
       await first.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', [ids.organizations[1]]);
 
       await second.startTransaction();
+      let secondLockAcquired = false;
       const secondLock = second.query(
         'SELECT id FROM organizations WHERE id = $1 FOR UPDATE',
         [ids.organizations[1]],
-      );
+      ).then((result) => {
+        secondLockAcquired = true;
+        return result;
+      });
 
-      // Give the second connection time to reach the row-lock wait before
-      // committing the first capacity reservation.
+      // Give the second connection time to reach the row-lock wait and prove
+      // it cannot pass the organization lock while the first transaction holds it.
       await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(secondLockAcquired, false, 'The second transaction must wait for the organization row lock.');
 
       const newMembershipId = randomUUID();
       await first.query(
