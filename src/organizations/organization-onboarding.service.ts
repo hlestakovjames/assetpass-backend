@@ -144,7 +144,7 @@ export class OrganizationOnboardingService {
         organizationId: null,
         claimedByUserId: null,
         claimedAt: null,
-        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+        status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
       });
 
       const organizationData = resolvedOrganizationData;
@@ -210,7 +210,7 @@ export class OrganizationOnboardingService {
         metadata: {
           representativeEmail: data.representativeEmail,
           status: application.status,
-          emailVerificationRequiredForSubmission: false,
+          emailVerificationRequiredForSubmission: true,
           organizationId: organization.id,
           sourceApplication,
           marketplaceTermsAccepted: sourceApplication === 'marketplace',
@@ -240,7 +240,7 @@ export class OrganizationOnboardingService {
       );
       verificationEmailSent = true;
     } catch {
-      // Email verification is encouraged, not a prerequisite for review submission.
+      // Keep the application pending until the representative mailbox is verified.
     }
 
     return {
@@ -251,8 +251,8 @@ export class OrganizationOnboardingService {
       onboardingSessionExpiresAt: sessionExpiresAt,
       verificationEmailSent,
       message: verificationEmailSent
-        ? 'Your organisation application has been submitted for Platform Administration review. We have also sent an optional email verification link.'
-        : 'Your organisation application has been submitted for Platform Administration review. Email verification is optional and does not block the review process.',
+        ? 'Your organisation application has been received. Verify the representative email address using the link we sent; the application will then enter the organisation review process.'
+        : 'Your organisation application has been received but is not yet submitted for review. Verify the representative email address, or request another verification email if needed.',
     };
   }
 
@@ -348,6 +348,7 @@ export class OrganizationOnboardingService {
       }
 
       application.emailVerifiedAt = new Date();
+      application.status = OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW;
       application.verificationTokenHash = hashToken(randomBytes(32).toString('base64url'));
       await applicationRepo.save(application);
 
@@ -381,7 +382,7 @@ export class OrganizationOnboardingService {
         entityId: application.id,
         outcome: 'success',
         reason: null,
-        metadata: { representativeEmail: application.representativeEmail, submissionWasNotBlocked: true },
+        metadata: { representativeEmail: application.representativeEmail, applicationEnteredReviewAfterVerification: true },
       });
       const organization = await manager.getRepository(Organization).findOneBy({ id: application.organizationId! });
       return {
@@ -391,7 +392,7 @@ export class OrganizationOnboardingService {
         organizationStatus: organization?.status ?? OrganizationStatus.PENDING_REVIEW,
         onboardingSessionToken: sessionToken,
         onboardingSessionExpiresAt: sessionExpiresAt,
-        message: 'Representative email verified. Your organisation application remains submitted for Platform Administration review.',
+        message: 'Representative email verified. Your organisation application has now entered the Platform Administration review process.',
       };
     });
   }
