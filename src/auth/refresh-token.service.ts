@@ -118,6 +118,7 @@ export class RefreshTokenService {
       if (
         !user ||
         user.status !== UserStatus.ACTIVE ||
+        user.emailVerifiedAt === null ||
         user.deactivatedAt !== null
       ) {
         throw new UnauthorizedException(
@@ -230,6 +231,7 @@ export class RefreshTokenService {
 
         if (
           user.status !== UserStatus.ACTIVE ||
+          user.emailVerifiedAt === null ||
           user.deactivatedAt !== null
         ) {
           await this.revokeFamily(
