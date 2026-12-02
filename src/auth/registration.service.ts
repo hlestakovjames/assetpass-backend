@@ -148,6 +148,7 @@ export class RegistrationService {
           approvalReviewedAt: null,
           approvalNote: null,
           emailVerifiedAt,
+          emailVerificationRequired: true,
           isFoundingAssetManager: false,
           lastLoginAt: null,
           deactivatedAt: null,
@@ -362,6 +363,7 @@ export class RegistrationService {
       verification.usedAt = verifiedAt;
       await verificationRepo.save(verification);
       user.emailVerifiedAt = verifiedAt;
+      user.emailVerificationRequired = true;
       user.status = UserStatus.ACTIVE;
       user.approvalStatus = UserApprovalStatus.APPROVED;
       await userRepo.save(user);
