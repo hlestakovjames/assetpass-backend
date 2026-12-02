@@ -119,10 +119,8 @@ export class RegistrationService {
     const passwordHash = await argon2.hash(password);
     const now = new Date();
     const verificationToken = randomBytes(32).toString('base64url');
-    let createdAccount: { id: string; email: string; fullName: string; emailVerifiedAt: Date | null; requiresEmailDelivery: boolean } | null = null;
-
     try {
-      await this.dataSource.transaction(async (manager) => {
+      const createdAccount = await this.dataSource.transaction(async (manager) => {
         const userRepo = manager.getRepository(User);
         const priorVerification = await manager.query(
           `SELECT email_verified_at AS "emailVerifiedAt"
@@ -135,8 +133,9 @@ export class RegistrationService {
            LIMIT 1`,
           [email, parts.firstName, parts.lastName],
         ) as Array<{ emailVerifiedAt: Date | string }>;
-        const emailVerifiedAt = priorVerification[0]?.emailVerifiedAt
-          ? new Date(priorVerification[0].emailVerifiedAt)
+        const verifiedAtValue = priorVerification[0]?.emailVerifiedAt;
+        const emailVerifiedAt = verifiedAtValue
+          ? verifiedAtValue instanceof Date ? verifiedAtValue : new Date(verifiedAtValue)
           : null;
         const created = await userRepo.save(userRepo.create({
           fullName,
@@ -152,13 +151,6 @@ export class RegistrationService {
           lastLoginAt: null,
           deactivatedAt: null,
         }));
-        createdAccount = {
-          id: created.id,
-          email: created.email,
-          fullName: created.fullName,
-          emailVerifiedAt,
-          requiresEmailDelivery: !emailVerifiedAt,
-        };
         if (!emailVerifiedAt) {
           await manager.getRepository(EmailVerification).save({
             userId: created.id,
@@ -308,6 +300,13 @@ export class RegistrationService {
             marketplaceParticipationAccepted: sourceApplication === 'marketplace',
           },
         });
+              return {
+          id: created.id,
+          email: created.email,
+          fullName: created.fullName,
+          emailVerifiedAt,
+          requiresEmailDelivery: !emailVerifiedAt,
+        };
       });
 
       if (createdAccount?.requiresEmailDelivery) {
