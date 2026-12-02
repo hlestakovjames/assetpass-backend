@@ -141,6 +141,13 @@ jobs:
               OR nullable_value <> 'NO' THEN
               RAISE EXCEPTION 'Email verification enforcement flag must be NOT NULL DEFAULT false for existing accounts.';
             END IF;
+            IF EXISTS (
+              SELECT 1 FROM users
+              WHERE (email_verified_at IS NOT NULL AND email_verification_required IS NOT TRUE)
+                 OR (email_verified_at IS NULL AND email_verification_required IS TRUE)
+            ) THEN
+              RAISE EXCEPTION 'Email verification enforcement backfill must enforce verified legacy accounts and preserve unverified legacy accounts.';
+            END IF;
           END;
           $email_verification_enforcement$;
           SQL
