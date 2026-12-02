@@ -69,7 +69,7 @@ async function createUser(id: string, email: string) {
     passwordHash: 'integration-test-hash',
     status: UserStatus.ACTIVE,
     approvalStatus: UserApprovalStatus.APPROVED,
-    emailVerifiedAt: null,
+    emailVerifiedAt: new Date(),
     isFoundingAssetManager: false,
     deactivatedAt: null,
   });
