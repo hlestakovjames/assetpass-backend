@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
-import { User } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership } from './entities/organization-membership.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
@@ -71,7 +71,7 @@ describe('OrganizationOnboardingService', () => {
       findOneBy: jest.fn().mockResolvedValue(null),
       save: jest.fn(async (value) => ({ ...value, id: 'founding-owner-appointment-1' })),
     };
-    const userRepo = { findOneBy: jest.fn() };
+    const userRepo = { findOneBy: jest.fn(), findOne: jest.fn().mockResolvedValue(null), save: jest.fn(async (value) => value) };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
     const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOne: jest.fn(), findOneBy: jest.fn(), count: jest.fn().mockResolvedValue(0) };
@@ -267,7 +267,7 @@ describe('OrganizationOnboardingService', () => {
     expect(orgRepo.save).not.toHaveBeenCalled();
   });
 
-  it('verifies the representative email after submission without recreating the organisation or delaying review', async () => {
+  it('verifies the representative email and moves the application into organisation review without recreating the organisation', async () => {
     const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({
@@ -290,7 +290,31 @@ describe('OrganizationOnboardingService', () => {
     }));
   });
 
-  it('keeps legacy pending-email applications compatible with optional email verification', async () => {
+  it('activates an existing eligible central identity when the representative verifies the same email', async () => {
+    const { service, manager, appRepo, userRepo } = setup();
+    const representative = {
+      id: 'user-1',
+      email: 'amina@example.org',
+      status: UserStatus.INACTIVE,
+      approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+      emailVerifiedAt: null,
+      deactivatedAt: null,
+    };
+    manager.query.mockResolvedValue([{ id: application.id }]);
+    appRepo.findOneBy.mockResolvedValue({ ...application, organizationId: 'organization-1' });
+    userRepo.findOne.mockResolvedValue(representative);
+
+    await service.verify('v'.repeat(43));
+
+    expect(userRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+      emailVerifiedAt: expect.any(Date),
+    }));
+  });
+
+  it('keeps legacy pending-email applications compatible with mandatory representative verification', async () => {
     const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application });
