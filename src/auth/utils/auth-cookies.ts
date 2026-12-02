@@ -44,7 +44,7 @@ export class AuthCookies {
       httpOnly: false,
       secure: this.secure,
       sameSite: 'lax',
-      path: '/api/v1/auth',
+      path: '/api/v1',
       maxAge: this.ttlMilliseconds,
     };
   }

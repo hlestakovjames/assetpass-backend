@@ -251,7 +251,7 @@ describe('Authentication HTTP integration (e2e)', () => {
       expect(refresh).toContain('SameSite=Lax');
 
       expect(csrf).not.toContain('HttpOnly');
-      expect(csrf).toContain('Path=/api/v1/auth');
+      expect(csrf).toContain('Path=/api/v1');
       expect(csrf).toContain('SameSite=Lax');
 
       expect(authService.validateCredentials).toHaveBeenCalledWith(
@@ -388,6 +388,8 @@ describe('Authentication HTTP integration (e2e)', () => {
         `${refreshCookie}=rotated-refresh-token`,
       );
       expect(cookies.join(';')).toContain(`${csrfCookie}=${CSRF_TOKEN}`);
+      expect(cookies.find((cookie) => cookie.startsWith(`${refreshCookie}=`))).toContain('Path=/api/v1/auth');
+      expect(cookies.find((cookie) => cookie.startsWith(`${csrfCookie}=`))).toContain('Path=/api/v1');
     });
 
     it('rotates the refresh cookie from the trusted Marketplace origin with CSRF protection', async () => {
