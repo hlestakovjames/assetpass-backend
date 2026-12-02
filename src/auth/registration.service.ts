@@ -119,32 +119,54 @@ export class RegistrationService {
     const passwordHash = await argon2.hash(password);
     const now = new Date();
     const verificationToken = randomBytes(32).toString('base64url');
-    let createdAccount: { id: string; email: string; fullName: string } | null = null;
+    let createdAccount: { id: string; email: string; fullName: string; emailVerifiedAt: Date | null; requiresEmailDelivery: boolean } | null = null;
 
     try {
       await this.dataSource.transaction(async (manager) => {
         const userRepo = manager.getRepository(User);
+        const priorVerification = await manager.query(
+          `SELECT email_verified_at AS "emailVerifiedAt"
+           FROM organization_onboarding_applications
+           WHERE LOWER(representative_email) = LOWER($1)
+             AND LOWER(representative_first_name) = LOWER($2)
+             AND LOWER(representative_last_name) = LOWER($3)
+             AND email_verified_at IS NOT NULL
+           ORDER BY email_verified_at DESC
+           LIMIT 1`,
+          [email, parts.firstName, parts.lastName],
+        ) as Array<{ emailVerifiedAt: Date | string }>;
+        const emailVerifiedAt = priorVerification[0]?.emailVerifiedAt
+          ? new Date(priorVerification[0].emailVerifiedAt)
+          : null;
         const created = await userRepo.save(userRepo.create({
           fullName,
           email,
           passwordHash,
-          status: UserStatus.INACTIVE,
+          status: emailVerifiedAt ? UserStatus.ACTIVE : UserStatus.INACTIVE,
           approvalStatus: UserApprovalStatus.APPROVED,
           approvalReviewedByUserId: null,
           approvalReviewedAt: null,
           approvalNote: null,
-          emailVerifiedAt: null,
+          emailVerifiedAt,
           isFoundingAssetManager: false,
           lastLoginAt: null,
           deactivatedAt: null,
         }));
-        createdAccount = { id: created.id, email: created.email, fullName: created.fullName };
-        await manager.getRepository(EmailVerification).save({
-          userId: created.id,
-          tokenHash: hashToken(verificationToken),
-          expiresAt: new Date(now.getTime() + VERIFICATION_TTL_MS),
-          usedAt: null,
-        });
+        createdAccount = {
+          id: created.id,
+          email: created.email,
+          fullName: created.fullName,
+          emailVerifiedAt,
+          requiresEmailDelivery: !emailVerifiedAt,
+        };
+        if (!emailVerifiedAt) {
+          await manager.getRepository(EmailVerification).save({
+            userId: created.id,
+            tokenHash: hashToken(verificationToken),
+            expiresAt: new Date(now.getTime() + VERIFICATION_TTL_MS),
+            usedAt: null,
+          });
+        }
 
         const applicationKey = sourceApplication === 'marketplace' ? 'marketplace' : 'assetpass_app';
         const grantSource = sourceApplication === 'marketplace'
@@ -275,9 +297,10 @@ export class RegistrationService {
             accountType,
             accountStatus: created.status,
             approvalStatus: created.approvalStatus,
-            emailVerifiedInternally: false,
-            emailVerificationTokenIssued: true,
-            emailVerificationRequiredForLogin: true,
+            emailVerifiedAt: Boolean(emailVerifiedAt),
+            emailVerificationSource: emailVerifiedAt ? 'verified_organization_representative_email' : null,
+            emailVerificationTokenIssued: !emailVerifiedAt,
+            emailVerificationRequiredForLogin: !emailVerifiedAt,
             termsAccepted: true,
             privacyNoticeAccepted: true,
             consentVersion: coreConsentVersion,
@@ -287,7 +310,7 @@ export class RegistrationService {
         });
       });
 
-      if (createdAccount) {
+      if (createdAccount?.requiresEmailDelivery) {
         try {
           await this.email.sendVerificationEmail(createdAccount.email, createdAccount.fullName, verificationToken, clientOrigin);
         } catch {
@@ -297,6 +320,9 @@ export class RegistrationService {
           );
           logger.warn('Initial verification email delivery failed; the account remains inactive and can request a new verification email.');
         }
+      }
+      if (createdAccount?.emailVerifiedAt) {
+        return { message: 'Your representative email was already verified during organisation onboarding. Your AssetPass account is now active and you can sign in.' };
       }
       return { message: GENERIC_MESSAGE };
     } catch (error) {
