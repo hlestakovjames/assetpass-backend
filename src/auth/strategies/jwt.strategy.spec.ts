@@ -19,6 +19,8 @@ describe('JwtStrategy', () => {
     email: 'owner@example.com',
     status: UserStatus.ACTIVE,
     approvalStatus: UserApprovalStatus.APPROVED,
+    emailVerifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+    emailVerificationRequired: true,
     deactivatedAt: null,
   };
 
@@ -83,6 +85,8 @@ describe('JwtStrategy', () => {
         email: true,
         status: true,
         approvalStatus: true,
+        emailVerifiedAt: true,
+        emailVerificationRequired: true,
         deactivatedAt: true,
       },
     });
@@ -148,13 +152,16 @@ describe('JwtStrategy', () => {
     expect(sessionsRepository.findOne).not.toHaveBeenCalled();
   });
 
-  it.each([
-    UserApprovalStatus.PENDING_REVIEW,
-    UserApprovalStatus.REJECTED,
-  ])('rejects an account with approval status %s', async (approvalStatus) => {
+  it('allows a verified active account with legacy pending-review status', async () => {
+    usersRepository.findOne.mockResolvedValue({ ...activeUser, approvalStatus: UserApprovalStatus.PENDING_REVIEW } as User);
+    sessionsRepository.findOne.mockResolvedValue(validSession as AuthSession);
+    await expect(strategy.validate(validPayload)).resolves.toMatchObject({ id: activeUser.id });
+  });
+
+  it('rejects an account explicitly marked as rejected', async () => {
     usersRepository.findOne.mockResolvedValue({
       ...activeUser,
-      approvalStatus,
+      approvalStatus: UserApprovalStatus.REJECTED,
     } as User);
 
     await expect(strategy.validate(validPayload)).rejects.toThrow(
@@ -162,6 +169,18 @@ describe('JwtStrategy', () => {
     );
 
     expect(sessionsRepository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('rejects an account whose email is not verified', async () => {
+    usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null } as User);
+    await expect(strategy.validate(validPayload)).rejects.toThrow(UnauthorizedException);
+    expect(sessionsRepository.findOne).not.toHaveBeenCalled();
+  });
+
+  it('preserves an existing unverified account while enforcement is not enabled for it', async () => {
+    usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null, emailVerificationRequired: false } as User);
+    sessionsRepository.findOne.mockResolvedValue(validSession as AuthSession);
+    await expect(strategy.validate(validPayload)).resolves.toMatchObject({ id: activeUser.id });
   });
 
   it('rejects a deactivated user', async () => {

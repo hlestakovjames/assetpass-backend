@@ -35,6 +35,8 @@ export class AuthService {
         passwordHash: true,
         status: true,
         approvalStatus: true,
+        emailVerifiedAt: true,
+        emailVerificationRequired: true,
         deactivatedAt: true,
       },
     });
@@ -47,7 +49,8 @@ export class AuthService {
       !user ||
       !passwordMatches ||
       user.status !== UserStatus.ACTIVE ||
-      user.approvalStatus !== UserApprovalStatus.APPROVED ||
+      (user.emailVerificationRequired && !user.emailVerifiedAt) ||
+      user.approvalStatus === UserApprovalStatus.REJECTED ||
       user.deactivatedAt !== null
     ) {
       throw new UnauthorizedException('Invalid email or password.');

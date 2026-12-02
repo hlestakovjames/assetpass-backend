@@ -11,7 +11,6 @@ export const PLATFORM_ROLE_PERMISSION_CEILINGS: Readonly<Record<PlatformRoleName
   [PlatformRoleName.GLOBAL_ADMINISTRATOR]: [],
   [PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR]: [
     'platform.users.read',
-    'platform.users.approve',
     'platform.users.manage',
     'platform.organizations.read',
     'platform.organizations.review',
@@ -38,7 +37,6 @@ export const PLATFORM_ROLE_PERMISSION_CEILINGS: Readonly<Record<PlatformRoleName
   ],
   [PlatformRoleName.PLATFORM_OFFICER_STAFF]: [
     'platform.users.read',
-    'platform.users.approve',
     'platform.organizations.read',
     'platform.organizations.review',
     'platform.marketplace.moderate',

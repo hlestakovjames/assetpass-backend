@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger } from '@nes
 import { InjectRepository } from '@nestjs/typeorm';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'node:crypto';
-import { DataSource, IsNull, MoreThan, Repository } from 'typeorm';
+import { DataSource, In, IsNull, MoreThan, Repository } from 'typeorm';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { UserProfile } from '../identity/entities/user-profile.entity';
 import { UserConsent } from '../identity/entities/user-consent.entity';
@@ -15,7 +15,8 @@ import { LocationsService } from '../locations/locations.service';
 import type { ApplicationRegistrationSource } from './utils/application-registration-source';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
-const GENERIC_MESSAGE = 'Registration received. If this is a new account, it will be available for sign-in after internal review.';
+const GENERIC_MESSAGE = 'If a new account was created, check the email address provided for a verification link. If no link arrives, check spam or request another verification email.';
+const GENERIC_RESEND_MESSAGE = 'If an eligible account can receive another verification link, one may be sent shortly.';
 const logger = new Logger('RegistrationService');
 
 type CommonRegistration = {
@@ -77,6 +78,7 @@ export class RegistrationService {
   async register(
     input: CommonRegistration | OrganizationRegistration,
     sourceApplication: ApplicationRegistrationSource,
+    clientOrigin?: string | null,
   ) {
     if (!input || typeof input !== 'object') throw new BadRequestException('Registration details are required.');
 
@@ -117,24 +119,48 @@ export class RegistrationService {
     const organization = organizationInput ? validateOrganization(organizationInput) : null;
     const passwordHash = await argon2.hash(password);
     const now = new Date();
-
+    const verificationToken = randomBytes(32).toString('base64url');
     try {
-      await this.dataSource.transaction(async (manager) => {
+      const createdAccount = await this.dataSource.transaction(async (manager) => {
         const userRepo = manager.getRepository(User);
+        const priorVerification = await manager.query(
+          `SELECT email_verified_at AS "emailVerifiedAt"
+           FROM organization_onboarding_applications
+           WHERE LOWER(representative_email) = LOWER($1)
+             AND LOWER(representative_first_name) = LOWER($2)
+             AND LOWER(representative_last_name) = LOWER($3)
+             AND email_verified_at IS NOT NULL
+           ORDER BY email_verified_at DESC
+           LIMIT 1`,
+          [email, parts.firstName, parts.lastName],
+        ) as Array<{ emailVerifiedAt: Date | string }>;
+        const verifiedAtValue = priorVerification[0]?.emailVerifiedAt;
+        const emailVerifiedAt = verifiedAtValue
+          ? verifiedAtValue instanceof Date ? verifiedAtValue : new Date(verifiedAtValue)
+          : null;
         const created = await userRepo.save(userRepo.create({
           fullName,
           email,
           passwordHash,
-          status: UserStatus.INACTIVE,
-          approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+          status: emailVerifiedAt ? UserStatus.ACTIVE : UserStatus.INACTIVE,
+          approvalStatus: UserApprovalStatus.APPROVED,
           approvalReviewedByUserId: null,
           approvalReviewedAt: null,
           approvalNote: null,
-          emailVerifiedAt: null,
+          emailVerifiedAt,
+          emailVerificationRequired: true,
           isFoundingAssetManager: false,
           lastLoginAt: null,
           deactivatedAt: null,
         }));
+        if (!emailVerifiedAt) {
+          await manager.getRepository(EmailVerification).save({
+            userId: created.id,
+            tokenHash: hashToken(verificationToken),
+            expiresAt: new Date(now.getTime() + VERIFICATION_TTL_MS),
+            usedAt: null,
+          });
+        }
 
         const applicationKey = sourceApplication === 'marketplace' ? 'marketplace' : 'assetpass_app';
         const grantSource = sourceApplication === 'marketplace'
@@ -259,15 +285,18 @@ export class RegistrationService {
           entityType: 'user',
           entityId: created.id,
           outcome: 'success',
-          reason: 'Registration submitted for internal Platform Administration review.',
+          reason: emailVerifiedAt
+            ? 'Self-service registration reused a previously verified organisation representative email.'
+            : 'Self-service registration requires email verification before account activation.',
           metadata: {
             registrationMethod: 'self_service',
             accountType,
             accountStatus: created.status,
             approvalStatus: created.approvalStatus,
-            emailVerifiedInternally: false,
-            emailVerificationEmailSent: false,
-            emailVerificationRequiredForLogin: false,
+            emailVerifiedAt: Boolean(emailVerifiedAt),
+            emailVerificationSource: emailVerifiedAt ? 'verified_organization_representative_email' : null,
+            emailVerificationTokenIssued: !emailVerifiedAt,
+            emailVerificationRequiredForLogin: !emailVerifiedAt,
             termsAccepted: true,
             privacyNoticeAccepted: true,
             consentVersion: coreConsentVersion,
@@ -275,8 +304,29 @@ export class RegistrationService {
             marketplaceParticipationAccepted: sourceApplication === 'marketplace',
           },
         });
+              return {
+          id: created.id,
+          email: created.email,
+          fullName: created.fullName,
+          emailVerifiedAt,
+          requiresEmailDelivery: !emailVerifiedAt,
+        };
       });
 
+      if (createdAccount?.requiresEmailDelivery) {
+        try {
+          await this.email.sendVerificationEmail(createdAccount.email, createdAccount.fullName, verificationToken, clientOrigin);
+        } catch {
+          await this.verifications.update(
+            { userId: createdAccount.id, tokenHash: hashToken(verificationToken) },
+            { usedAt: new Date() },
+          );
+          logger.warn('Initial verification email delivery failed; the account remains inactive and can request a new verification email.');
+        }
+      }
+      if (createdAccount?.emailVerifiedAt) {
+        return { message: 'Your representative email was already verified during organisation onboarding. Your AssetPass account is now active and you can sign in.' };
+      }
       return { message: GENERIC_MESSAGE };
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -305,43 +355,53 @@ export class RegistrationService {
 
       const userRepo = manager.getRepository(User);
       const user = await userRepo.findOne({ where: { id: verification.userId } });
-      if (!user || user.deactivatedAt) throw new BadRequestException('This verification link is invalid or has expired.');
+      if (!user || user.deactivatedAt || user.status === UserStatus.SUSPENDED || user.approvalStatus === UserApprovalStatus.REJECTED) {
+        throw new BadRequestException('This verification link is invalid or has expired.');
+      }
 
-      verification.usedAt = new Date();
+      const verifiedAt = user.emailVerifiedAt ?? new Date();
+      verification.usedAt = verifiedAt;
       await verificationRepo.save(verification);
-      user.emailVerifiedAt = user.emailVerifiedAt ?? new Date();
+      user.emailVerifiedAt = verifiedAt;
+      user.emailVerificationRequired = true;
+      user.status = UserStatus.ACTIVE;
+      user.approvalStatus = UserApprovalStatus.APPROVED;
       await userRepo.save(user);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: user.id,
+        action: 'auth.user.email_verified',
+        entityType: 'user',
+        entityId: user.id,
+        outcome: 'success',
+        reason: 'Single-use email verification token consumed.',
+        metadata: { verificationMethod: 'email_link' },
+      });
       await verificationRepo.createQueryBuilder().update().set({ usedAt: new Date() })
         .where('user_id = :userId AND used_at IS NULL', { userId: user.id }).execute();
 
-      if (user.approvalStatus === UserApprovalStatus.APPROVED) {
-        return { message: 'Your email address has been verified. Your account is approved and you can sign in.' };
-      }
-      if (user.approvalStatus === UserApprovalStatus.REJECTED) {
-        return { message: 'Your email address has been verified, but this account was not approved for access.' };
-      }
-      return { message: 'Your email address has been verified. Your account is awaiting AssetPass administrator approval before sign-in.' };
+      return { message: 'Your email address has been verified and your AssetPass account is now active. You can sign in.' };
     });
   }
 
-  async resend(emailInput: string) {
+  async resend(emailInput: string, clientOrigin?: string | null) {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     if (!email || email.length > 320 || !isEmail(email)) throw new BadRequestException('Enter a valid email address.');
 
     const user = await this.users.findOne({
       where: {
-        email, status: UserStatus.INACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
-        emailVerifiedAt: IsNull(), deactivatedAt: IsNull(),
+        email,
+        status: In([UserStatus.INACTIVE, UserStatus.ACTIVE]),
+        emailVerifiedAt: IsNull(),
+        deactivatedAt: IsNull(),
       },
     });
-    if (!user) return { message: GENERIC_MESSAGE };
+    if (!user || user.approvalStatus === UserApprovalStatus.REJECTED) return { message: GENERIC_RESEND_MESSAGE };
 
     const recentlyIssued = await this.verifications.findOne({
-      where: { userId: user.id, createdAt: MoreThan(new Date(Date.now() - 60_000)) },
+      where: { userId: user.id, usedAt: IsNull(), createdAt: MoreThan(new Date(Date.now() - 60_000)) },
       order: { createdAt: 'DESC' },
     });
-    if (recentlyIssued) return { message: GENERIC_MESSAGE };
+    if (recentlyIssued) return { message: GENERIC_RESEND_MESSAGE };
 
     const token = randomBytes(32).toString('base64url');
     await this.dataSource.transaction(async (manager) => {
@@ -353,9 +413,13 @@ export class RegistrationService {
       });
     });
 
-    try { await this.email.sendVerificationEmail(user.email, user.fullName, token); }
-    catch { logger.error('Verification email resend failed.'); }
-    return { message: GENERIC_MESSAGE };
+    try {
+      await this.email.sendVerificationEmail(user.email, user.fullName, token, clientOrigin);
+    } catch {
+      await this.verifications.update({ userId: user.id, tokenHash: hashToken(token) }, { usedAt: new Date() });
+      logger.error('Verification email resend failed.');
+    }
+    return { message: GENERIC_RESEND_MESSAGE };
   }
 }
 

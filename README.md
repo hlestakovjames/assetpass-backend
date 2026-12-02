@@ -4,6 +4,10 @@
 **Application responsibility:** Shared AssetPass API, domain services, identity, authorization, persistence and integration foundation.  
 **Implementation status:** Early backend foundation; implemented modules and planned domains are distinguished below.
 
+## Registration activation policy — owner-approved, implementation in progress
+
+Email verification is the single routine account-activation gate for **both individual and organization registrations** across the App and Marketplace. The registering person's account remains restricted until their email is verified. Routine Platform Administration approval is not a second account-activation requirement. Organization evidence, legal/identity assurance, representative authority, membership, application entitlements and privileged role grants remain distinct domain controls; they must not be used as a duplicate generic account-approval gate. Suspended or explicitly blocked accounts remain denied. Preserve existing verified production accounts and review any existing unverified accounts deliberately before changing their access. This policy supersedes legacy pending-approval and optional-verification behavior for new registrations. Migration `1796800000000-RequireEmailVerificationForNewAccounts` adds `users.email_verification_required`; new registrations set it to true, while pre-existing verified accounts are marked enforcement-required while pre-existing unverified accounts remain false, avoiding unexpected lockout before impact review before a separate impact review. Existing verified production accounts are preserved. Backend CI, cross-application browser validation and production rollout remain release gates; this README does not claim the behavior is deployed.
+
 ## Architecture position
 
 The backend is the authoritative service boundary for AssetPass. It currently follows a NestJS modular application with TypeORM and PostgreSQL. The target direction is a domain-oriented modular monolith with clear domain ownership and selective future service extraction where justified.
@@ -63,7 +67,7 @@ Copy the example environment file and set local values:
 cp .env.example .env
 ```
 
-At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Never commit real credentials or production secrets.
+At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Production Brevo setup, the approved sender (`assetpass.no-reply@nexushubgroup.co.ke`), DNS authentication and end-to-end verification checks are documented in the [email delivery and verification runbook](https://github.com/hlestakovjames/assetpass-docs/blob/docs/phase-1-registration-email-verification/registration/email-delivery-and-verification.md). Never commit real credentials or production secrets.
 
 For a fresh local PostgreSQL database, create the three local roles before applying migrations (use a disposable database and replace the local passwords to match `.env`):
 
@@ -115,7 +119,7 @@ The Phase 1 password-recovery implementation adds:
 
 Reset tokens are stored only as SHA-256 hashes. Email reset links carry the one-time token in the URL fragment; the reset page consumes and removes the fragment before submitting the token. Reset requests use HMAC-hashed email identifiers in a short-retention rate-limit event table rather than storing raw email addresses in that table. Successful reset/change revokes all refresh sessions and invalidates outstanding reset tokens. A fresh login is required.
 
-Password recovery does not change account approval, activation, suspension, email verification, membership, workspace or permission state. An account that remains pending, rejected, suspended or deactivated remains subject to the ordinary login eligibility checks.
+Password recovery does not change account activation, suspension, email verification, membership, workspace or permission state. An account that remains unverified, explicitly rejected, suspended or deactivated remains subject to the ordinary login eligibility checks.
 
 The additive migration `1795000000000-CreatePasswordRecoveryFoundation` creates `password_reset_tokens` and `password_reset_request_events`. It is merged to `development/architecture-alignment` and passed isolated CI migration validation. It has not been applied to production.
 
@@ -153,20 +157,20 @@ See [Individual Workspace Lifecycle](docs/individual-workspace-lifecycle.md) for
 
 ## Organisation-first onboarding implementation note
 
-See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application, representative verification, restricted session, approval/claim flow, migration order and guarded rollback behavior.
+See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application submission, mandatory representative mailbox verification, restricted evidence session and separate organisation review/claim flow. The verified representative-email proof is reused when that person later creates a central account, so the same mailbox verification activates the account without a second routine approval gate.
 
 ## Critical implementation invariants
 
 - Resolve identity, active context, tenant and permissions on the server.
 - Do not infer authority from a client-supplied role, workspace ID or navigation state.
 - Preserve platform, organisation and individual authorization boundaries.
-- Organisation-first onboarding must verify an attributable human representative before platform review. The initial implementation issues a separate application-bound read-only onboarding session after email verification, alongside a separate post-approval claim code. Do not permit anonymous sensitive administration.
+- Organisation-first onboarding verifies the named representative's mailbox before the application enters organisation review. The application-bound restricted session remains limited to application/evidence operations. Organisation review and the post-review claim invitation govern organisation assurance and membership/authority only; they are not a second generic account-activation gate. When the representative later creates a central identity using the same name and verified email, the backend reuses the verified application proof to activate that account. Do not permit anonymous sensitive administration.
 - Account creation must remain separate from Individual Workspace activation. Existing accounts are backfilled as active by the new migration to preserve their current access; accounts registered after the migration are not automatically given an Individual Workspace.
 - Asset identity, ownership, management authority, custody, assignment and location are distinct.
 - Preserve recipient acknowledgement and atomic completion of custody-changing asset transfers.
 - Marketplace commands must not directly mutate authoritative asset ownership/custody tables.
 - Keep audit evidence for consequential state changes.
-- New self-service individual accounts remain pending internal Platform Administration review until explicitly approved. Email verification is not required for sign-in after approval; do not mark an address verified unless verification actually occurred.
+- New individual accounts activate through self-service email verification. An organisation representative's email is verified during the existing organisation onboarding flow; that proof is reused when their central identity is later created. Neither flow requires a second routine Platform Administration account approval. Do not grant protected account access before verification; do not mark an address verified unless verification actually occurred.
 - Keep `synchronize: false`; use migrations only.
 
 ## Next alignment work
@@ -186,19 +190,19 @@ The expanded product and technical architecture, requirements, API boundaries, d
 
 ## Organisation-first onboarding
 
-Organisation registration is now a separate lifecycle; `POST /api/v1/auth/register` rejects `accountType=organization` while individual account registration remains unchanged.
+Current Phase 1 organization flow: organisation registration intentionally remains a separate account-free application lifecycle; `POST /api/v1/auth/register` accepts individual account creation only. The representative email is verified before the application enters organisation review. If the representative later creates a central identity using the same first/last name and email, the verified application proof is reused to activate the account without a second verification link.
 
 - `POST /api/v1/organizations/onboarding/applications` — public, browser-origin guarded application submission. Does not create a personal account.
 - `POST /api/v1/organizations/onboarding/resend-verification` — generic-response verification resend.
-- `POST /api/v1/organizations/onboarding/verify-email` — consumes a hashed, single-use 24-hour representative email token, creates an organisation in `pending_review` and returns a separate restricted session token once.
+- `POST /api/v1/organizations/onboarding/verify-email` — consumes the hashed, single-use representative email token, records the verified mailbox, moves the application from `pending_email_verification` to `submitted_for_review`, updates an existing eligible central identity if one exists, and returns a fresh restricted application session. The organisation record itself is created at application submission and remains `pending_review` until its separate organisation review is complete.
 - Existing `/api/v1/platform/organizations/:id/status` review controls approve/reject the organisation. Approval issues a single-use claim invitation and records the reviewer/audit event; the response reports whether email delivery succeeded.
 - `GET /api/v1/organizations/onboarding/session` — returns only the application associated with the restricted session; `POST /api/v1/organizations/onboarding/session/close` revokes it. The session uses `X-Organization-Onboarding-Session`, is hash-stored, read-only, two-hour absolute and 30-minute idle.
 
-- `POST /api/v1/organizations/onboarding/claim` — authenticated representative submits the seven-day one-time claim code; successful claim creates the active membership, assigns `organization_owner` and revokes outstanding onboarding sessions.
+- `POST /api/v1/organizations/onboarding/claim` — authenticated representative submits the seven-day one-time claim code; successful claim creates the active membership, records the Founding Owner governance appointment, assigns the initial Asset Manager operational role and revokes outstanding onboarding sessions.
 
-Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`. Apply after migrations `1794500000000` and `1794600000000`.
+Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`; the email-verification enforcement flag is added by `1796800000000-RequireEmailVerificationForNewAccounts`. Apply migrations in timestamp order after their prerequisites.
 
-Email verification proves mailbox control only; it is not legal due diligence or proof of authority. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain outstanding. The current temporary session is read-only; no arbitrary object references are accepted as evidence.
+Representative email verification proves mailbox control only; it is not legal due diligence or proof of authority. The verified application proof is reused for later central-account activation. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain separate release gates. The restricted session permits only application/evidence operations; no arbitrary object references are accepted as evidence.
 
 
 ### Application entitlements and Marketplace representation API — Phase 1 in development
@@ -214,7 +218,7 @@ Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backe
 
 The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
 
-The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation enforces verified email for accounts whose `email_verification_required` flag is true and continues to reject explicitly rejected, suspended or deactivated accounts. Legacy `pending_review` approval status is not a generic account-activation gate. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
 
 Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
 
@@ -235,14 +239,14 @@ The implementation is on draft branch `feat/phase-1-general-profile-management`;
 
 ### Independent App and Marketplace registration channels
 
-Draft implementation: backend PR [#32](https://github.com/hlestakovjames/assetpass-backend/pull/32) builds on the pending internal-approval correction in PR #26; organisation channel handling is in dependent backend PR #33 on the type-first onboarding workflow.
+The current implementation is being consolidated on `feat/phase-1-registration-email-verification`, based on the latest `main` branch. Older stacked registration drafts (including PRs #26, #32 and #33) are historical context and are not the active integration target for this work.
 
 - `POST /api/v1/auth/register` does not accept a client-selected application channel. The backend derives the source from the validated browser `Origin`.
 - App-origin individual registration grants only the `assetpass_app` entitlement.
 - Marketplace-origin individual registration requires separate Marketplace terms acceptance and explicit Marketplace participation acknowledgement, then grants only the `marketplace` entitlement.
 - Marketplace consent is stored as distinct `user_consents` records for Marketplace terms and Marketplace participation, with version and source.
-- Both channels create the same central identity. New accounts remain pending internal Platform Administration review; email verification is optional and is not marked complete unless performed.
-- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The organisation application does not create a personal user account.
+- Both channels create the same central identity. New individual accounts remain inactive until their email is verified; successful verification activates the account automatically. The registering channel is derived from the trusted browser Origin, and only the relevant App or Marketplace entitlement is granted.
+- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The existing account-free organisation application flow is preserved: it records the named representative and verifies that mailbox before review. If the representative later creates a central identity with the same name and email, the verified application proof is reused to activate the account without sending a second verification link.
 
 Configure `MARKETPLACE_ORIGIN` to the exact Marketplace browser origin when `TRUSTED_ORIGINS` contains multiple non-App origins. The value must also be included in `TRUSTED_ORIGINS`; production requires HTTPS. The backend rejects ambiguous origin mappings. No production environment value is changed by these PRs.
 
@@ -259,7 +263,7 @@ Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backe
 
 The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
 
-The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation enforces verified email for accounts whose `email_verification_required` flag is true and continues to reject explicitly rejected, suspended or deactivated accounts. Legacy `pending_review` approval status is not a generic account-activation gate. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
 
 Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
 
@@ -311,14 +315,14 @@ See [Individual Workspace Lifecycle](docs/individual-workspace-lifecycle.md) for
 
 ## Organisation-first onboarding implementation note
 
-See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application, representative verification, restricted session, approval/claim flow, migration order and guarded rollback behavior.
+See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application, mandatory representative verification, restricted session, separate organisation review/claim flow, verified-proof reuse, migration order and guarded rollback behavior.
 
 ## Critical implementation invariants
 
 - Resolve identity, active context, tenant and permissions on the server.
 - Do not infer authority from a client-supplied role, workspace ID or navigation state.
 - Preserve platform, organisation and individual authorization boundaries.
-- Organisation-first onboarding must verify an attributable human representative before platform review. The initial implementation issues a separate application-bound read-only onboarding session after email verification, alongside a separate post-approval claim code. Do not permit anonymous sensitive administration.
+- Organisation-first onboarding must verify an attributable human representative before platform review. The current implementation creates the organisation application before email verification, keeps it pending until the representative verifies their mailbox, and issues a restricted application/evidence session. A separate post-approval claim invitation still governs organisation membership. Do not permit anonymous sensitive administration.
 - Account creation must remain separate from Individual Workspace activation. Existing accounts are backfilled as active by the new migration to preserve their current access; accounts registered after the migration are not automatically given an Individual Workspace.
 - Asset identity, ownership, management authority, custody, assignment and location are distinct.
 - Preserve recipient acknowledgement and atomic completion of custody-changing asset transfers.
@@ -347,7 +351,7 @@ Organisation registration is now a separate lifecycle; `POST /api/v1/auth/regist
 
 - `POST /api/v1/organizations/onboarding/applications` — public, browser-origin guarded application submission. Does not create a personal account.
 - `POST /api/v1/organizations/onboarding/resend-verification` — generic-response verification resend.
-- `POST /api/v1/organizations/onboarding/verify-email` — consumes a hashed, single-use 24-hour representative email token, creates an organisation in `pending_review` and returns a separate restricted session token once.
+- `POST /api/v1/organizations/onboarding/verify-email` — consumes the hashed, single-use representative email token, records the verified mailbox, moves the application from `pending_email_verification` to `submitted_for_review`, updates an existing eligible central identity if one exists, and returns a fresh restricted application session. The organisation record itself is created at application submission and remains `pending_review` until its separate organisation review is complete.
 - Existing `/api/v1/platform/organizations/:id/status` review controls approve/reject the organisation. Approval issues a single-use claim invitation and records the reviewer/audit event; the response reports whether email delivery succeeded.
 - `GET /api/v1/organizations/onboarding/session` — returns only the application associated with the restricted session; `POST /api/v1/organizations/onboarding/session/close` revokes it. The session uses `X-Organization-Onboarding-Session`, is hash-stored, read-only, two-hour absolute and 30-minute idle.
 
@@ -355,7 +359,7 @@ Organisation registration is now a separate lifecycle; `POST /api/v1/auth/regist
 
 Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`. Apply after migrations `1794500000000` and `1794600000000`.
 
-Email verification proves mailbox control only; it is not legal due diligence or proof of authority. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain outstanding. The current temporary session is read-only; no arbitrary object references are accepted as evidence.
+Representative email verification proves mailbox control only; it is not legal due diligence or proof of authority. The verified application proof is reused for later central-account activation. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain separate release gates. The restricted session permits only application/evidence operations; no arbitrary object references are accepted as evidence.
 
 
 ### Application entitlements and Marketplace representation API — Phase 1 in development
@@ -371,7 +375,7 @@ Draft implementation: [PR #25](https://github.com/hlestakovjames/assetpass-backe
 
 The additive migration `1795200000000-CreateApplicationEntitlements` creates retained person and organisation application-entitlement grants plus tenant-bound organisation Marketplace representation records. Existing users and organisations receive only the AssetPass App entitlement during backfill; no historical Marketplace consent or representation is fabricated. The permission `organization.marketplace.manage` is granted to the system Organization Owner and Organization Administrator roles.
 
-The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation also rechecks account approval status, so pending or rejected accounts cannot continue using a previously issued access token. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
+The backend identity response exposes independent entitlement state and currently valid organisation representation grants. JWT validation enforces verified email for accounts whose `email_verification_required` flag is true and continues to reject explicitly rejected, suspended or deactivated accounts. Legacy `pending_review` approval status is not a generic account-activation gate. Marketplace login authenticates the central identity but does not itself grant participant entitlement, organisation representation or seller/listing authority.
 
 Representation is not legal ownership, asset management, physical custody or asset-specific listing/sale authority. All mutating browser-facing routes use the existing authenticated session and CSRF protections. Migration apply/rollback/reapply, backend tests and client integration remain pending CI/review. Do not apply this migration to production before the separate release approval.
 
@@ -388,3 +392,8 @@ The read-only reference endpoints are:
 - `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
 
 Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.
+
+
+## Platform user directory and approval policy
+
+The Global User Management API is a read-only directory protected by the purpose-bound platform user-directory grant. The generic `PATCH /api/v1/platform/users/:userId/approval` endpoint has been removed. New registrations activate through email verification; there is no routine Platform Administration approval gate. The legacy `platform.users.approve` permission key remains in the permission catalogue only for compatibility with already-applied migrations, is excluded from delegated role ceilings and has no active route. Platform role candidate/assignment operations require an active, email-verified, non-deactivated account. Organisation review remains a separate organisation-assurance process.

@@ -17,6 +17,7 @@ import {
 import { AuthSession } from './auth-session.entity';
 import {
   User,
+  UserApprovalStatus,
   UserStatus,
 } from '../identity/entities/user.entity';
 
@@ -118,6 +119,8 @@ export class RefreshTokenService {
       if (
         !user ||
         user.status !== UserStatus.ACTIVE ||
+        (user.emailVerificationRequired && !user.emailVerifiedAt) ||
+        user.approvalStatus === UserApprovalStatus.REJECTED ||
         user.deactivatedAt !== null
       ) {
         throw new UnauthorizedException(
@@ -230,6 +233,8 @@ export class RefreshTokenService {
 
         if (
           user.status !== UserStatus.ACTIVE ||
+          (user.emailVerificationRequired && !user.emailVerifiedAt) ||
+          user.approvalStatus === UserApprovalStatus.REJECTED ||
           user.deactivatedAt !== null
         ) {
           await this.revokeFamily(

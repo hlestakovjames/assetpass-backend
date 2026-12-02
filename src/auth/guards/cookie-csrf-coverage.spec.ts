@@ -30,7 +30,6 @@ const protectedMutations = [
   [PlatformSensitiveAccessController, 'approve'],
   [PlatformSensitiveAccessController, 'deny'],
   [PlatformSensitiveAccessController, 'revoke'],
-  [PlatformUsersController, 'review'],
   [PlatformOrganizationsController, 'review'],
   [PlatformOrganizationsController, 'reviewEvidence'],
   [OrganizationsController, 'register'],

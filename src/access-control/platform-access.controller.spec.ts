@@ -47,7 +47,7 @@ describe('PlatformAccessController legacy administrator routes', () => {
     expect(platformRoles.findOne).not.toHaveBeenCalled();
   });
 
-  it('requires an active, internally approved account before legacy administrator assignment', async () => {
+  it('requires an active, email-verified account before administrator assignment', async () => {
     users.findOne.mockResolvedValue(null);
 
     await expect(controller.assignAdministrator(

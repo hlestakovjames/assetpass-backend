@@ -4,7 +4,7 @@ import { DataSource, EntityManager, Repository } from 'typeorm';
 
 import { AuthSession } from './auth-session.entity';
 import { RefreshTokenService } from './refresh-token.service';
-import { User, UserStatus } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 
 describe('RefreshTokenService', () => {
   let service: RefreshTokenService;
@@ -32,6 +32,9 @@ describe('RefreshTokenService', () => {
     fullName: 'Platform Owner',
     email: 'owner@example.com',
     status: UserStatus.ACTIVE,
+    approvalStatus: UserApprovalStatus.APPROVED,
+    emailVerifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+    emailVerificationRequired: true,
     deactivatedAt: null,
   };
 
@@ -161,6 +164,17 @@ describe('RefreshTokenService', () => {
       ).rejects.toThrow(UnauthorizedException);
 
       expect(sessionsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('rejects session creation when email verification is incomplete', async () => {
+      usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null });
+      await expect(service.createSession(activeUser.id)).rejects.toThrow(UnauthorizedException);
+      expect(sessionsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('preserves existing unverified accounts while enforcement is not enabled for them', async () => {
+      usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null, emailVerificationRequired: false });
+      await expect(service.createSession(activeUser.id)).resolves.toMatchObject({ refreshToken: expect.any(String) });
     });
 
     it('rejects session creation for a deactivated user', async () => {
@@ -307,6 +321,17 @@ describe('RefreshTokenService', () => {
         }),
       );
 
+      expect(transactionCommitted).toBe(true);
+    });
+
+    it('rejects refresh rotation when email verification is incomplete', async () => {
+      sessionsRepository.findOne.mockResolvedValue({ ...activeSession });
+      usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null });
+      await expect(service.rotate('valid-refresh-token')).rejects.toThrow('Authentication is no longer valid.');
+      expect(sessionsRepository.update).toHaveBeenCalledWith(
+        { familyId: activeSession.familyId, revokedAt: expect.anything() },
+        { revokedAt: expect.any(Date), revocationReason: 'account_unavailable' },
+      );
       expect(transactionCommitted).toBe(true);
     });
 

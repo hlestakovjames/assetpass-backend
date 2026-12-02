@@ -14,12 +14,12 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
+import { User, UserStatus } from '../identity/entities/user.entity';
 import {
   PLATFORM_ROLE_DEFINITIONS,
   PlatformRole,
@@ -98,10 +98,10 @@ export class PlatformRoleAssignmentsController {
     return this.users.find({
       where: {
         status: UserStatus.ACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
+        emailVerifiedAt: Not(IsNull()),
         deactivatedAt: IsNull(),
       },
-      select: { id: true, fullName: true, status: true, approvalStatus: true },
+      select: { id: true, fullName: true, status: true, emailVerifiedAt: true },
       order: { fullName: 'ASC' },
     });
   }
@@ -129,10 +129,10 @@ export class PlatformRoleAssignmentsController {
       throw new BadRequestException('Select an assignable platform role. Global Administrator appointments use the protected governance process.');
     }
     const user = await this.users.findOne({
-      where: { id: body.userId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: IsNull() },
-      select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
+      where: { id: body.userId, status: UserStatus.ACTIVE, emailVerifiedAt: Not(IsNull()), deactivatedAt: IsNull() },
+      select: { id: true, status: true, emailVerifiedAt: true, deactivatedAt: true },
     });
-    if (!user) throw new NotFoundException('An active user account was not found.');
+    if (!user) throw new NotFoundException('An active, email-verified user account was not found.');
     const existing = await this.roles.findOne({
       where: { userId: body.userId, role: body.role as PlatformRoleName, revokedAt: IsNull() },
     });

@@ -64,6 +64,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         email: true,
         status: true,
         approvalStatus: true,
+        emailVerifiedAt: true,
+        emailVerificationRequired: true,
         deactivatedAt: true,
       },
     });
@@ -71,7 +73,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (
       !user ||
       user.status !== UserStatus.ACTIVE ||
-      user.approvalStatus !== UserApprovalStatus.APPROVED ||
+      (user.emailVerificationRequired && !user.emailVerifiedAt) ||
+      user.approvalStatus === UserApprovalStatus.REJECTED ||
       user.deactivatedAt !== null
     ) {
       throw new UnauthorizedException('Authentication is no longer valid.');

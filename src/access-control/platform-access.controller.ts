@@ -1,14 +1,14 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, IsNull, Repository } from 'typeorm';
+import { In, IsNull, Not, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformRole, PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
 import { PlatformSensitiveAccessService, PLATFORM_USER_DIRECTORY_RESOURCE_ID } from './platform-sensitive-access.service';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
-import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
+import { User, UserStatus } from '../identity/entities/user.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { PlatformPermissionGuard } from './platform-permission.guard';
@@ -79,14 +79,13 @@ export class PlatformAccessController {
       where: {
         id: body.userId,
         status: UserStatus.ACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
+        emailVerifiedAt: Not(IsNull()),
         deactivatedAt: IsNull(),
       },
-      select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
+      select: { id: true, status: true, emailVerifiedAt: true, deactivatedAt: true },
     });
-    if (!user || user.status !== UserStatus.ACTIVE
-      || user.approvalStatus !== UserApprovalStatus.APPROVED || user.deactivatedAt) {
-      throw new NotFoundException('An active, internally approved user account was not found.');
+    if (!user || user.status !== UserStatus.ACTIVE || !user.emailVerifiedAt || user.deactivatedAt) {
+      throw new NotFoundException('An active, email-verified user account was not found.');
     }
     const existing = await this.platformRoles.findOne({
       where: { userId: body.userId, role: PlatformRoleName.CENTRAL_PLATFORM_ADMINISTRATOR, revokedAt: IsNull() },

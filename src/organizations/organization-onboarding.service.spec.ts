@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
-import { User } from '../identity/entities/user.entity';
+import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership } from './entities/organization-membership.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
@@ -71,7 +71,7 @@ describe('OrganizationOnboardingService', () => {
       findOneBy: jest.fn().mockResolvedValue(null),
       save: jest.fn(async (value) => ({ ...value, id: 'founding-owner-appointment-1' })),
     };
-    const userRepo = { findOneBy: jest.fn() };
+    const userRepo = { findOneBy: jest.fn(), findOne: jest.fn().mockResolvedValue(null), save: jest.fn(async (value) => value) };
     const auditRepo = { save: jest.fn() };
     const sessionRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => value), update: jest.fn(), findOneBy: jest.fn().mockResolvedValue({ id: 'session-1', applicationId: 'application-1', revokedAt: null }) };
     const evidenceRepo = { create: jest.fn((value) => value), save: jest.fn(async (value) => ({ ...value })), find: jest.fn().mockResolvedValue([]), findOne: jest.fn(), findOneBy: jest.fn(), count: jest.fn().mockResolvedValue(0) };
@@ -118,7 +118,7 @@ describe('OrganizationOnboardingService', () => {
     return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
   }
 
-  it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
+  it('preserves the organization onboarding steps and keeps the application pending until representative email verification', async () => {
     const { service, appRepo, email, repos, dataSource, orgRepo, sessionRepo } = setup();
     const result = await service.submit({
       representativeFirstName: 'Amina',
@@ -135,13 +135,13 @@ describe('OrganizationOnboardingService', () => {
       contactPhone: '+254700000000',
       physicalAddress: 'Nairobi, Kenya',
     }, 'assetpass_app');
-    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.status).toBe(OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION);
     expect(result.organizationId).toBe('organization-1');
     expect(result.onboardingSessionToken).toEqual(expect.any(String));
     expect(result.onboardingSessionExpiresAt).toEqual(expect.any(Date));
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       representativeEmail: 'amina@example.org',
-      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
       organizationId: 'organization-1',
     }));
     expect(orgRepo.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -151,14 +151,14 @@ describe('OrganizationOnboardingService', () => {
       applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
     expect(email.sendOrganizationOnboardingVerificationEmail).toHaveBeenCalledWith(
-      'amina@example.org', 'Amina', expect.any(String),
+      'amina@example.org', 'Amina', expect.any(String), undefined,
     );
     expect(repos.get(User)).toBeDefined();
     expect((repos.get(User) as { findOneBy: jest.Mock }).findOneBy).not.toHaveBeenCalled();
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
   });
 
-  it('does not fail review submission when optional verification email delivery fails', async () => {
+  it('keeps the organization application pending when required verification email delivery fails', async () => {
     const { service, email } = setup();
     email.sendOrganizationOnboardingVerificationEmail.mockRejectedValue(new Error('mail unavailable'));
     const result = await service.submit({
@@ -176,9 +176,9 @@ describe('OrganizationOnboardingService', () => {
       contactPhone: '+254700000000',
       physicalAddress: 'Nairobi, Kenya',
     });
-    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.status).toBe(OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION);
     expect(result.verificationEmailSent).toBe(false);
-    expect(result.message).toContain('Email verification is optional');
+    expect(result.message).toContain('not yet submitted for review');
   });
 
   it('grants only Marketplace organisation access and stores separate terms/participation consent', async () => {
@@ -267,7 +267,7 @@ describe('OrganizationOnboardingService', () => {
     expect(orgRepo.save).not.toHaveBeenCalled();
   });
 
-  it('verifies the representative email after submission without recreating the organisation or delaying review', async () => {
+  it('verifies the representative email and moves the application into organisation review without recreating the organisation', async () => {
     const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({
@@ -284,13 +284,38 @@ describe('OrganizationOnboardingService', () => {
       emailVerifiedAt: expect.any(Date),
     }));
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
-    expect(result.message).toContain('remains submitted');
+    expect(result.message).toContain('entered the Platform Administration review process');
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
   });
 
-  it('keeps legacy pending-email applications compatible with optional email verification', async () => {
+  it('activates an existing eligible central identity when the representative verifies the same email', async () => {
+    const { service, manager, appRepo, userRepo } = setup();
+    const representative = {
+      id: 'user-1',
+      email: 'amina@example.org',
+      status: UserStatus.INACTIVE,
+      approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+      emailVerifiedAt: null,
+      emailVerificationRequired: false,
+      deactivatedAt: null,
+    };
+    manager.query.mockResolvedValue([{ id: application.id }]);
+    appRepo.findOneBy.mockResolvedValue({ ...application, organizationId: 'organization-1' });
+    userRepo.findOne.mockResolvedValue(representative);
+
+    await service.verify('v'.repeat(43));
+
+    expect(userRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'user-1',
+      status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+      emailVerifiedAt: expect.any(Date),
+    }));
+  });
+
+  it('keeps legacy pending-email applications compatible with mandatory representative verification', async () => {
     const { service, manager, appRepo, orgRepo, sessionRepo } = setup();
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application });
@@ -331,7 +356,7 @@ describe('OrganizationOnboardingService', () => {
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application, status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, organizationId: 'organization-1', emailVerifiedAt: new Date() });
-    userRepo.findOneBy.mockResolvedValue({ id: 'user-1', email: 'amina@example.org', emailVerifiedAt: null, status: 'active', approvalStatus: 'approved' });
+    userRepo.findOneBy.mockResolvedValue({ id: 'user-1', email: 'amina@example.org', emailVerifiedAt: new Date(), status: 'active', approvalStatus: 'approved' });
     orgRepo.findOneBy.mockResolvedValue({ id: 'organization-1', status: 'active' });
     membershipRepo.findOneBy.mockResolvedValue(null);
     const result = await service.claimWithToken('user-1', 'c'.repeat(43));
@@ -376,7 +401,7 @@ describe('OrganizationOnboardingService', () => {
       claimTokenHash: 'hash',
     });
     userRepo.findOneBy.mockResolvedValue({
-      id: 'user-1', email: 'amina@example.org', status: 'active', approvalStatus: 'approved',
+      id: 'user-1', email: 'amina@example.org', emailVerifiedAt: new Date(), status: 'active', approvalStatus: 'approved',
     });
     orgRepo.findOneBy.mockResolvedValue({ id: 'organization-1', status: 'active' });
     membershipRepo.findOneBy.mockResolvedValue(null);
@@ -408,6 +433,7 @@ describe('OrganizationOnboardingService', () => {
     userRepo.findOneBy.mockResolvedValue({
       id: 'user-1',
       email: 'amina@example.org',
+      emailVerifiedAt: new Date(),
       status: 'active',
       approvalStatus: 'approved',
     });
@@ -438,7 +464,7 @@ describe('OrganizationOnboardingService', () => {
     userRepo.findOneBy.mockResolvedValue({
       id: 'user-1',
       email: 'amina@example.org',
-      emailVerifiedAt: null,
+      emailVerifiedAt: new Date(),
       status: 'active',
       approvalStatus: 'approved',
     });

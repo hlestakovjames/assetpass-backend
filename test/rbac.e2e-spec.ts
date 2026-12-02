@@ -23,7 +23,7 @@ import { PlatformPermissionGuard } from '../src/access-control/platform-permissi
 import { PlatformRole, PlatformRoleName } from '../src/platform-governance/entities/platform-role.entity';
 import { PlatformRolePermission } from '../src/access-control/entities/platform-role-permission.entity';
 import { Permission, PermissionScope } from '../src/access-control/entities/permission.entity';
-import { User, UserApprovalStatus, UserStatus } from '../src/identity/entities/user.entity';
+import { User, UserStatus } from '../src/identity/entities/user.entity';
 import { PlatformAuditLog } from '../src/audit/entities/platform-audit-log.entity';
 
 const ACTOR_ID = '11111111-1111-4111-8111-111111111111';
@@ -168,7 +168,7 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     rolesRepository.findOneBy.mockResolvedValue({ id: ASSIGNMENT_ID, role: PlatformRoleName.MODERATOR, userId: TARGET_ID, revokedAt: null });
     rolesRepository.create.mockImplementation((value) => value);
     rolesRepository.save.mockImplementation(async (value) => ({ ...value, id: ASSIGNMENT_ID, assignedAt: new Date('2026-11-29T00:00:00.000Z') }));
-    usersRepository.findOne.mockResolvedValue({ id: TARGET_ID, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: null });
+    usersRepository.findOne.mockResolvedValue({ id: TARGET_ID, status: UserStatus.ACTIVE, emailVerifiedAt: new Date(), deactivatedAt: null });
     permissionsRepository.find.mockResolvedValue([{ id: 'permission-1', key: 'platform.marketplace.moderate', name: 'Moderate Marketplace', scope: PermissionScope.PLATFORM }]);
     roleGrantsRepository.manager.transaction.mockImplementation(async (callback) => callback({
       getRepository: (entity: unknown) => entity === PlatformRolePermission
@@ -228,17 +228,17 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     await app.close();
   });
 
-  it('exposes only approved active minimal platform role candidates', async () => {
+  it('exposes only active, email-verified minimal platform role candidates', async () => {
     usersRepository.find.mockResolvedValue([{
       id: TARGET_ID, fullName: 'Eligible Candidate', status: UserStatus.ACTIVE,
-      approvalStatus: UserApprovalStatus.APPROVED,
+      emailVerifiedAt: new Date(),
     }]);
     const response = await request(app.getHttpServer())
       .get('/api/v1/platform/role-candidates')
       .expect(200);
 
     expect(usersRepository.find).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED }),
+      where: expect.objectContaining({ status: UserStatus.ACTIVE, emailVerifiedAt: expect.anything() }),
       select: expect.objectContaining({ id: true, fullName: true }),
     }));
     expect(response.body[0]).toMatchObject({ id: TARGET_ID, fullName: 'Eligible Candidate' });
@@ -290,10 +290,10 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     );
   });
 
-  it('rejects pending or deactivated targets through the legacy administrator assignment route', async () => {
+  it('rejects unverified or deactivated targets through the administrator assignment route', async () => {
     usersRepository.findOne.mockResolvedValue({
       id: TARGET_ID, status: UserStatus.ACTIVE,
-      approvalStatus: UserApprovalStatus.PENDING, deactivatedAt: null,
+      emailVerifiedAt: null, deactivatedAt: null,
     });
 
     await request(app.getHttpServer())
@@ -412,14 +412,14 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     }));
   });
 
-  it('rejects platform role appointments for users who are not approved and active', async () => {
+  it('rejects platform role appointments for users without active, verified accounts', async () => {
     usersRepository.findOne.mockResolvedValue(null);
     const response = await request(app.getHttpServer())
       .post('/api/v1/platform/role-assignments')
       .send({ userId: TARGET_ID, role: PlatformRoleName.MODERATOR, reason: 'Attempted appointment before approval.' })
       .expect(404);
 
-    expect(response.body.message).toContain('active user account');
+    expect(response.body.message).toContain('active, email-verified user account');
     expect(rolesRepository.save).not.toHaveBeenCalled();
   });
 

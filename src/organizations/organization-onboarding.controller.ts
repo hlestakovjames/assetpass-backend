@@ -32,14 +32,14 @@ export class OrganizationOnboardingController {
       this.config.get<string>('MARKETPLACE_ORIGIN'),
       trustedOrigins,
     );
-    return this.service.submit(body, sourceApplication);
+    return this.service.submit(body, sourceApplication, request.headers.origin ?? null);
   }
 
   @Post('resend-verification')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(BrowserOriginGuard)
-  resend(@Body() body: { representativeEmail: string }) {
-    return this.service.resendVerification(body?.representativeEmail);
+  resend(@Body() body: { representativeEmail: string }, @Req() request: Request) {
+    return this.service.resendVerification(body?.representativeEmail, request.headers.origin ?? null);
   }
 
   @Post('verify-email')

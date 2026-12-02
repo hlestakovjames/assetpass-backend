@@ -85,7 +85,7 @@ export class OrganizationOnboardingService {
     private readonly locations: LocationsService,
   ) {}
 
-  async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource) {
+  async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource, clientOrigin?: string | null) {
     const data = validateApplication(input);
     if (sourceApplication === 'marketplace' && input.marketplaceTermsAccepted !== true) {
       throw new BadRequestException('Accept the Marketplace terms of service before submitting this organisation application.');
@@ -144,7 +144,7 @@ export class OrganizationOnboardingService {
         organizationId: null,
         claimedByUserId: null,
         claimedAt: null,
-        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+        status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
       });
 
       const organizationData = resolvedOrganizationData;
@@ -210,7 +210,7 @@ export class OrganizationOnboardingService {
         metadata: {
           representativeEmail: data.representativeEmail,
           status: application.status,
-          emailVerificationRequiredForSubmission: false,
+          emailVerificationRequiredForSubmission: true,
           organizationId: organization.id,
           sourceApplication,
           marketplaceTermsAccepted: sourceApplication === 'marketplace',
@@ -237,10 +237,11 @@ export class OrganizationOnboardingService {
         submitted.application.representativeEmail,
         submitted.application.representativeFirstName,
         verificationToken,
+        clientOrigin,
       );
       verificationEmailSent = true;
     } catch {
-      // Email verification is encouraged, not a prerequisite for review submission.
+      // Keep the application pending until the representative mailbox is verified.
     }
 
     return {
@@ -251,12 +252,12 @@ export class OrganizationOnboardingService {
       onboardingSessionExpiresAt: sessionExpiresAt,
       verificationEmailSent,
       message: verificationEmailSent
-        ? 'Your organisation application has been submitted for Platform Administration review. We have also sent an optional email verification link.'
-        : 'Your organisation application has been submitted for Platform Administration review. Email verification is optional and does not block the review process.',
+        ? 'Your organisation application has been received. Verify the representative email address using the link we sent; the application will then enter the organisation review process.'
+        : 'Your organisation application has been received but is not yet submitted for review. Verify the representative email address, or request another verification email if needed.',
     };
   }
 
-  async resendVerification(emailInput: string) {
+  async resendVerification(emailInput: string, clientOrigin?: string | null) {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     if (!isEmail(email)) throw new BadRequestException('Enter a valid representative email address.');
     const application = await this.applications.findOne({
@@ -278,6 +279,7 @@ export class OrganizationOnboardingService {
         application.representativeEmail,
         application.representativeFirstName,
         token,
+        clientOrigin,
       );
     } catch {
       // Keep the response generic so application existence is not disclosed.
@@ -348,8 +350,39 @@ export class OrganizationOnboardingService {
       }
 
       application.emailVerifiedAt = new Date();
+      application.status = OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW;
       application.verificationTokenHash = hashToken(randomBytes(32).toString('base64url'));
       await applicationRepo.save(application);
+
+      // If the representative already has a central identity, this same
+      // mailbox-verification event activates it. Otherwise the verified
+      // application proof is reused when the representative later creates
+      // their central account; no second verification is required.
+      const representativeUser = await manager.getRepository(User).findOne({
+        where: { email: application.representativeEmail },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        representativeUser &&
+        !representativeUser.deactivatedAt &&
+        representativeUser.status !== UserStatus.SUSPENDED &&
+        representativeUser.approvalStatus !== UserApprovalStatus.REJECTED
+      ) {
+        representativeUser.emailVerifiedAt = representativeUser.emailVerifiedAt ?? application.emailVerifiedAt;
+        representativeUser.emailVerificationRequired = true;
+        representativeUser.status = UserStatus.ACTIVE;
+        representativeUser.approvalStatus = UserApprovalStatus.APPROVED;
+        await manager.getRepository(User).save(representativeUser);
+        await manager.getRepository(PlatformAuditLog).save({
+          actorUserId: null,
+          action: 'auth.user.email_verified',
+          entityType: 'user',
+          entityId: representativeUser.id,
+          outcome: 'success',
+          reason: 'Representative mailbox verified during organisation onboarding.',
+          metadata: { verificationSource: 'organization_onboarding', applicationId: application.id },
+        });
+      }
 
       const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
       const sessionRepo = manager.getRepository(OrganizationOnboardingSession);
@@ -381,7 +414,7 @@ export class OrganizationOnboardingService {
         entityId: application.id,
         outcome: 'success',
         reason: null,
-        metadata: { representativeEmail: application.representativeEmail, submissionWasNotBlocked: true },
+        metadata: { representativeEmail: application.representativeEmail, applicationEnteredReviewAfterVerification: true },
       });
       const organization = await manager.getRepository(Organization).findOneBy({ id: application.organizationId! });
       return {
@@ -391,7 +424,7 @@ export class OrganizationOnboardingService {
         organizationStatus: organization?.status ?? OrganizationStatus.PENDING_REVIEW,
         onboardingSessionToken: sessionToken,
         onboardingSessionExpiresAt: sessionExpiresAt,
-        message: 'Representative email verified. Your organisation application remains submitted for Platform Administration review.',
+        message: 'Representative email verified. Your organisation application has now entered the Platform Administration review process.',
       };
     });
   }
@@ -847,9 +880,14 @@ export class OrganizationOnboardingService {
       const user = await manager.getRepository(User).findOneBy({
         id: userId,
         status: UserStatus.ACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
       });
-      if (!application || !user || user.email.toLowerCase() !== application.representativeEmail) {
+      if (
+        !application ||
+        !user ||
+        !user.emailVerifiedAt ||
+        user.approvalStatus === UserApprovalStatus.REJECTED ||
+        user.email.toLowerCase() !== application.representativeEmail
+      ) {
         throw new ConflictException('Sign in with an active AssetPass account using the representative email address that received the claim invitation.');
       }
       const organization = await manager.getRepository(Organization).findOneBy({
