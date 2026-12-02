@@ -4,6 +4,10 @@
 **Application responsibility:** Shared AssetPass API, domain services, identity, authorization, persistence and integration foundation.  
 **Implementation status:** Early backend foundation; implemented modules and planned domains are distinguished below.
 
+## Registration activation policy — owner-approved, implementation in progress
+
+Email verification is the single routine account-activation gate for **both individual and organization registrations** across the App and Marketplace. The registering person's account remains restricted until their email is verified. Routine Platform Administration approval is not a second account-activation requirement. Organization evidence, legal/identity assurance, representative authority, membership, application entitlements and privileged role grants remain distinct domain controls; they must not be used as a duplicate generic account-approval gate. Suspended or explicitly blocked accounts remain denied. Preserve existing verified production accounts and review any existing unverified accounts deliberately before changing their access. This policy supersedes legacy pending-approval and optional-verification behavior. Source changes, migration impact review and tests are in progress; this README does not claim the new behavior is already deployed.
+
 ## Architecture position
 
 The backend is the authoritative service boundary for AssetPass. It currently follows a NestJS modular application with TypeORM and PostgreSQL. The target direction is a domain-oriented modular monolith with clear domain ownership and selective future service extraction where justified.
@@ -151,22 +155,22 @@ See [Global Administrator Role Migration](docs/global-administrator-role-migrati
 
 See [Individual Workspace Lifecycle](docs/individual-workspace-lifecycle.md) for the persistence model, endpoints, audit behavior and migration-before-deployment requirement.
 
-## Organisation-first onboarding implementation note
+## Legacy organisation-first onboarding implementation note
 
-See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application, representative verification, restricted session, approval/claim flow, migration order and guarded rollback behavior.
+See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the current legacy account-free application, representative verification, restricted session and approval/claim flow. This implementation is being revised to match the owner-approved single activation gate.
 
 ## Critical implementation invariants
 
 - Resolve identity, active context, tenant and permissions on the server.
 - Do not infer authority from a client-supplied role, workspace ID or navigation state.
 - Preserve platform, organisation and individual authorization boundaries.
-- Organisation-first onboarding must verify an attributable human representative before platform review. The initial implementation issues a separate application-bound read-only onboarding session after email verification, alongside a separate post-approval claim code. Do not permit anonymous sensitive administration.
+- Organisation-first onboarding must verify an attributable human representative before platform review. The current legacy implementation issues a separate application-bound read-only onboarding session and a post-review claim code. This flow is being reconciled with the owner-approved single email-verification activation policy; do not treat the legacy review/claim sequence as the target account-activation policy. Do not permit anonymous sensitive administration.
 - Account creation must remain separate from Individual Workspace activation. Existing accounts are backfilled as active by the new migration to preserve their current access; accounts registered after the migration are not automatically given an Individual Workspace.
 - Asset identity, ownership, management authority, custody, assignment and location are distinct.
 - Preserve recipient acknowledgement and atomic completion of custody-changing asset transfers.
 - Marketplace commands must not directly mutate authoritative asset ownership/custody tables.
 - Keep audit evidence for consequential state changes.
-- New self-service individual accounts remain pending internal Platform Administration review until explicitly approved. Email verification is not required for sign-in after approval; do not mark an address verified unless verification actually occurred.
+- Target policy: new individual and organization accounts activate through self-service email verification, without a second routine Platform Administration approval gate. Do not grant protected account access before verification; do not mark an address verified unless verification actually occurred.
 - Keep `synchronize: false`; use migrations only.
 
 ## Next alignment work
@@ -186,7 +190,7 @@ The expanded product and technical architecture, requirements, API boundaries, d
 
 ## Organisation-first onboarding
 
-Organisation registration is now a separate lifecycle; `POST /api/v1/auth/register` rejects `accountType=organization` while individual account registration remains unchanged.
+Legacy implementation note (being replaced): organization registration currently uses a separate lifecycle; `POST /api/v1/auth/register` rejects `accountType=organization`. The approved target is one central verified identity for both individual and organization registration, without routine administrator approval as a second account-activation gate.
 
 - `POST /api/v1/organizations/onboarding/applications` — public, browser-origin guarded application submission. Does not create a personal account.
 - `POST /api/v1/organizations/onboarding/resend-verification` — generic-response verification resend.
@@ -241,8 +245,8 @@ Draft implementation: backend PR [#32](https://github.com/hlestakovjames/assetpa
 - App-origin individual registration grants only the `assetpass_app` entitlement.
 - Marketplace-origin individual registration requires separate Marketplace terms acceptance and explicit Marketplace participation acknowledgement, then grants only the `marketplace` entitlement.
 - Marketplace consent is stored as distinct `user_consents` records for Marketplace terms and Marketplace participation, with version and source.
-- Both channels create the same central identity. New accounts remain pending internal Platform Administration review; email verification is optional and is not marked complete unless performed.
-- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The organisation application does not create a personal user account.
+- Both channels create the same central identity. Legacy source behavior currently leaves new accounts pending internal review and treats email verification as optional. This behavior is superseded by the owner-approved mandatory email-verification activation policy and is under implementation.
+- Organisation onboarding uses the same trusted-origin mapping. App-origin applications grant organisation App only; Marketplace-origin applications require Marketplace terms and participation acknowledgement and grant organisation Marketplace only. The legacy organisation application does not create a personal user account; this is being changed so the registering representative has a central AssetPass identity activated by email verification.
 
 Configure `MARKETPLACE_ORIGIN` to the exact Marketplace browser origin when `TRUSTED_ORIGINS` contains multiple non-App origins. The value must also be included in `TRUSTED_ORIGINS`; production requires HTTPS. The backend rejects ambiguous origin mappings. No production environment value is changed by these PRs.
 
