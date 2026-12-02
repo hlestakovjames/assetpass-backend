@@ -27,8 +27,8 @@ export const PLATFORM_ROLE_PERMISSION_CEILINGS: Readonly<Record<PlatformRoleName
     'platform.overview.view',
     'platform.analytics.assets.view',
   ],
-  // No application-specific permission namespace exists yet. Do not expose
-  // global product, integration, settings or operations controls as a proxy.
+  // No AssetPass App-specific permission namespace exists yet. Marketplace
+  // permissions use a separate scope and must not act as an App-admin proxy.
   [PlatformRoleName.APPLICATION_ADMINISTRATOR]: [],
   // Functional ownership has no enforced functional-resource boundary yet.
   [PlatformRoleName.FUNCTIONAL_MANAGER]: [
