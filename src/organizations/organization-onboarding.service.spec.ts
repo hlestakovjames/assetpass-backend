@@ -118,7 +118,7 @@ describe('OrganizationOnboardingService', () => {
     return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
   }
 
-  it('submits an organization for review without requiring email verification or creating a personal user account', async () => {
+  it('preserves the organization onboarding steps and keeps the application pending until representative email verification', async () => {
     const { service, appRepo, email, repos, dataSource, orgRepo, sessionRepo } = setup();
     const result = await service.submit({
       representativeFirstName: 'Amina',
@@ -135,13 +135,13 @@ describe('OrganizationOnboardingService', () => {
       contactPhone: '+254700000000',
       physicalAddress: 'Nairobi, Kenya',
     }, 'assetpass_app');
-    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.status).toBe(OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION);
     expect(result.organizationId).toBe('organization-1');
     expect(result.onboardingSessionToken).toEqual(expect.any(String));
     expect(result.onboardingSessionExpiresAt).toEqual(expect.any(Date));
     expect(appRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       representativeEmail: 'amina@example.org',
-      status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+      status: OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION,
       organizationId: 'organization-1',
     }));
     expect(orgRepo.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -158,7 +158,7 @@ describe('OrganizationOnboardingService', () => {
     expect(dataSource.transaction).toHaveBeenCalledTimes(1);
   });
 
-  it('does not fail review submission when optional verification email delivery fails', async () => {
+  it('keeps the organization application pending when required verification email delivery fails', async () => {
     const { service, email } = setup();
     email.sendOrganizationOnboardingVerificationEmail.mockRejectedValue(new Error('mail unavailable'));
     const result = await service.submit({
@@ -176,9 +176,9 @@ describe('OrganizationOnboardingService', () => {
       contactPhone: '+254700000000',
       physicalAddress: 'Nairobi, Kenya',
     });
-    expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
+    expect(result.status).toBe(OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION);
     expect(result.verificationEmailSent).toBe(false);
-    expect(result.message).toContain('Email verification is optional');
+    expect(result.message).toContain('not yet submitted for review');
   });
 
   it('grants only Marketplace organisation access and stores separate terms/participation consent', async () => {
