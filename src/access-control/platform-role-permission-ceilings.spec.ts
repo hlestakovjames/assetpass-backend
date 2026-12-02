@@ -23,7 +23,7 @@ describe('Phase 1 delegated platform permission ceilings', () => {
     )).toBe(false);
   });
 
-  it('withholds global application configuration until application-scoped permissions exist', () => {
+  it('withholds AssetPass App configuration until App-specific permissions exist', () => {
     expect(PLATFORM_ROLE_PERMISSION_CEILINGS[PlatformRoleName.APPLICATION_ADMINISTRATOR]).toEqual([]);
     expect(isPermissionWithinPlatformRoleCeiling(
       PlatformRoleName.APPLICATION_ADMINISTRATOR,
