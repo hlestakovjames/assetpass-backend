@@ -10,7 +10,7 @@ import { LocationsService } from '../locations/locations.service';
 
 jest.mock('argon2', () => ({ hash: jest.fn().mockResolvedValue('hashed-password') }));
 
-describe('RegistrationService early-launch registration', () => {
+describe('RegistrationService email-verification registration', () => {
   const makeService = () => {
     const makeRepo = () => ({
       create: jest.fn((value) => value),
@@ -46,7 +46,7 @@ describe('RegistrationService early-launch registration', () => {
     return { service, repositories, manager, dataSource, email };
   };
 
-  it('creates an account pending internal approval and leaves email unverified without sending verification email', async () => {
+  it('creates an inactive account with a verification token and sends the verification email', async () => {
     const { service, repositories, email } = makeService();
     const userRepo = repositories.get(User)!;
     const profileRepo = repositories.get(UserProfile)!;
@@ -70,7 +70,7 @@ describe('RegistrationService early-launch registration', () => {
     expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({
       fullName: 'New AssetPass User',
       status: UserStatus.INACTIVE,
-      approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+      approvalStatus: UserApprovalStatus.APPROVED,
       emailVerifiedAt: null,
       approvalReviewedByUserId: null,
       approvalReviewedAt: null,
@@ -82,25 +82,25 @@ describe('RegistrationService early-launch registration', () => {
       lastName: 'User',
       phoneNumber: '+254712345678',
     }));
-    expect(verificationRepo.save).not.toHaveBeenCalled();
+    expect(verificationRepo.save).toHaveBeenCalledWith(expect.objectContaining({ userId: 'record-1', tokenHash: expect.any(String), expiresAt: expect.any(Date), usedAt: null }));
     expect(consentRepo.save).toHaveBeenCalledWith([
       expect.objectContaining({ userId: 'record-1', consentType: 'terms_of_service', version: '2026-11-09', acceptedAt: expect.any(Date) }),
       expect.objectContaining({ userId: 'record-1', consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: expect.any(Date) }),
     ]);
-    expect(email.sendVerificationEmail).not.toHaveBeenCalled();
+    expect(email.sendVerificationEmail).toHaveBeenCalledWith('new.user@example.com', 'New AssetPass User', expect.any(String));
     expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       action: 'auth.user.registered',
       outcome: 'success',
       metadata: expect.objectContaining({
         accountType: 'individual',
         accountStatus: UserStatus.INACTIVE,
-        approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+        approvalStatus: UserApprovalStatus.APPROVED,
         emailVerifiedInternally: false,
-        emailVerificationEmailSent: false,
-        emailVerificationRequiredForLogin: false,
+        emailVerificationTokenIssued: true,
+        emailVerificationRequiredForLogin: true,
       }),
     }));
-    expect(result.message).toContain('after internal review');
+    expect(result.message).toContain('verification link');
   });
 
 
@@ -175,7 +175,7 @@ describe('RegistrationService early-launch registration', () => {
         source: 'marketplace',
       }),
     ]));
-    expect(result.message).toContain('after internal review');
+    expect(result.message).toContain('verification link');
   });
 
   it('does not create a Marketplace account without acceptance of Marketplace terms', async () => {
@@ -213,14 +213,14 @@ describe('RegistrationService early-launch registration', () => {
     expect(manager.query).not.toHaveBeenCalled();
   });
 
-  it('retains optional verification for legacy unverified accounts', async () => {
+  it('activates an account after consuming a valid one-time email verification token', async () => {
     const { service, repositories, dataSource } = makeService();
     const verificationRepo = repositories.get(EmailVerification)!;
     const userRepo = repositories.get(User)!;
     const verification = { id: 'verification-1', userId: 'user-1', usedAt: null };
     const user = {
       id: 'user-1',
-      status: UserStatus.ACTIVE,
+      status: UserStatus.INACTIVE,
       approvalStatus: UserApprovalStatus.APPROVED,
       emailVerifiedAt: null,
       deactivatedAt: null,
@@ -244,6 +244,8 @@ describe('RegistrationService early-launch registration', () => {
 
     expect(dataSource.transaction).toHaveBeenCalled();
     expect(user.emailVerifiedAt).toBeInstanceOf(Date);
-    expect(result.message).toContain('approved and you can sign in');
+    expect(user.status).toBe(UserStatus.ACTIVE);
+    expect(user.approvalStatus).toBe(UserApprovalStatus.APPROVED);
+    expect(result.message).toContain('account is now active');
   });
 });
