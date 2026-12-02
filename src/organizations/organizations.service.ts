@@ -1254,10 +1254,10 @@ export class OrganizationsService {
         where: {
           id: actorUserId,
           status: UserStatus.ACTIVE,
-          approvalStatus: UserApprovalStatus.APPROVED,
+          emailVerifiedAt: Not(IsNull()),
           deactivatedAt: IsNull(),
         },
-        select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
+        select: { id: true, status: true, emailVerifiedAt: true, deactivatedAt: true },
       });
       if (!successor) throw new ForbiddenException('The successor account must remain active and email-verified.');
       const membership = await manager.getRepository(OrganizationMembership).findOneBy({
