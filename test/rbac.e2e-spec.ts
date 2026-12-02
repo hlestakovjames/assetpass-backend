@@ -412,14 +412,14 @@ describe('Phase 1 RBAC HTTP integration (e2e)', () => {
     }));
   });
 
-  it('rejects platform role appointments for users who are not approved and active', async () => {
+  it('rejects platform role appointments for users without active, verified accounts', async () => {
     usersRepository.findOne.mockResolvedValue(null);
     const response = await request(app.getHttpServer())
       .post('/api/v1/platform/role-assignments')
       .send({ userId: TARGET_ID, role: PlatformRoleName.MODERATOR, reason: 'Attempted appointment before approval.' })
       .expect(404);
 
-    expect(response.body.message).toContain('active user account');
+    expect(response.body.message).toContain('active, email-verified user account');
     expect(rolesRepository.save).not.toHaveBeenCalled();
   });
 
