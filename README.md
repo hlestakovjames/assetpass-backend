@@ -391,7 +391,7 @@ The read-only reference endpoints are:
 - `GET /api/v1/locations/regions/:regionId/cities`
 - `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
 
-Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.
+Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The relational location-reference schema, migration and read-only Locations API are present in the backend mainline. Kenya's 47 counties are seeded as verified administrative regions, with verified county-government physical-location entries; other user-entered international locations remain unverified until curated. The public read-only endpoints expose verified records only. The Marketplace consumes the verified Kenyan region endpoint for its location dropdown. This documentation describes the merged source state; it does not assert that a production migration or deployment has been executed.
 
 
 ## Platform user directory and approval policy
