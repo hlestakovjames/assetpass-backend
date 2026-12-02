@@ -135,6 +135,25 @@ describe('PlatformPermissionGuard', () => {
     expect(grants.findOne).not.toHaveBeenCalled();
   });
 
+  it('does not allow a Marketplace-scoped permission through the platform permission guard', async () => {
+    reflector.getAllAndOverride.mockImplementation((key: string) =>
+      key === 'platform_permission' ? 'marketplace.overview.view' : false,
+    );
+    platformRoles.find.mockResolvedValue([
+      { id: 'staff-assignment', role: PlatformRoleName.PLATFORM_OFFICER_STAFF },
+    ]);
+    permissions.find.mockResolvedValue([]);
+
+    await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
+    expect(permissions.find).toHaveBeenCalledWith({
+      where: {
+        key: In(['marketplace.overview.view']),
+        scope: PermissionScope.PLATFORM,
+      },
+    });
+    expect(grants.findOne).not.toHaveBeenCalled();
+  });
+
   it('rejects a permission that is not platform-scoped', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'platform_permission' ? 'platform.users.read' : false,
