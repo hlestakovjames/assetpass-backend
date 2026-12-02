@@ -6,7 +6,7 @@
 
 ## Registration activation policy — owner-approved, implementation in progress
 
-Email verification is the single routine account-activation gate for **both individual and organization registrations** across the App and Marketplace. The registering person's account remains restricted until their email is verified. Routine Platform Administration approval is not a second account-activation requirement. Organization evidence, legal/identity assurance, representative authority, membership, application entitlements and privileged role grants remain distinct domain controls; they must not be used as a duplicate generic account-approval gate. Suspended or explicitly blocked accounts remain denied. Preserve existing verified production accounts and review any existing unverified accounts deliberately before changing their access. This policy supersedes legacy pending-approval and optional-verification behavior. The implementation is in the current Phase 1 feature branch. Backend CI, cross-application browser validation and production rollout remain release gates; this README does not claim the behavior is deployed.
+Email verification is the single routine account-activation gate for **both individual and organization registrations** across the App and Marketplace. The registering person's account remains restricted until their email is verified. Routine Platform Administration approval is not a second account-activation requirement. Organization evidence, legal/identity assurance, representative authority, membership, application entitlements and privileged role grants remain distinct domain controls; they must not be used as a duplicate generic account-approval gate. Suspended or explicitly blocked accounts remain denied. Preserve existing verified production accounts and review any existing unverified accounts deliberately before changing their access. This policy supersedes legacy pending-approval and optional-verification behavior for new registrations. Migration `1796800000000-RequireEmailVerificationForNewAccounts` adds `users.email_verification_required`; new registrations set it to true, while pre-existing rows remain false by default so existing unverified accounts are not unexpectedly locked out before a separate impact review. Existing verified production accounts are preserved. Backend CI, cross-application browser validation and production rollout remain release gates; this README does not claim the behavior is deployed.
 
 ## Architecture position
 
@@ -155,7 +155,7 @@ See [Global Administrator Role Migration](docs/global-administrator-role-migrati
 
 See [Individual Workspace Lifecycle](docs/individual-workspace-lifecycle.md) for the persistence model, endpoints, audit behavior and migration-before-deployment requirement.
 
-## Legacy organisation-first onboarding implementation note
+## Organisation-first onboarding implementation note
 
 See [Organisation-First Onboarding](docs/organization-first-onboarding.md) for the account-free application submission, mandatory representative mailbox verification, restricted evidence session and separate organisation review/claim flow. The verified representative-email proof is reused when that person later creates a central account, so the same mailbox verification activates the account without a second routine approval gate.
 
@@ -200,7 +200,7 @@ Current Phase 1 organization flow: organisation registration intentionally remai
 
 - `POST /api/v1/organizations/onboarding/claim` — authenticated representative submits the seven-day one-time claim code; successful claim creates the active membership, records the Founding Owner governance appointment, assigns the initial Asset Manager operational role and revokes outstanding onboarding sessions.
 
-Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`. Apply after migrations `1794500000000` and `1794600000000`.
+Migrations: `1794700000000-CreateOrganizationFirstOnboarding` and `1794800000000-CreateOrganizationOnboardingSessions`; the email-verification enforcement flag is added by `1796800000000-RequireEmailVerificationForNewAccounts`. Apply migrations in timestamp order after their prerequisites.
 
 Representative email verification proves mailbox control only; it is not legal due diligence or proof of authority. The verified application proof is reused for later central-account activation. Evidence upload/review, session recovery, multi-representative authority, requests for information and browser-level full journey testing remain separate release gates. The restricted session permits only application/evidence operations; no arbitrary object references are accepted as evidence.
 
