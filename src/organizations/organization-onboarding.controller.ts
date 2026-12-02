@@ -32,7 +32,7 @@ export class OrganizationOnboardingController {
       this.config.get<string>('MARKETPLACE_ORIGIN'),
       trustedOrigins,
     );
-    return this.service.submit(body, sourceApplication);
+    return this.service.submit(body, sourceApplication, request.headers.origin ?? null);
   }
 
   @Post('resend-verification')
