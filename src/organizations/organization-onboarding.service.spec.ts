@@ -355,7 +355,7 @@ describe('OrganizationOnboardingService', () => {
     dataSource.query.mockResolvedValue([{ organizationId: 'organization-1' }]);
     manager.query.mockResolvedValue([{ id: application.id }]);
     appRepo.findOneBy.mockResolvedValue({ ...application, status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, organizationId: 'organization-1', emailVerifiedAt: new Date() });
-    userRepo.findOneBy.mockResolvedValue({ id: 'user-1', email: 'amina@example.org', emailVerifiedAt: null, status: 'active', approvalStatus: 'approved' });
+    userRepo.findOneBy.mockResolvedValue({ id: 'user-1', email: 'amina@example.org', emailVerifiedAt: new Date(), status: 'active', approvalStatus: 'approved' });
     orgRepo.findOneBy.mockResolvedValue({ id: 'organization-1', status: 'active' });
     membershipRepo.findOneBy.mockResolvedValue(null);
     const result = await service.claimWithToken('user-1', 'c'.repeat(43));
@@ -400,7 +400,7 @@ describe('OrganizationOnboardingService', () => {
       claimTokenHash: 'hash',
     });
     userRepo.findOneBy.mockResolvedValue({
-      id: 'user-1', email: 'amina@example.org', status: 'active', approvalStatus: 'approved',
+      id: 'user-1', email: 'amina@example.org', emailVerifiedAt: new Date(), status: 'active', approvalStatus: 'approved',
     });
     orgRepo.findOneBy.mockResolvedValue({ id: 'organization-1', status: 'active' });
     membershipRepo.findOneBy.mockResolvedValue(null);
@@ -432,6 +432,7 @@ describe('OrganizationOnboardingService', () => {
     userRepo.findOneBy.mockResolvedValue({
       id: 'user-1',
       email: 'amina@example.org',
+      emailVerifiedAt: new Date(),
       status: 'active',
       approvalStatus: 'approved',
     });
@@ -462,7 +463,7 @@ describe('OrganizationOnboardingService', () => {
     userRepo.findOneBy.mockResolvedValue({
       id: 'user-1',
       email: 'amina@example.org',
-      emailVerifiedAt: null,
+      emailVerifiedAt: new Date(),
       status: 'active',
       approvalStatus: 'approved',
     });
