@@ -46,7 +46,7 @@ describe('Founding Owner succession operational-role separation', () => {
     };
     const userRepo = {
       findOne: jest.fn().mockResolvedValue({
-        id: 'successor-user', status: 'active', approvalStatus: 'approved', deactivatedAt: null,
+        id: 'successor-user', status: 'active', emailVerifiedAt: new Date(), deactivatedAt: null,
       }),
     };
     const membershipRepo = {
