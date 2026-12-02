@@ -72,3 +72,8 @@ The `IndividualWorkspaceActiveGuard` derives the user ID from the authenticated 
 - Workspace preferences, entitlements, capability configuration, data export and deletion are separate concerns.
 - The UI guard is not an authorization boundary. An API guard now enforces active workspace state for the existing personal asset-registration and personal-registration-list endpoints. Every future workspace API must apply the same server-side state and resource-permission checks.
 - The migration has passed CI execution against a disposable PostgreSQL 16 database, including apply, rollback and reapply. The backend build, unit tests and complete PostgreSQL-backed end-to-end suite (including authentication HTTP/JWT regression tests) have also passed. Production deployment and browser-level end-to-end verification remain outstanding.
+
+
+## Browser CSRF cookie scope
+
+The browser-readable `assetpass_csrf` cookie is scoped to `/api/v1`, so it accompanies every protected API mutation, including `POST /api/v1/workspaces/context/select` and Individual Workspace activation/deactivation. The HTTP-only refresh cookie remains scoped to `/api/v1/auth`. Both cookies remain host-only, Secure in production and SameSite=Lax. The CSRF guard continues to require a valid matching cookie and `X-CSRF-Token` header; this path correction does not relax origin or token validation.
