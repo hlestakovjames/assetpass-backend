@@ -243,6 +243,8 @@ export class PlatformSensitiveAccessService {
     });
   }
 
+  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence', resourceId: string, organizationId: string): Promise<PlatformSensitiveAccessGrant>;
+  async assertActiveGrant(actorUserId: string, resourceType: 'platform_user_directory' | 'platform_organization_directory', resourceId: string, organizationId: null): Promise<PlatformSensitiveAccessGrant | null>;
   async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence' | 'platform_user_directory' | 'platform_organization_directory', resourceId: string, organizationId: string | null) {
     // Global Administrator standing authority covers ordinary platform directories.
     // Private organization evidence remains independently grant-gated.
