@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, In, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull, Not, Repository } from 'typeorm';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEvent, OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
@@ -8,7 +8,7 @@ import { Permission, PermissionScope } from '../access-control/entities/permissi
 import { OrganizationMembershipRole } from '../access-control/entities/organization-membership-role.entity';
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationRolePermission } from '../access-control/entities/organization-role-permission.entity';
-import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
+import { User, UserStatus } from '../identity/entities/user.entity';
 import { Organization, OrganizationStatus } from './entities/organization.entity';
 import { OrganizationMembership, OrganizationMembershipStatus } from './entities/organization-membership.entity';
 import { OrganizationGovernanceAppointment, OrganizationGovernanceAppointmentStatus, OrganizationGovernanceAppointmentType } from './entities/organization-governance-appointment.entity';
@@ -448,10 +448,10 @@ export class OrganizationsService {
     const email = input.email.trim().toLowerCase();
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new BadRequestException('Enter a valid email address.');
     const user = await this.users.findOne({
-      where: { email, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: IsNull() },
-      select: { id: true, fullName: true, email: true, status: true, approvalStatus: true, deactivatedAt: true },
+      where: { email, status: UserStatus.ACTIVE, emailVerifiedAt: Not(IsNull()), deactivatedAt: IsNull() },
+      select: { id: true, fullName: true, email: true, status: true, emailVerifiedAt: true, deactivatedAt: true },
     });
-    if (!user) throw new NotFoundException('No active AssetPass account exists for this email. The person must register before they can be invited.');
+    if (!user) throw new NotFoundException('No active AssetPass account exists for this email. The person must have an active, email-verified AssetPass account before they can be invited.');
     const organization = await this.organizations.findOneBy({ id: organizationId, status: OrganizationStatus.ACTIVE });
     if (!organization) throw new NotFoundException('Active organization not found.');
     const role = await this.roles.findOne({ where: [
@@ -1049,12 +1049,12 @@ export class OrganizationsService {
         where: {
           id: proposedSuccessorUserId,
           status: UserStatus.ACTIVE,
-          approvalStatus: UserApprovalStatus.APPROVED,
+          emailVerifiedAt: Not(IsNull()),
           deactivatedAt: IsNull(),
         },
-        select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
+        select: { id: true, status: true, emailVerifiedAt: true, deactivatedAt: true },
       });
-      if (!successor) throw new NotFoundException('The proposed successor must have an approved, active AssetPass account.');
+      if (!successor) throw new NotFoundException('The proposed successor must have an active, email-verified AssetPass account.');
       const successorMembership = await manager.getRepository(OrganizationMembership).findOneBy({
         organizationId,
         userId: proposedSuccessorUserId,
@@ -1259,7 +1259,7 @@ export class OrganizationsService {
         },
         select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
       });
-      if (!successor) throw new ForbiddenException('The successor account must remain approved and active.');
+      if (!successor) throw new ForbiddenException('The successor account must remain active and email-verified.');
       const membership = await manager.getRepository(OrganizationMembership).findOneBy({
         organizationId,
         userId: actorUserId,
