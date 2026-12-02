@@ -24,10 +24,12 @@ describe('AuthCookies host-only browser session contract', () => {
       httpOnly: false,
       secure: true,
       sameSite: 'lax',
-      path: '/api/v1/auth',
+      path: '/api/v1',
     });
     expect(cookies.refreshCookieOptions).not.toHaveProperty('domain');
     expect(cookies.csrfCookieOptions).not.toHaveProperty('domain');
+    expect(cookies.csrfCookieOptions.path).toBe('/api/v1');
+    expect(cookies.refreshCookieOptions.path).toBe('/api/v1/auth');
   });
 
   it('keeps local development cookies host-only without requiring HTTPS', () => {
