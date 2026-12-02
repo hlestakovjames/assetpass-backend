@@ -392,3 +392,8 @@ The read-only reference endpoints are:
 - `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
 
 Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.
+
+
+## Platform user directory and approval policy
+
+The Global User Management API is a read-only directory protected by the purpose-bound platform user-directory grant. The generic `PATCH /api/v1/platform/users/:userId/approval` endpoint has been removed. New registrations activate through email verification; there is no routine Platform Administration approval gate. The legacy `platform.users.approve` permission key remains in the permission catalogue only for compatibility with already-applied migrations, is excluded from delegated role ceilings and has no active route. Platform role candidate/assignment operations require an active, email-verified, non-deactivated account. Organisation review remains a separate organisation-assurance process.
