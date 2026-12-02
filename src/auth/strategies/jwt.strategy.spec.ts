@@ -86,6 +86,7 @@ describe('JwtStrategy', () => {
         status: true,
         approvalStatus: true,
         emailVerifiedAt: true,
+        emailVerificationRequired: true,
         deactivatedAt: true,
       },
     });
