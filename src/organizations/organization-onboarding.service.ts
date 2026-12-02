@@ -369,6 +369,7 @@ export class OrganizationOnboardingService {
         representativeUser.approvalStatus !== UserApprovalStatus.REJECTED
       ) {
         representativeUser.emailVerifiedAt = representativeUser.emailVerifiedAt ?? application.emailVerifiedAt;
+        representativeUser.emailVerificationRequired = true;
         representativeUser.status = UserStatus.ACTIVE;
         representativeUser.approvalStatus = UserApprovalStatus.APPROVED;
         await manager.getRepository(User).save(representativeUser);
