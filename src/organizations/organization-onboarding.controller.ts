@@ -38,8 +38,8 @@ export class OrganizationOnboardingController {
   @Post('resend-verification')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(BrowserOriginGuard)
-  resend(@Body() body: { representativeEmail: string }) {
-    return this.service.resendVerification(body?.representativeEmail);
+  resend(@Body() body: { representativeEmail: string }, @Req() request: Request) {
+    return this.service.resendVerification(body?.representativeEmail, request.headers.origin ?? null);
   }
 
   @Post('verify-email')
