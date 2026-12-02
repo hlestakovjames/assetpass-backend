@@ -149,7 +149,7 @@ describe('PlatformPermissionGuard', () => {
     expect(permissionQuery.where.key._value).toEqual(['platform.users.read']);
     expect(permissionQuery.where.scope).toBe(PermissionScope.PLATFORM);
   });
-  it('does not cross-match a grant from one role against another role ceiling in an any-of check', async () => {
+  it('only authorizes an any-of permission granted within the assigned role ceiling', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'platform_any_permissions'
         ? ['platform.marketplace.moderate', 'platform.organizations.review']
@@ -168,16 +168,17 @@ describe('PlatformPermissionGuard', () => {
       .mockResolvedValueOnce({ id: 'central-review-grant' });
 
     await expect(guard.canActivate(context())).resolves.toBe(true);
+    expect(grants.findOne).toHaveBeenCalledTimes(2);
     expect(grants.findOne).toHaveBeenNthCalledWith(1, {
       where: {
         platformRoleId: 'moderator-assignment',
-        permissionId: expect.objectContaining({ _value: ['moderate-permission'] }),
+        permissionId: In(['moderate-permission']),
       },
     });
     expect(grants.findOne).toHaveBeenNthCalledWith(2, {
       where: {
         platformRoleId: 'central-assignment',
-        permissionId: expect.objectContaining({ _value: ['review-permission'] }),
+        permissionId: In(['review-permission']),
       },
     });
   });
