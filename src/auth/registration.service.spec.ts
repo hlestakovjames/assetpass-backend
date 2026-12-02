@@ -104,6 +104,36 @@ describe('RegistrationService email-verification registration', () => {
   });
 
 
+  it('reuses a previously verified organisation representative email without sending a second verification email', async () => {
+    const { service, repositories, manager, email } = makeService();
+    const userRepo = repositories.get(User)!;
+    const verificationRepo = repositories.get(EmailVerification)!;
+    manager.query
+      .mockResolvedValueOnce([{ emailVerifiedAt: new Date('2026-12-01T10:00:00.000Z') }])
+      .mockResolvedValue([]);
+
+    const result = await service.register({
+      accountType: 'individual',
+      firstName: 'Amina',
+      lastName: 'Director',
+      email: 'amina@example.org',
+      password: 'a-secure-password-123',
+      phoneNumber: '+254712345678',
+      countryCode: 'KE',
+      termsAccepted: true,
+      privacyNoticeAcknowledged: true,
+    }, 'assetpass_app');
+
+    expect(userRepo.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: UserStatus.ACTIVE,
+      approvalStatus: UserApprovalStatus.APPROVED,
+      emailVerifiedAt: new Date('2026-12-01T10:00:00.000Z'),
+    }));
+    expect(verificationRepo.save).not.toHaveBeenCalled();
+    expect(email.sendVerificationEmail).not.toHaveBeenCalled();
+    expect(result.message).toContain('already verified during organisation onboarding');
+  });
+
   it('requires explicit terms and privacy notice acceptance', async () => {
     const { service, dataSource } = makeService();
     await expect(service.register({
