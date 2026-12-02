@@ -160,6 +160,42 @@ describe('validateEnvironment trusted origins', () => {
 });
 
 
+
+describe('validateEnvironment production email delivery', () => {
+  const productionEnvironment = {
+    NODE_ENV: 'production',
+    DATABASE_URL: 'postgresql://assetpass_runtime:secret@db.example.com/assetpass',
+    SUCCESSION_DATABASE_URL: 'postgresql://assetpass_succession_executor:secret@db.example.com/assetpass',
+    JWT_ACCESS_SECRET: 'a'.repeat(64),
+    APP_ORIGIN: 'https://app.example.com',
+    TRUSTED_ORIGINS: 'https://app.example.com',
+    EMAIL_PROVIDER: 'brevo',
+    BREVO_API_KEY: 'test-brevo-api-key',
+    BREVO_SENDER_EMAIL: 'assetpass.no-reply@nexushubgroup.co.ke',
+  };
+
+  it('requires the Brevo API key in production', () => {
+    expect(() => validateEnvironment({
+      ...productionEnvironment,
+      BREVO_API_KEY: '',
+    })).toThrow(/BREVO_API_KEY is required in production/i);
+  });
+
+  it('requires a valid Brevo sender address in production', () => {
+    expect(() => validateEnvironment({
+      ...productionEnvironment,
+      BREVO_SENDER_EMAIL: 'not-an-email',
+    })).toThrow(/BREVO_SENDER_EMAIL must be a valid sender email/i);
+  });
+
+  it('rejects an unsupported production email provider', () => {
+    expect(() => validateEnvironment({
+      ...productionEnvironment,
+      EMAIL_PROVIDER: 'smtp',
+    })).toThrow(/EMAIL_PROVIDER must be either brevo or resend/i);
+  });
+});
+
 describe('resolveMigrationDatabaseUrl', () => {
   it('requires a dedicated migration database URL', () => {
     expect(() => resolveMigrationDatabaseUrl({})).toThrow(/MIGRATION_DATABASE_URL is required/i);
