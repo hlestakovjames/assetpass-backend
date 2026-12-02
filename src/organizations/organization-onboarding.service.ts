@@ -257,7 +257,7 @@ export class OrganizationOnboardingService {
     };
   }
 
-  async resendVerification(emailInput: string) {
+  async resendVerification(emailInput: string, clientOrigin?: string | null) {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     if (!isEmail(email)) throw new BadRequestException('Enter a valid representative email address.');
     const application = await this.applications.findOne({
@@ -279,6 +279,7 @@ export class OrganizationOnboardingService {
         application.representativeEmail,
         application.representativeFirstName,
         token,
+        clientOrigin,
       );
     } catch {
       // Keep the response generic so application existence is not disclosed.
