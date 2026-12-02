@@ -151,7 +151,7 @@ describe('OrganizationOnboardingService', () => {
       applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
     expect(email.sendOrganizationOnboardingVerificationEmail).toHaveBeenCalledWith(
-      'amina@example.org', 'Amina', expect.any(String),
+      'amina@example.org', 'Amina', expect.any(String), undefined,
     );
     expect(repos.get(User)).toBeDefined();
     expect((repos.get(User) as { findOneBy: jest.Mock }).findOneBy).not.toHaveBeenCalled();
@@ -284,7 +284,7 @@ describe('OrganizationOnboardingService', () => {
       emailVerifiedAt: expect.any(Date),
     }));
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
-    expect(result.message).toContain('remains submitted');
+    expect(result.message).toContain('entered the Platform Administration review process');
     expect(sessionRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       applicationId: 'application-1', tokenHash: expect.any(String), scopes: ['application.read', 'application.evidence.upload'],
     }));
