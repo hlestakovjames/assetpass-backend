@@ -65,6 +65,9 @@ export class User {
   @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true })
   emailVerifiedAt: Date | null;
 
+  @Column({ name: 'email_verification_required', type: 'boolean', default: false })
+  emailVerificationRequired: boolean;
+
   @Column({
     name: 'is_founding_asset_manager',
     type: 'boolean',
