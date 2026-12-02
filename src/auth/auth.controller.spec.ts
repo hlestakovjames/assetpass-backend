@@ -194,12 +194,12 @@ describe('AuthController', () => {
     it('derives Marketplace registration from the trusted request Origin', () => {
       const body = { accountType: 'individual', firstName: 'Market', lastName: 'Participant', email: 'market@example.test', password: 'a-secure-password-123', termsAccepted: true, privacyNoticeAcknowledged: true, marketplaceTermsAccepted: true, marketplaceParticipationAccepted: true };
       controller.register(body as never, makeRequest({ headers: { origin: 'https://market.example.test' } }));
-      expect(registrationService.register).toHaveBeenCalledWith(body, 'marketplace');
+      expect(registrationService.register).toHaveBeenCalledWith(body, 'marketplace', 'https://market.example.test');
     });
     it('derives App registration from the configured App origin', () => {
       const body = { accountType: 'individual' };
       controller.register(body as never, makeRequest({ headers: { origin: 'https://app.example.test' } }));
-      expect(registrationService.register).toHaveBeenCalledWith(body, 'assetpass_app');
+      expect(registrationService.register).toHaveBeenCalledWith(body, 'assetpass_app', 'https://app.example.test');
     });
   });
   describe('individual Marketplace opt-in attribution', () => {
