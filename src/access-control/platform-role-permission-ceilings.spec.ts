@@ -23,7 +23,7 @@ describe('Phase 1 delegated platform permission ceilings', () => {
     )).toBe(false);
   });
 
-  it('withholds global application configuration until application-scoped permissions exist', () => {
+  it('withholds AssetPass App configuration until App-specific permissions exist', () => {
     expect(PLATFORM_ROLE_PERMISSION_CEILINGS[PlatformRoleName.APPLICATION_ADMINISTRATOR]).toEqual([]);
     expect(isPermissionWithinPlatformRoleCeiling(
       PlatformRoleName.APPLICATION_ADMINISTRATOR,
@@ -63,6 +63,26 @@ describe('Phase 1 delegated platform permission ceilings', () => {
         role,
         'platform.analytics.export',
       )).toBe(false);
+    }
+  });
+
+  it('does not allow delegated platform roles to inherit Marketplace-scoped permissions', () => {
+    const marketplacePermissions = [
+      'marketplace.overview.view',
+      'marketplace.listings.review',
+      'marketplace.listings.moderate',
+      'marketplace.participants.manage',
+      'marketplace.trust.review',
+      'marketplace.disputes.manage',
+      'marketplace.policies.manage',
+      'marketplace.analytics.view',
+      'marketplace.settings.manage',
+    ];
+    for (const role of Object.values(PlatformRoleName)) {
+      if (role === PlatformRoleName.GLOBAL_ADMINISTRATOR) continue;
+      for (const permission of marketplacePermissions) {
+        expect(isPermissionWithinPlatformRoleCeiling(role, permission)).toBe(false);
+      }
     }
   });
 
