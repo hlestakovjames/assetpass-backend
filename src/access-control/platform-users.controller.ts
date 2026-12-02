@@ -33,9 +33,6 @@ export class PlatformUsersController {
         fullName: true,
         email: true,
         status: true,
-        approvalStatus: true,
-        approvalReviewedAt: true,
-        approvalNote: true,
         emailVerifiedAt: true,
         emailVerificationRequired: true,
         lastLoginAt: true,
@@ -54,5 +51,4 @@ export class PlatformUsersController {
     }
     return users.map((user) => ({ ...user, platformRoles: roleMap.get(user.id) ?? [] }));
   }
-
 }
