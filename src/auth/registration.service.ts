@@ -344,7 +344,7 @@ export class RegistrationService {
     });
   }
 
-  async resend(emailInput: string) {
+  async resend(emailInput: string, clientOrigin?: string | null) {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     if (!email || email.length > 320 || !isEmail(email)) throw new BadRequestException('Enter a valid email address.');
 
@@ -374,7 +374,7 @@ export class RegistrationService {
       });
     });
 
-    try { await this.email.sendVerificationEmail(user.email, user.fullName, token); }
+    try { await this.email.sendVerificationEmail(user.email, user.fullName, token, clientOrigin); }
     catch { logger.error('Verification email resend failed.'); }
     return { message: GENERIC_MESSAGE };
   }
