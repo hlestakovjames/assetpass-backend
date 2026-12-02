@@ -21,7 +21,7 @@ Do not treat every documented domain as an existing module or introduce microser
 - `identity`: user identity, profile and consent persistence.
 - `auth`: registration, login, email verification, access tokens, rotating refresh-token sessions, JWT strategy, CSRF/browser-origin protections, email delivery, password reset/change and session revocation (Phase 1 integration).
 - `platform-governance`: Global Administrator and Central Platform Administrator role hierarchy, plus platform governance/succession foundation. The forward migration preserves existing platform role row IDs, user IDs, grants, assignment/revocation timestamps, governance ownership references, succession history and audit records while mapping legacy role names. The existing Platform Owner becomes the top Global Administrator and retains all registered platform operational permissions. Do not rerun bootstrap or recreate the existing owner account.
-- `access-control`: platform and organisation role/permission persistence, retained organization role-assignment history with one-time revocation, platform permission guard, and the dedicated Marketplace permission scope/Global Administrator guard. Existing platform Marketplace moderation grants remain separate from Marketplace administration permissions.
+- `access-control`: platform and organisation role/permission persistence, retained organization role-assignment history with one-time revocation and platform permission guard.
 - `organizations`: organisation records, stable memberships, append-only lifecycle history, invitation/rejoin flows, member/role management, tenant-scoped member-history API and Marketplace participation/representation controls.
 - `assets`: asset parties, registration applications/evidence/records, ownership foundation and asset registration APIs.
 - `audit`: platform audit records.
@@ -391,16 +391,14 @@ The read-only reference endpoints are:
 - `GET /api/v1/locations/regions/:regionId/cities`
 - `GET /api/v1/locations/countries/:countryCode/cities` (cities without a selected region)
 
-Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The migration and implementation are on draft branch `feat/phase-1-relational-location-data`; no production migration has been executed.
+Registration, organization-first onboarding, direct organization registration and profile updates resolve the selected names inside their existing database transaction. They persist stable reference IDs while retaining legacy labels for compatibility. The relational location-reference schema, migration and read-only Locations API are present in the backend mainline. Kenya's 47 counties are seeded as verified administrative regions, with verified county-government physical-location entries; other user-entered international locations remain unverified until curated. The public read-only endpoints expose verified records only. The Marketplace consumes the verified Kenyan region endpoint for its location dropdown. This documentation describes the merged source state; it does not assert that a production migration or deployment has been executed.
 
 
 ## Platform user directory and approval policy
 
 The Global User Management API is a read-only directory protected by the purpose-bound platform user-directory grant. The generic `PATCH /api/v1/platform/users/:userId/approval` endpoint has been removed. New registrations activate through email verification; there is no routine Platform Administration approval gate. The legacy `platform.users.approve` permission key remains in the permission catalogue only for compatibility with already-applied migrations, is excluded from delegated role ceilings and has no active route. Platform role candidate/assignment operations require an active, email-verified, non-deactivated account. Organisation review remains a separate organisation-assurance process.
 
-
 ## Marketplace administration authorization — Phase 3 in development
-
 The backend establishes a distinct Marketplace control-plane permission boundary so the Global Administrator can administer both AssetPass App and Marketplace without broadening existing delegated platform roles.
 
 - `PermissionScope.MARKETPLACE` and the `marketplace.*` namespace are separate from `platform`, `organization` and `personal` permissions.
