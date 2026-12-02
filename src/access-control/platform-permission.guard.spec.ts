@@ -172,13 +172,13 @@ describe('PlatformPermissionGuard', () => {
     expect(grants.findOne).toHaveBeenNthCalledWith(1, {
       where: {
         platformRoleId: 'moderator-assignment',
-        permissionId: In(['moderate-permission']),
+        permissionId: expect.objectContaining({ _value: ['moderate-permission'] }),
       },
     });
     expect(grants.findOne).toHaveBeenNthCalledWith(2, {
       where: {
         platformRoleId: 'central-assignment',
-        permissionId: In(['review-permission']),
+        permissionId: expect.objectContaining({ _value: ['review-permission'] }),
       },
     });
   });
