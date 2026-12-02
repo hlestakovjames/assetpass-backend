@@ -123,6 +123,27 @@ jobs:
         run: npm run migration:run
       - name: Verify applied migrations
         run: npm run migration:show
+      - name: Verify email-verification enforcement rollout default
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $email_verification_enforcement$
+          DECLARE
+            default_value text;
+            nullable_value text;
+          BEGIN
+            SELECT column_default, is_nullable
+            INTO default_value, nullable_value
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'users'
+              AND column_name = 'email_verification_required';
+            IF default_value IS NULL OR default_value NOT IN ('false', 'false::boolean')
+              OR nullable_value <> 'NO' THEN
+              RAISE EXCEPTION 'Email verification enforcement flag must be NOT NULL DEFAULT false for existing accounts.';
+            END IF;
+          END;
+          $email_verification_enforcement$;
+          SQL
       - name: Verify existing Global Administrator identity and grant migration continuity
         run: npx ts-node -r tsconfig-paths/register test/global-administrator-role-continuity.integration.ts
       - name: Verify department-scoped asset inventory permission
@@ -682,6 +703,24 @@ jobs:
           $representation_revoke_guard$;
 
           ROLLBACK;
+          SQL
+      - name: Roll back email-verification enforcement flag migration
+        run: npm run migration:revert
+      - name: Verify email-verification enforcement flag rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $email_verification_flag_rollback$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'users'
+                AND column_name = 'email_verification_required'
+            ) THEN
+              RAISE EXCEPTION 'Email verification enforcement flag migration did not fully roll back.';
+            END IF;
+          END;
+          $email_verification_flag_rollback$;
           SQL
       - name: Roll back protected Global Administrator database boundary migration
         run: npm run migration:revert
