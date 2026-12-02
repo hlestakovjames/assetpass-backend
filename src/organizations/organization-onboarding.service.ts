@@ -85,7 +85,7 @@ export class OrganizationOnboardingService {
     private readonly locations: LocationsService,
   ) {}
 
-  async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource) {
+  async submit(input: OrganizationFirstApplicationInput, sourceApplication: ApplicationRegistrationSource, clientOrigin?: string | null) {
     const data = validateApplication(input);
     if (sourceApplication === 'marketplace' && input.marketplaceTermsAccepted !== true) {
       throw new BadRequestException('Accept the Marketplace terms of service before submitting this organisation application.');
@@ -237,6 +237,7 @@ export class OrganizationOnboardingService {
         submitted.application.representativeEmail,
         submitted.application.representativeFirstName,
         verificationToken,
+        clientOrigin,
       );
       verificationEmailSent = true;
     } catch {
