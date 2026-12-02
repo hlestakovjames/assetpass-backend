@@ -132,7 +132,7 @@ export class PlatformRoleAssignmentsController {
       where: { id: body.userId, status: UserStatus.ACTIVE, emailVerifiedAt: Not(IsNull()), deactivatedAt: IsNull() },
       select: { id: true, status: true, emailVerifiedAt: true, deactivatedAt: true },
     });
-    if (!user) throw new NotFoundException('An active user account was not found.');
+    if (!user) throw new NotFoundException('An active, email-verified user account was not found.');
     const existing = await this.roles.findOne({
       where: { userId: body.userId, role: body.role as PlatformRoleName, revokedAt: IsNull() },
     });
