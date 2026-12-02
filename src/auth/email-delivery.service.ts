@@ -75,10 +75,12 @@ export class EmailDeliveryService {
     throw new ServiceUnavailableException('The configured email provider is not supported.');
   }
 
-  async sendVerificationEmail(email: string, fullName: string, token: string): Promise<void> {
+  async sendVerificationEmail(email: string, fullName: string, token: string, clientOrigin?: string | null): Promise<void> {
     const provider = (this.config.get<string>('EMAIL_PROVIDER') ?? 'brevo').toLowerCase();
     const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
-    const verificationUrl = new URL('/verify-email', appOrigin);
+    const trustedOrigins = getTrustedOrigins(this.config);
+    const selectedOrigin = clientOrigin && trustedOrigins.includes(clientOrigin) ? clientOrigin : appOrigin;
+    const verificationUrl = new URL('/verify-email', selectedOrigin);
     verificationUrl.searchParams.set('token', token);
 
     const textContent = `Hello ${fullName},\n\nVerify your email address to activate your AssetPass account:\n${verificationUrl.toString()}\n\nThis link expires in 24 hours. If you did not create an AssetPass account, you can ignore this email.\n\nAssetPass`;
