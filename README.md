@@ -21,7 +21,7 @@ Do not treat every documented domain as an existing module or introduce microser
 - `identity`: user identity, profile and consent persistence.
 - `auth`: registration, login, email verification, access tokens, rotating refresh-token sessions, JWT strategy, CSRF/browser-origin protections, email delivery, password reset/change and session revocation (Phase 1 integration).
 - `platform-governance`: Global Administrator and Central Platform Administrator role hierarchy, plus platform governance/succession foundation. The forward migration preserves existing platform role row IDs, user IDs, grants, assignment/revocation timestamps, governance ownership references, succession history and audit records while mapping legacy role names. The existing Platform Owner becomes the top Global Administrator and retains all registered platform operational permissions. Do not rerun bootstrap or recreate the existing owner account.
-- `access-control`: platform and organisation role/permission persistence, retained organization role-assignment history with one-time revocation and platform permission guard.
+- `access-control`: platform and organisation role/permission persistence, retained organization role-assignment history with one-time revocation, platform permission guard, and the dedicated Marketplace permission scope/Global Administrator guard. Existing platform Marketplace moderation grants remain separate from Marketplace administration permissions.
 - `organizations`: organisation records, stable memberships, append-only lifecycle history, invitation/rejoin flows, member/role management, tenant-scoped member-history API and Marketplace participation/representation controls.
 - `assets`: asset parties, registration applications/evidence/records, ownership foundation and asset registration APIs.
 - `audit`: platform audit records.
@@ -397,3 +397,17 @@ Registration, organization-first onboarding, direct organization registration an
 ## Platform user directory and approval policy
 
 The Global User Management API is a read-only directory protected by the purpose-bound platform user-directory grant. The generic `PATCH /api/v1/platform/users/:userId/approval` endpoint has been removed. New registrations activate through email verification; there is no routine Platform Administration approval gate. The legacy `platform.users.approve` permission key remains in the permission catalogue only for compatibility with already-applied migrations, is excluded from delegated role ceilings and has no active route. Platform role candidate/assignment operations require an active, email-verified, non-deactivated account. Organisation review remains a separate organisation-assurance process.
+
+
+## Marketplace administration authorization — Phase 3 in development
+
+The backend establishes a distinct Marketplace control-plane permission boundary so the Global Administrator can administer both AssetPass App and Marketplace without broadening existing delegated platform roles.
+
+- `PermissionScope.MARKETPLACE` and the `marketplace.*` namespace are separate from `platform`, `organization` and `personal` permissions.
+- Migrations `1796900000000-ExpandPermissionScopeForMarketplace` and `1797000000000-RegisterMarketplaceAdministrationPermissions` add the constrained Marketplace scope and initial Marketplace administration permission catalogue.
+- `MarketplacePermissionGuard` and `RequireMarketplacePermission` require an active Global Administrator appointment and a registered Marketplace-scoped permission.
+- The existing `platform.marketplace.moderate` permission and all existing platform role ceilings remain unchanged. A delegated platform grant cannot satisfy a Marketplace-scope check.
+- The future Marketplace Administrator is a separate Marketplace-only appointment planned for Part 4. It is not a Platform Role and will not gain AssetPass App or platform-governance access.
+- Marketplace permissions do not grant unrestricted private-record access, organization governance, seller authority, legal ownership or asset custody.
+
+This Part 3 foundation adds the scope, catalogue and Global Administrator authorization guard. It does not claim Marketplace operational administration endpoints or a user-facing administration console are complete; those are later roadmap parts. The original implementation head `bc8dfbbf7ade142a6f47422fe4a453f8048d2fdc` passed backend build, 462 unit tests, 97 end-to-end tests and PostgreSQL migration apply/rollback/reapply validation (run [46803426264](https://github.com/hlestakovjames/assetpass-backend/actions/runs/46803426264)). The main-based reconciliation branch requires its own CI run before acceptance. No production migration, environment, credential or DNS change is included.
