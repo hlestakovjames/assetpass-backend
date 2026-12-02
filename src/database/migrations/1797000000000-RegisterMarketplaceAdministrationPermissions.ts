@@ -17,7 +17,7 @@ export class RegisterMarketplaceAdministrationPermissions1797000000000
   name = 'RegisterMarketplaceAdministrationPermissions1797000000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(\`
+    await queryRunner.query(`
       INSERT INTO "permissions" ("key", "name", "description", "scope") VALUES
         ('marketplace.overview.view', 'View Marketplace administration overview', 'View Marketplace operational summaries and administrative status without unrestricted access to private participant records.', 'marketplace'),
         ('marketplace.listings.review', 'Review Marketplace listings', 'Review listing submissions and record policy-based publication decisions within Marketplace authority.', 'marketplace'),
@@ -29,14 +29,14 @@ export class RegisterMarketplaceAdministrationPermissions1797000000000
         ('marketplace.analytics.view', 'View Marketplace analytics', 'View permission-aware Marketplace aggregate and operational analytics; sensitive participant-level drill-down requires separate purpose-bound authorization.', 'marketplace'),
         ('marketplace.settings.manage', 'Manage Marketplace settings', 'Manage Marketplace-specific configuration without granting access to AssetPass App or global platform settings.', 'marketplace')
       ON CONFLICT ("key") DO NOTHING
-    \`);
+    `);
 
-    const conflicts = await queryRunner.query(\`
+    const conflicts = await queryRunner.query(`
       SELECT "key", "scope"
       FROM "permissions"
       WHERE "key" = ANY($1::text[])
         AND "scope" <> 'marketplace'
-    \`, [MARKETPLACE_PERMISSION_KEYS]);
+    `, [MARKETPLACE_PERMISSION_KEYS]);
     if (conflicts.length) {
       throw new Error(
         'Marketplace permission keys already exist outside the Marketplace scope: ' +
@@ -46,23 +46,23 @@ export class RegisterMarketplaceAdministrationPermissions1797000000000
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    const assigned = await queryRunner.query(\`
+    const assigned = await queryRunner.query(`
       SELECT permission."key"
       FROM "platform_role_permissions" grant_row
       INNER JOIN "permissions" permission ON permission.id = grant_row.permission_id
       WHERE permission."scope" = 'marketplace'
       LIMIT 1
-    \`);
+    `);
     if (assigned.length) {
       throw new Error(
         'Cannot remove Marketplace permissions while platform role grants still reference them.',
       );
     }
 
-    await queryRunner.query(\`
+    await queryRunner.query(`
       DELETE FROM "permissions"
       WHERE "scope" = 'marketplace'
         AND "key" = ANY($1::text[])
-    \`, [MARKETPLACE_PERMISSION_KEYS]);
+    `, [MARKETPLACE_PERMISSION_KEYS]);
   }
 }
