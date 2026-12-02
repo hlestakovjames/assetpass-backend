@@ -85,7 +85,7 @@ export class EmailDeliveryService {
     const verificationUrl = new URL('/verify-email', selectedOrigin);
     verificationUrl.searchParams.set('token', token);
 
-    const textContent = `Hello ${fullName},\n\nVerify your email address to activate your AssetPass account:\n${verificationUrl.toString()}\n\nThis link expires in 24 hours. If you did not create an AssetPass account, you can ignore this email.\n\nAssetPass`;
+    const textContent = `Hello ${fullName},\n\nVerify your email address to activate your AssetPass account. Activation is automatic after you verify; no routine administrator approval is required:\n${verificationUrl.toString()}\n\nThis single-use link expires in 24 hours. If you did not create an AssetPass account, you can ignore this email.\n\nAssetPass`;
     const htmlContent = `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#123047"><h2>Verify your email address</h2><p>Hello ${escapeHtml(fullName)},</p><p>Confirm your email address to activate your AssetPass account.</p><p><a href="${verificationUrl.toString()}" style="display:inline-block;padding:12px 20px;background:#123047;color:#fff;text-decoration:none;border-radius:6px">Verify email address</a></p><p>This link expires in 24 hours. If you did not create an AssetPass account, you can ignore this email.</p><p>AssetPass</p></div>`;
 
     if (provider === 'brevo') {
