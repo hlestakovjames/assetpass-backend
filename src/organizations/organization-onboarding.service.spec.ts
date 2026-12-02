@@ -282,6 +282,7 @@ describe('OrganizationOnboardingService', () => {
       status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
       organizationId: 'organization-1',
       emailVerifiedAt: expect.any(Date),
+      emailVerificationRequired: true,
     }));
     expect(result.status).toBe(OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW);
     expect(result.message).toContain('entered the Platform Administration review process');
@@ -298,6 +299,7 @@ describe('OrganizationOnboardingService', () => {
       status: UserStatus.INACTIVE,
       approvalStatus: UserApprovalStatus.PENDING_REVIEW,
       emailVerifiedAt: null,
+      emailVerificationRequired: false,
       deactivatedAt: null,
     };
     manager.query.mockResolvedValue([{ id: application.id }]);
