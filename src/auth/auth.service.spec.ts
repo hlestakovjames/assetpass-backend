@@ -42,7 +42,7 @@ describe('AuthService', () => {
       where: { email: 'owner@example.com' },
       select: {
         id: true, fullName: true, email: true, passwordHash: true,
-        status: true, approvalStatus: true, emailVerifiedAt: true, deactivatedAt: true,
+        status: true, approvalStatus: true, emailVerifiedAt: true, emailVerificationRequired: true, deactivatedAt: true,
       },
     });
     expect(argon2.verify).toHaveBeenCalledWith('argon2id-hash', 'correct-password');
