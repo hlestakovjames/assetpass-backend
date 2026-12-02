@@ -16,6 +16,7 @@ import type { ApplicationRegistrationSource } from './utils/application-registra
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 const GENERIC_MESSAGE = 'If a new account was created, a verification link will be sent to the email address provided. Check your inbox and spam folder, or request another verification email.';
+const GENERIC_RESEND_MESSAGE = 'If the account can receive another verification link, an email will be sent shortly.';
 const logger = new Logger('RegistrationService');
 
 type CommonRegistration = {
@@ -283,7 +284,9 @@ export class RegistrationService {
           entityType: 'user',
           entityId: created.id,
           outcome: 'success',
-          reason: 'Self-service registration requires email verification before account activation.',
+          reason: emailVerifiedAt
+            ? 'Self-service registration reused a previously verified organisation representative email.'
+            : 'Self-service registration requires email verification before account activation.',
           metadata: {
             registrationMethod: 'self_service',
             accountType,
@@ -362,6 +365,15 @@ export class RegistrationService {
       user.status = UserStatus.ACTIVE;
       user.approvalStatus = UserApprovalStatus.APPROVED;
       await userRepo.save(user);
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: user.id,
+        action: 'auth.user.email_verified',
+        entityType: 'user',
+        entityId: user.id,
+        outcome: 'success',
+        reason: 'Single-use email verification token consumed.',
+        metadata: { verificationMethod: 'email_link' },
+      });
       await verificationRepo.createQueryBuilder().update().set({ usedAt: new Date() })
         .where('user_id = :userId AND used_at IS NULL', { userId: user.id }).execute();
 
@@ -381,13 +393,13 @@ export class RegistrationService {
         deactivatedAt: IsNull(),
       },
     });
-    if (!user || user.approvalStatus === UserApprovalStatus.REJECTED) return { message: GENERIC_MESSAGE };
+    if (!user || user.approvalStatus === UserApprovalStatus.REJECTED) return { message: GENERIC_RESEND_MESSAGE };
 
     const recentlyIssued = await this.verifications.findOne({
       where: { userId: user.id, usedAt: IsNull(), createdAt: MoreThan(new Date(Date.now() - 60_000)) },
       order: { createdAt: 'DESC' },
     });
-    if (recentlyIssued) return { message: GENERIC_MESSAGE };
+    if (recentlyIssued) return { message: GENERIC_RESEND_MESSAGE };
 
     const token = randomBytes(32).toString('base64url');
     await this.dataSource.transaction(async (manager) => {
@@ -399,9 +411,13 @@ export class RegistrationService {
       });
     });
 
-    try { await this.email.sendVerificationEmail(user.email, user.fullName, token, clientOrigin); }
-    catch { logger.error('Verification email resend failed.'); }
-    return { message: GENERIC_MESSAGE };
+    try {
+      await this.email.sendVerificationEmail(user.email, user.fullName, token, clientOrigin);
+    } catch {
+      await this.verifications.update({ userId: user.id, tokenHash: hashToken(token) }, { usedAt: new Date() });
+      logger.error('Verification email resend failed.');
+    }
+    return { message: GENERIC_RESEND_MESSAGE };
   }
 }
 
