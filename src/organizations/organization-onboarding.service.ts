@@ -354,6 +354,35 @@ export class OrganizationOnboardingService {
       application.verificationTokenHash = hashToken(randomBytes(32).toString('base64url'));
       await applicationRepo.save(application);
 
+      // If the representative already has a central identity, this same
+      // mailbox-verification event activates it. Otherwise the verified
+      // application proof is reused when the representative later creates
+      // their central account; no second verification is required.
+      const representativeUser = await manager.getRepository(User).findOne({
+        where: { email: application.representativeEmail },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (
+        representativeUser &&
+        !representativeUser.deactivatedAt &&
+        representativeUser.status !== UserStatus.SUSPENDED &&
+        representativeUser.approvalStatus !== UserApprovalStatus.REJECTED
+      ) {
+        representativeUser.emailVerifiedAt = representativeUser.emailVerifiedAt ?? application.emailVerifiedAt;
+        representativeUser.status = UserStatus.ACTIVE;
+        representativeUser.approvalStatus = UserApprovalStatus.APPROVED;
+        await manager.getRepository(User).save(representativeUser);
+        await manager.getRepository(PlatformAuditLog).save({
+          actorUserId: null,
+          action: 'auth.user.email_verified',
+          entityType: 'user',
+          entityId: representativeUser.id,
+          outcome: 'success',
+          reason: 'Representative mailbox verified during organisation onboarding.',
+          metadata: { verificationSource: 'organization_onboarding', applicationId: application.id },
+        });
+      }
+
       const sessionExpiresAt = new Date(Date.now() + ONBOARDING_SESSION_TTL_MS);
       const sessionRepo = manager.getRepository(OrganizationOnboardingSession);
       await sessionRepo.update(
