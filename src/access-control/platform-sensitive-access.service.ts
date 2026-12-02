@@ -244,6 +244,15 @@ export class PlatformSensitiveAccessService {
   }
 
   async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence' | 'platform_user_directory' | 'platform_organization_directory', resourceId: string, organizationId: string | null) {
+    // Global Administrator standing authority covers ordinary platform directories.
+    // Private organization evidence remains independently grant-gated.
+    if (resourceType !== 'organization_evidence') {
+      const globalAdministrator = await this.dataSource.query(
+        'SELECT 1 FROM platform_roles WHERE user_id = $1 AND role = $2 AND revoked_at IS NULL LIMIT 1',
+        [actorUserId, PlatformRoleName.GLOBAL_ADMINISTRATOR],
+      );
+      if (globalAdministrator.length > 0) return null;
+    }
     const now = new Date();
     const grant = await this.dataSource.getRepository(PlatformSensitiveAccessGrant).findOne({
       where: {
