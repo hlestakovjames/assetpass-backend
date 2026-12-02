@@ -15,8 +15,8 @@ import { LocationsService } from '../locations/locations.service';
 import type { ApplicationRegistrationSource } from './utils/application-registration-source';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
-const GENERIC_MESSAGE = 'If a new account was created, a verification link will be sent to the email address provided. Check your inbox and spam folder, or request another verification email.';
-const GENERIC_RESEND_MESSAGE = 'If the account can receive another verification link, an email will be sent shortly.';
+const GENERIC_MESSAGE = 'If a new account was created, check the email address provided for a verification link. If no link arrives, check spam or request another verification email.';
+const GENERIC_RESEND_MESSAGE = 'If an eligible account can receive another verification link, one may be sent shortly.';
 const logger = new Logger('RegistrationService');
 
 type CommonRegistration = {
