@@ -3,6 +3,9 @@ import { resolveMigrationDatabaseUrl, validateEnvironment } from './env.validati
 describe('validateEnvironment trusted origins', () => {
   const baseEnvironment = {
     NODE_ENV: 'development',
+    EMAIL_PROVIDER: 'brevo',
+    BREVO_API_KEY: 'test-brevo-api-key',
+    BREVO_SENDER_EMAIL: 'assetpass.no-reply@nexushubgroup.co.ke',
     DATABASE_URL: 'postgresql://assetpass:local@localhost:5432/assetpass',
     JWT_ACCESS_SECRET: 'a'.repeat(64),
     APP_ORIGIN: 'http://localhost:3000',
