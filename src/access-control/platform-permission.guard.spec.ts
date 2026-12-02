@@ -152,7 +152,7 @@ describe('PlatformPermissionGuard', () => {
   it('does not cross-match a grant from one role against another role ceiling in an any-of check', async () => {
     reflector.getAllAndOverride.mockImplementation((key: string) =>
       key === 'platform_any_permissions'
-        ? ['platform.marketplace.moderate', 'platform.users.approve']
+        ? ['platform.marketplace.moderate', 'platform.organizations.review']
         : undefined,
     );
     platformRoles.find.mockResolvedValue([
@@ -161,11 +161,11 @@ describe('PlatformPermissionGuard', () => {
     ]);
     permissions.find.mockResolvedValue([
       { id: 'moderate-permission', key: 'platform.marketplace.moderate', scope: PermissionScope.PLATFORM },
-      { id: 'approve-permission', key: 'platform.users.approve', scope: PermissionScope.PLATFORM },
+      { id: 'review-permission', key: 'platform.organizations.review', scope: PermissionScope.PLATFORM },
     ]);
     grants.findOne
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'central-approve-grant' });
+      .mockResolvedValueOnce({ id: 'central-review-grant' });
 
     await expect(guard.canActivate(context())).resolves.toBe(true);
     expect(grants.findOne).toHaveBeenNthCalledWith(1, {
@@ -177,7 +177,7 @@ describe('PlatformPermissionGuard', () => {
     expect(grants.findOne).toHaveBeenNthCalledWith(2, {
       where: {
         platformRoleId: 'central-assignment',
-        permissionId: expect.objectContaining({ _value: ['approve-permission'] }),
+        permissionId: expect.objectContaining({ _value: ['review-permission'] }),
       },
     });
   });
