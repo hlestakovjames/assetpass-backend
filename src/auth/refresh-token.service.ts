@@ -119,7 +119,7 @@ export class RefreshTokenService {
       if (
         !user ||
         user.status !== UserStatus.ACTIVE ||
-        user.emailVerifiedAt === null ||
+        !user.emailVerifiedAt ||
         user.approvalStatus === UserApprovalStatus.REJECTED ||
         user.deactivatedAt !== null
       ) {
@@ -233,7 +233,7 @@ export class RefreshTokenService {
 
         if (
           user.status !== UserStatus.ACTIVE ||
-          user.emailVerifiedAt === null ||
+          !user.emailVerifiedAt ||
           user.approvalStatus === UserApprovalStatus.REJECTED ||
           user.deactivatedAt !== null
         ) {
