@@ -66,6 +66,26 @@ describe('Phase 1 delegated platform permission ceilings', () => {
     }
   });
 
+  it('does not allow delegated platform roles to inherit Marketplace-scoped permissions', () => {
+    const marketplacePermissions = [
+      'marketplace.overview.view',
+      'marketplace.listings.review',
+      'marketplace.listings.moderate',
+      'marketplace.participants.manage',
+      'marketplace.trust.review',
+      'marketplace.disputes.manage',
+      'marketplace.policies.manage',
+      'marketplace.analytics.view',
+      'marketplace.settings.manage',
+    ];
+    for (const role of Object.values(PlatformRoleName)) {
+      if (role === PlatformRoleName.GLOBAL_ADMINISTRATOR) continue;
+      for (const permission of marketplacePermissions) {
+        expect(isPermissionWithinPlatformRoleCeiling(role, permission)).toBe(false);
+      }
+    }
+  });
+
   it('keeps Global Administrator succession and full authority outside delegated grants', () => {
     expect(PLATFORM_ROLE_PERMISSION_CEILINGS[PlatformRoleName.GLOBAL_ADMINISTRATOR]).toEqual([]);
     expect(isPermissionWithinPlatformRoleCeiling(
