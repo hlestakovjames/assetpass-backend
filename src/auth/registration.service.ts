@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger } from '@nes
 import { InjectRepository } from '@nestjs/typeorm';
 import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'node:crypto';
-import { DataSource, IsNull, MoreThan, Repository } from 'typeorm';
+import { DataSource, In, IsNull, MoreThan, Repository } from 'typeorm';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 import { UserProfile } from '../identity/entities/user-profile.entity';
 import { UserConsent } from '../identity/entities/user-consent.entity';
@@ -15,7 +15,7 @@ import { LocationsService } from '../locations/locations.service';
 import type { ApplicationRegistrationSource } from './utils/application-registration-source';
 
 const VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
-const GENERIC_MESSAGE = 'Registration received. If this is a new account, it will be available for sign-in after internal review.';
+const GENERIC_MESSAGE = 'If a new account was created, a verification link will be sent to the email address provided. Check your inbox and spam folder, or request another verification email.';
 const logger = new Logger('RegistrationService');
 
 type CommonRegistration = {
@@ -117,6 +117,8 @@ export class RegistrationService {
     const organization = organizationInput ? validateOrganization(organizationInput) : null;
     const passwordHash = await argon2.hash(password);
     const now = new Date();
+    const verificationToken = randomBytes(32).toString('base64url');
+    let createdAccount: { id: string; email: string; fullName: string } | null = null;
 
     try {
       await this.dataSource.transaction(async (manager) => {
@@ -126,7 +128,7 @@ export class RegistrationService {
           email,
           passwordHash,
           status: UserStatus.INACTIVE,
-          approvalStatus: UserApprovalStatus.PENDING_REVIEW,
+          approvalStatus: UserApprovalStatus.APPROVED,
           approvalReviewedByUserId: null,
           approvalReviewedAt: null,
           approvalNote: null,
@@ -135,6 +137,13 @@ export class RegistrationService {
           lastLoginAt: null,
           deactivatedAt: null,
         }));
+        createdAccount = { id: created.id, email: created.email, fullName: created.fullName };
+        await manager.getRepository(EmailVerification).save({
+          userId: created.id,
+          tokenHash: hashToken(verificationToken),
+          expiresAt: new Date(now.getTime() + VERIFICATION_TTL_MS),
+          usedAt: null,
+        });
 
         const applicationKey = sourceApplication === 'marketplace' ? 'marketplace' : 'assetpass_app';
         const grantSource = sourceApplication === 'marketplace'
@@ -259,15 +268,15 @@ export class RegistrationService {
           entityType: 'user',
           entityId: created.id,
           outcome: 'success',
-          reason: 'Registration submitted for internal Platform Administration review.',
+          reason: 'Self-service registration requires email verification before account activation.',
           metadata: {
             registrationMethod: 'self_service',
             accountType,
             accountStatus: created.status,
             approvalStatus: created.approvalStatus,
             emailVerifiedInternally: false,
-            emailVerificationEmailSent: false,
-            emailVerificationRequiredForLogin: false,
+            emailVerificationTokenIssued: true,
+            emailVerificationRequiredForLogin: true,
             termsAccepted: true,
             privacyNoticeAccepted: true,
             consentVersion: coreConsentVersion,
@@ -277,6 +286,17 @@ export class RegistrationService {
         });
       });
 
+      if (createdAccount) {
+        try {
+          await this.email.sendVerificationEmail(createdAccount.email, createdAccount.fullName, verificationToken);
+        } catch {
+          await this.verifications.update(
+            { userId: createdAccount.id, tokenHash: hashToken(verificationToken) },
+            { usedAt: new Date() },
+          );
+          logger.warn('Initial verification email delivery failed; the account remains inactive and can request a new verification email.');
+        }
+      }
       return { message: GENERIC_MESSAGE };
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -305,22 +325,21 @@ export class RegistrationService {
 
       const userRepo = manager.getRepository(User);
       const user = await userRepo.findOne({ where: { id: verification.userId } });
-      if (!user || user.deactivatedAt) throw new BadRequestException('This verification link is invalid or has expired.');
+      if (!user || user.deactivatedAt || user.status === UserStatus.SUSPENDED || user.approvalStatus === UserApprovalStatus.REJECTED) {
+        throw new BadRequestException('This verification link is invalid or has expired.');
+      }
 
-      verification.usedAt = new Date();
+      const verifiedAt = user.emailVerifiedAt ?? new Date();
+      verification.usedAt = verifiedAt;
       await verificationRepo.save(verification);
-      user.emailVerifiedAt = user.emailVerifiedAt ?? new Date();
+      user.emailVerifiedAt = verifiedAt;
+      user.status = UserStatus.ACTIVE;
+      user.approvalStatus = UserApprovalStatus.APPROVED;
       await userRepo.save(user);
       await verificationRepo.createQueryBuilder().update().set({ usedAt: new Date() })
         .where('user_id = :userId AND used_at IS NULL', { userId: user.id }).execute();
 
-      if (user.approvalStatus === UserApprovalStatus.APPROVED) {
-        return { message: 'Your email address has been verified. Your account is approved and you can sign in.' };
-      }
-      if (user.approvalStatus === UserApprovalStatus.REJECTED) {
-        return { message: 'Your email address has been verified, but this account was not approved for access.' };
-      }
-      return { message: 'Your email address has been verified. Your account is awaiting AssetPass administrator approval before sign-in.' };
+      return { message: 'Your email address has been verified and your AssetPass account is now active. You can sign in.' };
     });
   }
 
@@ -330,15 +349,16 @@ export class RegistrationService {
 
     const user = await this.users.findOne({
       where: {
-        email, status: UserStatus.INACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
-        emailVerifiedAt: IsNull(), deactivatedAt: IsNull(),
+        email,
+        status: In([UserStatus.INACTIVE, UserStatus.ACTIVE]),
+        emailVerifiedAt: IsNull(),
+        deactivatedAt: IsNull(),
       },
     });
-    if (!user) return { message: GENERIC_MESSAGE };
+    if (!user || user.approvalStatus === UserApprovalStatus.REJECTED) return { message: GENERIC_MESSAGE };
 
     const recentlyIssued = await this.verifications.findOne({
-      where: { userId: user.id, createdAt: MoreThan(new Date(Date.now() - 60_000)) },
+      where: { userId: user.id, usedAt: IsNull(), createdAt: MoreThan(new Date(Date.now() - 60_000)) },
       order: { createdAt: 'DESC' },
     });
     if (recentlyIssued) return { message: GENERIC_MESSAGE };
