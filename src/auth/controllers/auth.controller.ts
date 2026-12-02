@@ -125,8 +125,8 @@ export class AuthController {
   @Post('resend-verification')
   @HttpCode(HttpStatus.ACCEPTED)
   @UseGuards(BrowserOriginGuard)
-  resendVerification(@Body() body: { email: string }) {
-    return this.registrationService.resend(body?.email);
+  resendVerification(@Body() body: { email: string }, @Req() request: Request) {
+    return this.registrationService.resend(body?.email, request.headers.origin ?? null);
   }
 
   @Post('password-reset/request')
