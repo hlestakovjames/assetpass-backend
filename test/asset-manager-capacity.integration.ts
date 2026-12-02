@@ -60,8 +60,11 @@ async function addMembership(
 async function createFixtures() {
   for (let i = 0; i < ids.users.length; i++) {
     await dataSource.query(
-      `INSERT INTO users (id, full_name, email, password_hash, status, approval_status, is_founding_asset_manager)
-       VALUES ($1, $2, $3, 'integration-test-hash', 'active', 'approved', false)`,
+      `INSERT INTO users (
+         id, full_name, email, password_hash, status, approval_status,
+         email_verified_at, email_verification_required, is_founding_asset_manager
+       )
+       VALUES ($1, $2, $3, 'integration-test-hash', 'active', 'approved', NOW(), true, false)`,
       [ids.users[i], `Capacity Test User ${i + 1}`, `capacity-${ids.users[i]}@assetpass.test`],
     );
   }
