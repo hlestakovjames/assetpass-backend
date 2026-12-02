@@ -95,7 +95,7 @@ describe('RegistrationService email-verification registration', () => {
         accountType: 'individual',
         accountStatus: UserStatus.INACTIVE,
         approvalStatus: UserApprovalStatus.APPROVED,
-        emailVerifiedInternally: false,
+        emailVerifiedAt: false,
         emailVerificationTokenIssued: true,
         emailVerificationRequiredForLogin: true,
       }),
