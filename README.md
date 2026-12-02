@@ -67,7 +67,7 @@ Copy the example environment file and set local values:
 cp .env.example .env
 ```
 
-At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Production Brevo setup, the approved sender (`assetpass.no-reply@nexushubgroup.co.ke`), DNS authentication and end-to-end verification checks are documented in the [email delivery and verification runbook](https://github.com/hlestakovjames/assetpass-docs/blob/main/registration/email-delivery-and-verification.md). Never commit real credentials or production secrets.
+At minimum, configure a local `DATABASE_URL`, a unique `JWT_ACCESS_SECRET`, `APP_ORIGIN`, the exact `TRUSTED_ORIGINS` for the App and Marketplace BFF origins, `TRUST_PROXY_HOPS` set only to the verified reverse-proxy hop count (default `0`), and an email provider configuration appropriate to your environment. Production Brevo setup, the approved sender (`assetpass.no-reply@nexushubgroup.co.ke`), DNS authentication and end-to-end verification checks are documented in the [email delivery and verification runbook](https://github.com/hlestakovjames/assetpass-docs/blob/docs/phase-1-registration-email-verification/registration/email-delivery-and-verification.md). Never commit real credentials or production secrets.
 
 For a fresh local PostgreSQL database, create the three local roles before applying migrations (use a disposable database and replace the local passwords to match `.env`):
 
