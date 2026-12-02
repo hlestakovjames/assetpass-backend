@@ -72,7 +72,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (
       !user ||
       user.status !== UserStatus.ACTIVE ||
-      user.emailVerifiedAt === null ||
+      !user.emailVerifiedAt ||
       user.approvalStatus === UserApprovalStatus.REJECTED ||
       user.deactivatedAt !== null
     ) {
