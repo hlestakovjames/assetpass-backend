@@ -10,6 +10,28 @@ describe('PlatformSensitiveAccessService', () => {
   const actorId = '11111111-1111-4111-8111-111111111111';
   const organizationId = '22222222-2222-4222-8222-222222222222';
 
+  it('allows the Global Administrator to access platform directories without a temporary grant', async () => {
+    const auditSave = jest.fn().mockResolvedValue({});
+    const query = jest.fn().mockResolvedValue([{ id: 'global-role' }]);
+    const grantRepository = { findOne: jest.fn() };
+    const dataSource = {
+      query,
+      getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
+        ? grantRepository : { save: auditSave }),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.assertActiveGrant(
+      actorId, 'platform_user_directory', '00000000-0000-4000-8000-000000000001', null,
+    )).resolves.toBeNull();
+    await expect(service.assertActiveGrant(
+      actorId, 'platform_organization_directory', '00000000-0000-4000-8000-000000000002', null,
+    )).resolves.toBeNull();
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(grantRepository.findOne).not.toHaveBeenCalled();
+    expect(auditSave).not.toHaveBeenCalled();
+  });
+
   it('allows a platform reviewer to request time-limited evidence access while an organization is pending review', async () => {
     const savedAudit = jest.fn().mockResolvedValue({});
     const savedGrant = {
