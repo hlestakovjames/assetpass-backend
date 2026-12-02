@@ -88,6 +88,13 @@ describe('AuthService', () => {
       .resolves.toMatchObject({ id: activeUser.id, status: UserStatus.ACTIVE });
   });
 
+  it('rejects accounts explicitly marked as rejected', async () => {
+    usersRepository.findOne.mockResolvedValue({ ...activeUser, approvalStatus: UserApprovalStatus.REJECTED } as User);
+    jest.mocked(argon2.verify).mockResolvedValue(true);
+    await expect(service.validateCredentials('owner@example.com', 'correct-password'))
+      .rejects.toThrow('Invalid email or password.');
+  });
+
   it('rejects suspended accounts', async () => {
     usersRepository.findOne.mockResolvedValue({ ...activeUser, status: UserStatus.SUSPENDED } as User);
     jest.mocked(argon2.verify).mockResolvedValue(true);
