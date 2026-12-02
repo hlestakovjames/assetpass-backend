@@ -70,6 +70,7 @@ async function createUser(id: string, email: string) {
     status: UserStatus.ACTIVE,
     approvalStatus: UserApprovalStatus.APPROVED,
     emailVerifiedAt: new Date(),
+    emailVerificationRequired: true,
     isFoundingAssetManager: false,
     deactivatedAt: null,
   });
