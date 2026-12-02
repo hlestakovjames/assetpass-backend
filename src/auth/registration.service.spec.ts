@@ -72,6 +72,7 @@ describe('RegistrationService email-verification registration', () => {
       status: UserStatus.INACTIVE,
       approvalStatus: UserApprovalStatus.APPROVED,
       emailVerifiedAt: null,
+      emailVerificationRequired: true,
       approvalReviewedByUserId: null,
       approvalReviewedAt: null,
       approvalNote: null,
@@ -128,6 +129,7 @@ describe('RegistrationService email-verification registration', () => {
       status: UserStatus.ACTIVE,
       approvalStatus: UserApprovalStatus.APPROVED,
       emailVerifiedAt: new Date('2026-12-01T10:00:00.000Z'),
+      emailVerificationRequired: true,
     }));
     expect(verificationRepo.save).not.toHaveBeenCalled();
     expect(email.sendVerificationEmail).not.toHaveBeenCalled();
