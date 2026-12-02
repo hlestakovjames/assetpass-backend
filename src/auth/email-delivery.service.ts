@@ -40,10 +40,12 @@ export class EmailDeliveryService {
     throw new ServiceUnavailableException('The configured email provider is not supported.');
   }
 
-  async sendOrganizationOnboardingVerificationEmail(email: string, firstName: string, token: string): Promise<void> {
+  async sendOrganizationOnboardingVerificationEmail(email: string, firstName: string, token: string, clientOrigin?: string | null): Promise<void> {
     const provider = (this.config.get<string>('EMAIL_PROVIDER') ?? 'brevo').toLowerCase();
     const appOrigin = this.config.getOrThrow<string>('APP_ORIGIN');
-    const verificationUrl = new URL('/organization-onboarding/verify', appOrigin);
+    const trustedOrigins = getTrustedOrigins(this.config);
+    const selectedOrigin = clientOrigin && trustedOrigins.includes(clientOrigin) ? clientOrigin : appOrigin;
+    const verificationUrl = new URL('/organization-onboarding/verify', selectedOrigin);
     verificationUrl.searchParams.set('token', token);
     const textContent = `Hello ${firstName},\n\nVerify this email address to submit your organisation application for AssetPass platform review:\n${verificationUrl.toString()}\n\nThis link expires in 24 hours. If you did not submit an organisation application, you can ignore this email.\n\nAssetPass`;
     const htmlContent = `<div style="font-family:Arial,sans-serif;line-height:1.6;color:#123047"><h2>Verify your organisation application</h2><p>Hello ${escapeHtml(firstName)},</p><p>Confirm this representative email address to submit the organisation application for AssetPass platform review.</p><p><a href="${verificationUrl.toString()}" style="display:inline-block;padding:12px 20px;background:#123047;color:#fff;text-decoration:none;border-radius:6px">Verify representative email</a></p><p>This link expires in 24 hours. If you did not submit an organisation application, you can ignore this email.</p><p>AssetPass</p></div>`;
