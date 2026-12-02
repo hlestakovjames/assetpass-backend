@@ -87,7 +87,7 @@ describe('RegistrationService email-verification registration', () => {
       expect.objectContaining({ userId: 'record-1', consentType: 'terms_of_service', version: '2026-11-09', acceptedAt: expect.any(Date) }),
       expect.objectContaining({ userId: 'record-1', consentType: 'privacy_notice', version: '2026-11-09', acceptedAt: expect.any(Date) }),
     ]);
-    expect(email.sendVerificationEmail).toHaveBeenCalledWith('new.user@example.com', 'New AssetPass User', expect.any(String));
+    expect(email.sendVerificationEmail).toHaveBeenCalledWith('new.user@example.com', 'New AssetPass User', expect.any(String), undefined);
     expect(auditRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       action: 'auth.user.registered',
       outcome: 'success',
