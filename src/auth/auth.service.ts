@@ -36,6 +36,7 @@ export class AuthService {
         status: true,
         approvalStatus: true,
         emailVerifiedAt: true,
+        emailVerificationRequired: true,
         deactivatedAt: true,
       },
     });
@@ -48,7 +49,7 @@ export class AuthService {
       !user ||
       !passwordMatches ||
       user.status !== UserStatus.ACTIVE ||
-      !user.emailVerifiedAt ||
+      (user.emailVerificationRequired && !user.emailVerifiedAt) ||
       user.approvalStatus === UserApprovalStatus.REJECTED ||
       user.deactivatedAt !== null
     ) {
