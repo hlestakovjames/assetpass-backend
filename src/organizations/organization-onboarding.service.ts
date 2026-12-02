@@ -848,9 +848,14 @@ export class OrganizationOnboardingService {
       const user = await manager.getRepository(User).findOneBy({
         id: userId,
         status: UserStatus.ACTIVE,
-        approvalStatus: UserApprovalStatus.APPROVED,
       });
-      if (!application || !user || user.email.toLowerCase() !== application.representativeEmail) {
+      if (
+        !application ||
+        !user ||
+        !user.emailVerifiedAt ||
+        user.approvalStatus === UserApprovalStatus.REJECTED ||
+        user.email.toLowerCase() !== application.representativeEmail
+      ) {
         throw new ConflictException('Sign in with an active AssetPass account using the representative email address that received the claim invitation.');
       }
       const organization = await manager.getRepository(Organization).findOneBy({
