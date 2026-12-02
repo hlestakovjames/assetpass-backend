@@ -77,6 +77,7 @@ export class RegistrationService {
   async register(
     input: CommonRegistration | OrganizationRegistration,
     sourceApplication: ApplicationRegistrationSource,
+    clientOrigin?: string | null,
   ) {
     if (!input || typeof input !== 'object') throw new BadRequestException('Registration details are required.');
 
@@ -288,7 +289,7 @@ export class RegistrationService {
 
       if (createdAccount) {
         try {
-          await this.email.sendVerificationEmail(createdAccount.email, createdAccount.fullName, verificationToken);
+          await this.email.sendVerificationEmail(createdAccount.email, createdAccount.fullName, verificationToken, clientOrigin);
         } catch {
           await this.verifications.update(
             { userId: createdAccount.id, tokenHash: hashToken(verificationToken) },
