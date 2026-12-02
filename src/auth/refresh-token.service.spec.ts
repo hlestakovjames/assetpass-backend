@@ -34,6 +34,7 @@ describe('RefreshTokenService', () => {
     status: UserStatus.ACTIVE,
     approvalStatus: UserApprovalStatus.APPROVED,
     emailVerifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+    emailVerificationRequired: true,
     deactivatedAt: null,
   };
 
@@ -169,6 +170,11 @@ describe('RefreshTokenService', () => {
       usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null });
       await expect(service.createSession(activeUser.id)).rejects.toThrow(UnauthorizedException);
       expect(sessionsRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('preserves existing unverified accounts while enforcement is not enabled for them', async () => {
+      usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null, emailVerificationRequired: false });
+      await expect(service.createSession(activeUser.id)).resolves.toMatchObject({ refreshToken: expect.any(String) });
     });
 
     it('rejects session creation for a deactivated user', async () => {
