@@ -79,6 +79,34 @@ function parseTrustedOrigins(
 
 export function validateEnvironment(config: Environment): Environment {
   const nodeEnv = String(config.NODE_ENV ?? 'development');
+  const emailProvider = String(
+    config.EMAIL_PROVIDER ?? (nodeEnv === 'production' ? '' : 'brevo'),
+  ).trim().toLowerCase();
+
+  if (!['brevo', 'resend'].includes(emailProvider)) {
+    throw new Error('EMAIL_PROVIDER must be either brevo or resend.');
+  }
+
+  if (nodeEnv === 'production') {
+    if (emailProvider === 'brevo') {
+      const brevoApiKey = String(config.BREVO_API_KEY ?? '').trim();
+      const brevoSenderEmail = String(config.BREVO_SENDER_EMAIL ?? '').trim();
+      if (!brevoApiKey) {
+        throw new Error('BREVO_API_KEY is required in production when EMAIL_PROVIDER=brevo.');
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(brevoSenderEmail)) {
+        throw new Error('BREVO_SENDER_EMAIL must be a valid sender email in production.');
+      }
+    } else {
+      if (!String(config.RESEND_API_KEY ?? '').trim()) {
+        throw new Error('RESEND_API_KEY is required in production when EMAIL_PROVIDER=resend.');
+      }
+      if (!String(config.EMAIL_FROM ?? '').trim()) {
+        throw new Error('EMAIL_FROM is required in production when EMAIL_PROVIDER=resend.');
+      }
+    }
+  }
+
 
   const port = parseInteger(config.PORT, 3001, 'PORT', 1, 65535);
   const trustProxyHops = parseInteger(
@@ -235,6 +263,7 @@ export function validateEnvironment(config: Environment): Environment {
   return {
     ...config,
     NODE_ENV: nodeEnv,
+    EMAIL_PROVIDER: emailProvider,
     PORT: port,
     TRUST_PROXY_HOPS: trustProxyHops,
     DATABASE_URL: databaseUrl,
