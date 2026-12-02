@@ -112,7 +112,7 @@ export class AuthController {
       this.config.get<string>('MARKETPLACE_ORIGIN'),
       trustedOrigins,
     );
-    return this.registrationService.register(body, sourceApplication);
+    return this.registrationService.register(body, sourceApplication, request.headers.origin ?? null);
   }
 
   @Post('verify-email')
