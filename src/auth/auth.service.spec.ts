@@ -19,6 +19,7 @@ describe('AuthService', () => {
     status: UserStatus.ACTIVE,
     approvalStatus: UserApprovalStatus.APPROVED,
     emailVerifiedAt: new Date('2026-01-01T00:00:00.000Z'),
+    emailVerificationRequired: true,
     deactivatedAt: null,
   };
 
@@ -83,6 +84,13 @@ describe('AuthService', () => {
 
   it('allows an email-verified active account with a legacy pending-review state', async () => {
     usersRepository.findOne.mockResolvedValue({ ...activeUser, approvalStatus: UserApprovalStatus.PENDING_REVIEW } as User);
+    jest.mocked(argon2.verify).mockResolvedValue(true);
+    await expect(service.validateCredentials('owner@example.com', 'correct-password'))
+      .resolves.toMatchObject({ id: activeUser.id, status: UserStatus.ACTIVE });
+  });
+
+  it('preserves sign-in for pre-existing accounts while their verification impact is reviewed', async () => {
+    usersRepository.findOne.mockResolvedValue({ ...activeUser, emailVerifiedAt: null, emailVerificationRequired: false } as User);
     jest.mocked(argon2.verify).mockResolvedValue(true);
     await expect(service.validateCredentials('owner@example.com', 'correct-password'))
       .resolves.toMatchObject({ id: activeUser.id, status: UserStatus.ACTIVE });
