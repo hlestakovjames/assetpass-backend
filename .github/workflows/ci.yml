@@ -151,6 +151,55 @@ jobs:
           END;
           $email_verification_enforcement$;
           SQL
+      - name: Verify Marketplace permission scope and administration catalog
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $marketplace_permission_catalog$
+          DECLARE
+            marketplace_permission_count integer;
+            scope_type text;
+          BEGIN
+            SELECT data_type INTO scope_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'permissions'
+              AND column_name = 'scope';
+            IF scope_type <> 'character varying' THEN
+              RAISE EXCEPTION 'Permission scope must use the extensible constrained string representation.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'CHK_permissions_scope'
+                AND conrelid = 'public.permissions'::regclass
+            ) THEN
+              RAISE EXCEPTION 'Permission scope integrity constraint is missing.';
+            END IF;
+            SELECT COUNT(*) INTO marketplace_permission_count
+            FROM permissions
+            WHERE scope = 'marketplace'
+              AND key = ANY(ARRAY[
+                'marketplace.overview.view',
+                'marketplace.listings.review',
+                'marketplace.listings.moderate',
+                'marketplace.participants.manage',
+                'marketplace.trust.review',
+                'marketplace.disputes.manage',
+                'marketplace.policies.manage',
+                'marketplace.analytics.view',
+                'marketplace.settings.manage'
+              ]);
+            IF marketplace_permission_count <> 9 THEN
+              RAISE EXCEPTION 'Expected all nine Marketplace administration permissions; found %.', marketplace_permission_count;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM permissions
+              WHERE key = 'platform.marketplace.moderate' AND scope = 'platform'
+            ) THEN
+              RAISE EXCEPTION 'Existing platform.marketplace.moderate permission was not preserved.';
+            END IF;
+          END;
+          $marketplace_permission_catalog$;
+          SQL
       - name: Verify existing Global Administrator identity and grant migration continuity
         run: npx ts-node -r tsconfig-paths/register test/global-administrator-role-continuity.integration.ts
       - name: Verify department-scoped asset inventory permission
@@ -710,6 +759,48 @@ jobs:
           $representation_revoke_guard$;
 
           ROLLBACK;
+          SQL
+      - name: Roll back Marketplace administration permission catalog migration
+        run: npm run migration:revert
+      - name: Verify Marketplace administration permission catalog rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $marketplace_permission_catalog_rollback$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM permissions WHERE scope = 'marketplace'
+            ) THEN
+              RAISE EXCEPTION 'Marketplace permission rows remained after catalog rollback.';
+            END IF;
+          END;
+          $marketplace_permission_catalog_rollback$;
+          SQL
+      - name: Roll back Marketplace permission scope migration
+        run: npm run migration:revert
+      - name: Verify Marketplace permission scope rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $marketplace_scope_rollback$
+          DECLARE
+            scope_type text;
+          BEGIN
+            SELECT udt_name INTO scope_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'permissions'
+              AND column_name = 'scope';
+            IF scope_type <> 'permission_scope' THEN
+              RAISE EXCEPTION 'Permission scope did not return to the original PostgreSQL enum.';
+            END IF;
+            IF EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'CHK_permissions_scope'
+                AND conrelid = 'public.permissions'::regclass
+            ) THEN
+              RAISE EXCEPTION 'Marketplace permission scope check constraint remained after rollback.';
+            END IF;
+          END;
+          $marketplace_scope_rollback$;
           SQL
       - name: Roll back email-verification enforcement flag migration
         run: npm run migration:revert
