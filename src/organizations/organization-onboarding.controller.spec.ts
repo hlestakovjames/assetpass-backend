@@ -15,7 +15,7 @@ describe('OrganizationOnboardingController registration channel', () => {
     controller.submit(body as never, {
       headers: { origin: 'https://market.example.test' },
     } as never);
-    expect(service.submit).toHaveBeenCalledWith(body, 'marketplace');
+    expect(service.submit).toHaveBeenCalledWith(body, 'marketplace', 'https://market.example.test');
   });
 });
 
