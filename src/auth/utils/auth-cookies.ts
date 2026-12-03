@@ -38,7 +38,12 @@ export class AuthCookies {
   }
 
   get legacyCsrfCookieOptions(): CookieOptions {
-    return { ...this.csrfCookieOptions, path: '/api/v1/auth' };
+    return {
+      httpOnly: false,
+      secure: this.secure,
+      sameSite: 'lax',
+      path: '/api/v1/auth',
+    };
   }
 
   get refreshCookieOptions(): CookieOptions {
