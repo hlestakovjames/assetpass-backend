@@ -179,6 +179,7 @@ export class IdentityResolutionService {
        FROM marketplace_administrator_appointments appointment
        LEFT JOIN marketplace_administrator_permissions grant_row
          ON grant_row.appointment_id = appointment.id
+         AND grant_row.revoked_at IS NULL
        LEFT JOIN permissions permission
          ON permission.id = grant_row.permission_id
          AND permission.scope = 'marketplace'
