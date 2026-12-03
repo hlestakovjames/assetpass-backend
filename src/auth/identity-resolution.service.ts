@@ -169,6 +169,31 @@ export class IdentityResolutionService {
       authorityBasis: row.authority_basis,
     }));
 
+    const marketplaceAdministratorRows = await this.dataSource.query<
+      Array<{ appointment_id: string; permission_key: string | null }>
+    >(
+      `SELECT appointment.id AS appointment_id, permission.key AS permission_key
+       FROM marketplace_administrator_appointments appointment
+       LEFT JOIN marketplace_administrator_permissions grant_row
+         ON grant_row.appointment_id = appointment.id
+       LEFT JOIN permissions permission
+         ON permission.id = grant_row.permission_id
+         AND permission.scope = 'marketplace'
+       WHERE appointment.user_id = $1
+         AND appointment.revoked_at IS NULL
+       ORDER BY permission.key ASC`,
+      [user.id],
+    );
+    const marketplaceAdministrator = marketplaceAdministratorRows.length
+      ? {
+          active: true,
+          appointmentId: marketplaceAdministratorRows[0].appointment_id,
+          permissions: marketplaceAdministratorRows
+            .map((row) => row.permission_key)
+            .filter((key): key is string => Boolean(key)),
+        }
+      : { active: false, appointmentId: null, permissions: [] as string[] };
+
     const platformRoles = platformRoleRows.map((row) => row.role);
     const isGlobalAdministrator = platformRoles.includes('Global Administrator');
     let platformPermissions: string[];
@@ -310,6 +335,7 @@ export class IdentityResolutionService {
       ...identity,
       applicationEntitlements,
       marketplaceOrganizationRepresentations,
+      marketplaceAdministrator,
       profile: profile ? {
         firstName: profile.firstName,
         middleName: profile.middleName,
