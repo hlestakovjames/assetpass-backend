@@ -35,7 +35,7 @@ export class CreateMarketplaceAdministratorAppointments1797100000000 implements 
         "revoked_by_user_id" uuid NULL REFERENCES "users"("id") ON DELETE RESTRICT,
         "revocation_reason" text NULL,
         CONSTRAINT "CHK_marketplace_admin_permission_revocation_reason"
-          CHECK ("revoked_at" IS NULL OR length(btrim("revocation_reason")) > 0)
+          CHECK ("revoked_at" IS NULL OR ("revocation_reason" IS NOT NULL AND length(btrim("revocation_reason")) > 0))
       )
     `);
     await queryRunner.query(`
