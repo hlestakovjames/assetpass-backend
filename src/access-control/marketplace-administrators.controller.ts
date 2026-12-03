@@ -48,6 +48,16 @@ export class MarketplaceAdministratorsController {
     private readonly auditLogs: Repository<PlatformAuditLog>,
   ) {}
 
+  @Get('permissions')
+  @RequireMarketplacePermission(MANAGEMENT_PERMISSION)
+  async listPermissionCatalog() {
+    return this.permissions.find({
+      where: { scope: PermissionScope.MARKETPLACE },
+      select: { id: true, key: true, name: true, description: true, scope: true },
+      order: { key: 'ASC' },
+    });
+  }
+
   @Get('candidates')
   @RequireMarketplacePermission(MANAGEMENT_PERMISSION)
   async listCandidates() {
