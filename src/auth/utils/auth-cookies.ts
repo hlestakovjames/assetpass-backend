@@ -29,6 +29,18 @@ export class AuthCookies {
     return 'assetpass_csrf';
   }
 
+  get csrfScopeCookieName(): string {
+    return 'assetpass_csrf_scope';
+  }
+
+  get csrfScopeCookieOptions(): CookieOptions {
+    return { ...this.csrfCookieOptions };
+  }
+
+  get legacyCsrfCookieOptions(): CookieOptions {
+    return { ...this.csrfCookieOptions, path: '/api/v1/auth' };
+  }
+
   get refreshCookieOptions(): CookieOptions {
     return {
       httpOnly: true,
@@ -66,6 +78,17 @@ export class AuthCookies {
       csrfToken,
       this.csrfCookieOptions,
     );
+    response.cookie(
+      this.csrfScopeCookieName,
+      'v2',
+      this.csrfScopeCookieOptions,
+    );
+    // Remove the pre-2 December auth-only cookie. It is not sent to workspace
+    // routes and can shadow the new API-wide cookie on /auth requests.
+    response.clearCookie(
+      this.csrfCookieName,
+      this.legacyCsrfCookieOptions,
+    );
   }
 
   setAuthCookies(
@@ -91,6 +114,14 @@ export class AuthCookies {
     response.clearCookie(
       this.csrfCookieName,
       this.csrfCookieOptions,
+    );
+    response.clearCookie(
+      this.csrfCookieName,
+      this.legacyCsrfCookieOptions,
+    );
+    response.clearCookie(
+      this.csrfScopeCookieName,
+      this.csrfScopeCookieOptions,
     );
   }
 
