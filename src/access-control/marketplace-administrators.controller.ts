@@ -24,13 +24,16 @@ import { Permission, PermissionScope } from './entities/permission.entity';
 import { MarketplaceAdministratorAppointment } from './entities/marketplace-administrator-appointment.entity';
 import { MarketplaceAdministratorPermission } from './entities/marketplace-administrator-permission.entity';
 import { MarketplacePermissionGuard } from './marketplace-permission.guard';
+import { PlatformPermissionGuard } from './platform-permission.guard';
+import { RequirePlatformOwner } from './platform-permission.decorator';
 import { RequireMarketplacePermission } from './marketplace-permission.decorator';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 const MANAGEMENT_PERMISSION = 'marketplace.settings.manage';
 
 @Controller('platform/marketplace-administrators')
-@UseGuards(JwtAuthGuard, MarketplacePermissionGuard)
+@UseGuards(JwtAuthGuard, PlatformPermissionGuard, MarketplacePermissionGuard)
+@RequirePlatformOwner()
 export class MarketplaceAdministratorsController {
   constructor(
     @InjectRepository(MarketplaceAdministratorAppointment)
@@ -48,11 +51,17 @@ export class MarketplaceAdministratorsController {
   @Get('candidates')
   @RequireMarketplacePermission(MANAGEMENT_PERMISSION)
   async listCandidates() {
+    const activeAppointments = await this.appointments.find({
+      where: { revokedAt: IsNull() },
+      select: { userId: true },
+    });
+    const alreadyAppointed = activeAppointments.map((appointment) => appointment.userId);
     return this.users.find({
       where: {
         status: UserStatus.ACTIVE,
         emailVerifiedAt: Not(IsNull()),
         deactivatedAt: IsNull(),
+        ...(alreadyAppointed.length ? { id: Not(In(alreadyAppointed)) } : {}),
       },
       select: { id: true, fullName: true, status: true, emailVerifiedAt: true },
       order: { fullName: 'ASC' },
