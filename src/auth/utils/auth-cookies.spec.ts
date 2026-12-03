@@ -76,4 +76,24 @@ describe('AuthCookies host-only browser session contract', () => {
       cookies.legacyCsrfCookieOptions,
     );
   });
+  it('clears current and legacy CSRF cookie scopes and the scope marker on logout', () => {
+    const cookies = createCookies('production');
+    const response = { clearCookie: jest.fn() } as never;
+
+    cookies.clearAuthCookies(response);
+
+    expect(response.clearCookie).toHaveBeenCalledWith(
+      'assetpass_csrf',
+      cookies.csrfCookieOptions,
+    );
+    expect(response.clearCookie).toHaveBeenCalledWith(
+      'assetpass_csrf',
+      cookies.legacyCsrfCookieOptions,
+    );
+    expect(response.clearCookie).toHaveBeenCalledWith(
+      'assetpass_csrf_scope',
+      cookies.csrfScopeCookieOptions,
+    );
+  });
+
 });
