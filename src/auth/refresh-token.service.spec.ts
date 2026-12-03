@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager, Repository } from 'typeorm';
 
 import { AuthSession } from './auth-session.entity';
+import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { RefreshTokenService } from './refresh-token.service';
 import { User, UserApprovalStatus, UserStatus } from '../identity/entities/user.entity';
 
@@ -11,6 +12,7 @@ describe('RefreshTokenService', () => {
 
   let sessionsRepository: {
     findOne: jest.Mock;
+    find: jest.Mock;
     create: jest.Mock;
     save: jest.Mock;
     update: jest.Mock;
@@ -19,6 +21,7 @@ describe('RefreshTokenService', () => {
   let usersRepository: {
     findOne: jest.Mock;
   };
+  let auditRepository: { save: jest.Mock };
 
   let manager: EntityManager;
   let dataSource: DataSource;
@@ -55,6 +58,7 @@ describe('RefreshTokenService', () => {
 
     sessionsRepository = {
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
       create: jest.fn((values) => values),
       save: jest.fn(async (value) => ({
         ...value,
@@ -66,14 +70,13 @@ describe('RefreshTokenService', () => {
     usersRepository = {
       findOne: jest.fn().mockResolvedValue(activeUser),
     };
+    auditRepository = { save: jest.fn().mockResolvedValue({}) };
 
     manager = {
       query: jest.fn().mockResolvedValue([]),
       getRepository: jest.fn((entity: unknown) => {
-        if (entity === AuthSession) {
-          return sessionsRepository;
-        }
-
+        if (entity === AuthSession) return sessionsRepository;
+        if (entity === PlatformAuditLog) return auditRepository;
         return usersRepository;
       }),
     } as unknown as EntityManager;
@@ -104,6 +107,73 @@ describe('RefreshTokenService', () => {
       dataSource,
       configService,
     );
+  });
+
+
+  describe('account session management', () => {
+    it('lists only the authenticated user active sessions and marks the current session', async () => {
+      sessionsRepository.find.mockResolvedValue([
+        { ...activeSession, createdAt: new Date('2026-12-01T10:00:00Z'), lastUsedAt: new Date('2026-12-02T10:00:00Z'), sourceIp: '192.0.2.1', userAgent: 'Browser' },
+      ]);
+
+      const sessions = await service.listActiveSessions(activeUser.id, activeSession.id);
+
+      expect(sessions).toEqual([
+        expect.objectContaining({
+          id: activeSession.id,
+          sourceIp: '192.0.2.1',
+          userAgent: 'Browser',
+          isCurrent: true,
+        }),
+      ]);
+      expect(sessionsRepository.find).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ userId: activeUser.id, revokedAt: expect.anything(), expiresAt: expect.anything() }),
+        order: { createdAt: 'DESC' },
+      }));
+    });
+
+    it('revokes the complete refresh-token family and writes an audit event', async () => {
+      sessionsRepository.findOne.mockResolvedValue({
+        id: activeSession.id,
+        familyId: activeSession.familyId,
+      });
+      sessionsRepository.update.mockResolvedValue({ affected: 2 });
+
+      await expect(service.revokeSession(activeUser.id, activeSession.id, {
+        sourceIp: '192.0.2.10',
+        userAgent: 'Account Center',
+      })).resolves.toBe(true);
+
+      expect(usersRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: activeUser.id },
+        lock: { mode: 'pessimistic_write' },
+      }));
+      expect(sessionsRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: activeSession.id, userId: activeUser.id }),
+        lock: { mode: 'pessimistic_write' },
+      }));
+      expect(sessionsRepository.update).toHaveBeenCalledWith(
+        { userId: activeUser.id, familyId: activeSession.familyId, revokedAt: expect.anything() },
+        { revokedAt: expect.any(Date), revocationReason: 'user_revoked' },
+      );
+      expect(auditRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        actorUserId: activeUser.id,
+        action: 'auth.session.revoked',
+        entityType: 'auth_session',
+        entityId: activeSession.id,
+        outcome: 'success',
+        sourceIp: '192.0.2.10',
+        userAgent: 'Account Center',
+      }));
+      expect(transactionCommitted).toBe(true);
+    });
+
+    it('does not revoke a session that is not owned by the authenticated user', async () => {
+      sessionsRepository.findOne.mockResolvedValue(null);
+      await expect(service.revokeSession(activeUser.id, replacementSessionId)).resolves.toBe(false);
+      expect(sessionsRepository.update).not.toHaveBeenCalled();
+      expect(auditRepository.save).not.toHaveBeenCalled();
+    });
   });
 
   describe('createSession', () => {
