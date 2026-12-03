@@ -50,3 +50,10 @@ A person has one AssetPass user account. Individual ownership and organization p
 - `GET /api/v1/platform/permissions` and administrator permission endpoints: delegated platform permission management.
 
 This is a staged foundation. Organization member invitations, organization role editing, individual workspace APIs and registration UI are subsequent implementation work.
+
+
+## Effective platform permissions in the authenticated identity
+
+The `/auth/me` identity response exposes `platformPermissions` as effective, explicitly granted platform permission keys. Global Administrator receives the registered platform-scoped catalogue. Other platform appointments receive only grants attached to their active platform-role assignments and permitted by that exact role's hard permission ceiling. Grants are not inferred from role names, and a grant held through one role cannot bypass another role's ceiling.
+
+This resolved permission list supports context-aware App navigation. It is not an authorization token: platform endpoints continue to enforce the active role assignment, the exact permission grant and role ceiling. Sensitive user, organization and evidence records additionally require the applicable purpose-bound sensitive-access grant. Organisation permissions remain separately resolved per active organization membership and must not be combined with platform permissions.
