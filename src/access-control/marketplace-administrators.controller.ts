@@ -18,6 +18,7 @@ import { In, IsNull, Not, Repository } from 'typeorm';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
+import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { User, UserStatus } from '../identity/entities/user.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
 import { MarketplaceAdministratorAppointment } from './entities/marketplace-administrator-appointment.entity';
