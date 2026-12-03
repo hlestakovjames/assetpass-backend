@@ -12,9 +12,11 @@ import {
   DataSource,
   EntityManager,
   IsNull,
+  MoreThan,
 } from 'typeorm';
 
 import { AuthSession } from './auth-session.entity';
+import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import {
   User,
   UserApprovalStatus,
@@ -361,6 +363,85 @@ export class RefreshTokenService {
       session.revocationReason = reason.slice(0, 100);
 
       await sessionsRepository.save(session);
+    });
+  }
+
+
+  async listActiveSessions(userId: string, currentSessionId?: string) {
+    const sessions = await this.dataSource.getRepository(AuthSession).find({
+      where: {
+        userId,
+        revokedAt: IsNull(),
+        expiresAt: MoreThan(new Date()),
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        expiresAt: true,
+        lastUsedAt: true,
+        sourceIp: true,
+        userAgent: true,
+      },
+      order: { createdAt: 'DESC' },
+    });
+
+    return sessions.map((session) => ({
+      id: session.id,
+      createdAt: session.createdAt,
+      expiresAt: session.expiresAt,
+      lastUsedAt: session.lastUsedAt,
+      sourceIp: session.sourceIp,
+      userAgent: session.userAgent,
+      isCurrent: session.id === currentSessionId,
+    }));
+  }
+
+  async revokeSession(
+    userId: string,
+    sessionId: string,
+    metadata: SessionMetadata = {},
+  ): Promise<boolean> {
+    return this.dataSource.transaction(async (manager) => {
+      // Preserve the user -> session lock order used by login/refresh/logout.
+      const user = await manager.getRepository(User).findOne({
+        where: { id: userId },
+        lock: { mode: 'pessimistic_write' },
+        select: { id: true },
+      });
+      if (!user) return false;
+
+      const sessionsRepository = manager.getRepository(AuthSession);
+      const session = await sessionsRepository.findOne({
+        where: {
+          id: sessionId,
+          userId,
+          revokedAt: IsNull(),
+          expiresAt: MoreThan(new Date()),
+        },
+        lock: { mode: 'pessimistic_write' },
+        select: { id: true, familyId: true },
+      });
+      if (!session) return false;
+
+      const revokedAt = new Date();
+      const result = await sessionsRepository.update(
+        { userId, familyId: session.familyId, revokedAt: IsNull() },
+        { revokedAt, revocationReason: 'user_revoked' },
+      );
+
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId: userId,
+        action: 'auth.session.revoked',
+        entityType: 'auth_session',
+        entityId: session.id,
+        outcome: 'success',
+        reason: 'user_revoked',
+        sourceIp: metadata.sourceIp ?? null,
+        userAgent: metadata.userAgent ?? null,
+        metadata: { revokedSessionRecords: result.affected ?? 0 },
+      });
+
+      return true;
     });
   }
 
