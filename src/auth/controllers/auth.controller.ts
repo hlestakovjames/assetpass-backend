@@ -87,7 +87,14 @@ export class AuthController {
     @Req() request: AuthenticatedRequest,
     @Res({ passthrough: true }) response: Response,
   ) {
-    let csrfToken = request.cookies?.[this.authCookies.csrfCookieName];
+    // The CSRF cookie was widened from /api/v1/auth to /api/v1. Browsers
+    // may still send the legacy cookie to this endpoint, so trust the token
+    // only after the matching scope marker has been established.
+    const hasCurrentCookieScope =
+      request.cookies?.[this.authCookies.csrfScopeCookieName] === 'v2';
+    let csrfToken = hasCurrentCookieScope
+      ? request.cookies?.[this.authCookies.csrfCookieName]
+      : undefined;
     if (!this.authCookies.isValidCsrfToken(csrfToken)) {
       csrfToken = this.authCookies.createCsrfToken();
       this.authCookies.setCsrfCookie(response, csrfToken);
