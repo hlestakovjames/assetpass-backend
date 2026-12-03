@@ -397,3 +397,15 @@ Registration, organization-first onboarding, direct organization registration an
 ## Platform user directory and approval policy
 
 The Global User Management API is a read-only directory protected by the purpose-bound platform user-directory grant. The generic `PATCH /api/v1/platform/users/:userId/approval` endpoint has been removed. New registrations activate through email verification; there is no routine Platform Administration approval gate. The legacy `platform.users.approve` permission key remains in the permission catalogue only for compatibility with already-applied migrations, is excluded from delegated role ceilings and has no active route. Platform role candidate/assignment operations require an active, email-verified, non-deactivated account. Organisation review remains a separate organisation-assurance process.
+
+## Marketplace administration authorization — Phase 3 in development
+The backend establishes a distinct Marketplace control-plane permission boundary so the Global Administrator can administer both AssetPass App and Marketplace without broadening existing delegated platform roles.
+
+- `PermissionScope.MARKETPLACE` and the `marketplace.*` namespace are separate from `platform`, `organization` and `personal` permissions.
+- Migrations `1796900000000-ExpandPermissionScopeForMarketplace` and `1797000000000-RegisterMarketplaceAdministrationPermissions` add the constrained Marketplace scope and initial Marketplace administration permission catalogue.
+- `MarketplacePermissionGuard` and `RequireMarketplacePermission` require an active Global Administrator appointment and a registered Marketplace-scoped permission.
+- The existing `platform.marketplace.moderate` permission and all existing platform role ceilings remain unchanged. A delegated platform grant cannot satisfy a Marketplace-scope check.
+- The future Marketplace Administrator is a separate Marketplace-only appointment planned for Part 4. It is not a Platform Role and will not gain AssetPass App or platform-governance access.
+- Marketplace permissions do not grant unrestricted private-record access, organization governance, seller authority, legal ownership or asset custody.
+
+This Part 3 foundation adds the scope, catalogue and Global Administrator authorization guard. It does not claim Marketplace operational administration endpoints or a user-facing administration console are complete; those are later roadmap parts. The reconciled implementation head `c675d14569315099bb057f38245e6fecfa9f580f` passed backend build, 50 unit-test suites / 469 tests, 7 E2E suites / 97 tests, and PostgreSQL migration apply/rollback/reapplication with downstream database validation (run [46848335721](https://github.com/hlestakovjames/assetpass-backend/actions/runs/46848335721)). The existing `platform_audit_logs` record model remains available; Part 3 adds no Marketplace operational mutation endpoints, so Marketplace-specific audit writes will be required alongside the corresponding operational actions in later parts, not represented as already implemented here. No production migration, environment, credential or DNS change is included.
