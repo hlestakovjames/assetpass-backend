@@ -203,7 +203,7 @@ export class IdentityResolutionService {
            WHERE appointment.user_id = $1
              AND appointment.revoked_at IS NULL
            ORDER BY scope ASC, key ASC`,
-      ...(isGlobalAdministrator ? [] : [user.id]),
+      isGlobalAdministrator ? [] : [user.id],
     );
 
     const marketplaceAdministratorRows = authorizationRows.filter(
