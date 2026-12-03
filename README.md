@@ -397,3 +397,8 @@ Registration, organization-first onboarding, direct organization registration an
 ## Platform user directory and approval policy
 
 The Global User Management API is a read-only directory protected by the purpose-bound platform user-directory grant. The generic `PATCH /api/v1/platform/users/:userId/approval` endpoint has been removed. New registrations activate through email verification; there is no routine Platform Administration approval gate. The legacy `platform.users.approve` permission key remains in the permission catalogue only for compatibility with already-applied migrations, is excluded from delegated role ceilings and has no active route. Platform role candidate/assignment operations require an active, email-verified, non-deactivated account. Organisation review remains a separate organisation-assurance process.
+
+
+### Effective platform permissions in `/auth/me`
+
+The authenticated identity response includes `platformPermissions`: Global Administrator receives the registered platform permission catalogue; every other active platform appointment receives only explicit grants attached to its active role assignments and allowed by each role's permission ceiling. The frontend may use this list to shape Platform Administration navigation, but backend endpoint guards remain authoritative. Sensitive directory and evidence access continues to require its separate purpose-bound grant.

@@ -121,7 +121,7 @@ describe('IdentityResolutionService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ key: 'platform.users.read' }])
+      .mockResolvedValueOnce([{ role: 'Central Platform Administrator', key: 'platform.users.read' }])
       .mockResolvedValueOnce([]);
 
     const result = await service.resolve(user);
@@ -129,7 +129,43 @@ describe('IdentityResolutionService', () => {
     expect(result.platformRoles).toEqual(['Central Platform Administrator']);
     expect(result.platformPermissions).toEqual(['platform.users.read']);
     expect(query.mock.calls[4][0]).toContain('INNER JOIN platform_role_permissions');
-    expect(query.mock.calls[4][0]).toContain("pr.role = 'Central Platform Administrator'");
+    expect(query.mock.calls[4][0]).toContain('SELECT DISTINCT pr.role, p.key');
+    expect(query.mock.calls[4][0]).toContain('pr.revoked_at IS NULL');
+    expect(query.mock.calls[4][0]).not.toContain("pr.role = 'Central Platform Administrator'");
+    expect(query.mock.calls[4][1]).toEqual([user.id]);
+  });
+
+  it('resolves explicit grants for every active platform role within each role permission ceiling', async () => {
+    query
+      .mockResolvedValueOnce([
+        { role: 'Executive/Corporate Management' },
+        { role: 'Moderator' },
+      ])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { role: 'Executive/Corporate Management', key: 'platform.overview.view' },
+        { role: 'Executive/Corporate Management', key: 'platform.analytics.assets.view' },
+        { role: 'Executive/Corporate Management', key: 'platform.users.read' },
+        { role: 'Moderator', key: 'platform.marketplace.moderate' },
+        { role: 'Moderator', key: 'platform.organizations.read' },
+      ])
+      .mockResolvedValueOnce([]);
+
+    const result = await service.resolve(user);
+
+    expect(result.platformRoles).toEqual([
+      'Executive/Corporate Management',
+      'Moderator',
+    ]);
+    expect(result.platformPermissions).toEqual([
+      'platform.overview.view',
+      'platform.analytics.assets.view',
+      'platform.marketplace.moderate',
+    ]);
+    expect(query.mock.calls[4][0]).toContain('INNER JOIN platform_role_permissions');
+    expect(query.mock.calls[4][0]).toContain("p.scope = 'platform'");
     expect(query.mock.calls[4][1]).toEqual([user.id]);
   });
 

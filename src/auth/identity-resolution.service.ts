@@ -3,9 +3,12 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { UserProfile } from '../identity/entities/user-profile.entity';
 import { AuthenticatedIdentity } from './auth.service';
+import { PlatformRoleName } from '../platform-governance/entities/platform-role.entity';
+import { isPermissionWithinPlatformRoleCeiling } from '../access-control/platform-role-permission-ceilings';
 
 type PlatformRoleRow = { role: string };
 type PermissionRow = { key: string };
+type PlatformPermissionGrantRow = { role: string; key: string };
 type ApplicationEntitlementRow = { application_key: 'assetpass_app' | 'marketplace'; granted_at: Date | string };
 type MarketplaceRepresentationRow = {
   grant_id: string;
@@ -168,22 +171,38 @@ export class IdentityResolutionService {
 
     const platformRoles = platformRoleRows.map((row) => row.role);
     const isGlobalAdministrator = platformRoles.includes('Global Administrator');
-    const platformPermissionRows = isGlobalAdministrator
-      ? await this.dataSource.query<PermissionRow[]>(
-          `SELECT key FROM permissions WHERE scope = 'platform' ORDER BY key ASC`,
-        )
-      : await this.dataSource.query<PermissionRow[]>(
-          `SELECT DISTINCT p.key
-           FROM platform_roles pr
-           INNER JOIN platform_role_permissions prp ON prp.platform_role_id = pr.id
-           INNER JOIN permissions p ON p.id = prp.permission_id
-           WHERE pr.user_id = $1
-             AND pr.revoked_at IS NULL
-             AND pr.role = 'Central Platform Administrator'
-             AND p.scope = 'platform'
-           ORDER BY p.key ASC`,
-          [user.id],
-        );
+    let platformPermissions: string[];
+    if (isGlobalAdministrator) {
+      const permissionRows = await this.dataSource.query<PermissionRow[]>(
+        `SELECT key FROM permissions WHERE scope = 'platform' ORDER BY key ASC`,
+      );
+      platformPermissions = permissionRows.map((row) => row.key);
+    } else {
+      // Resolve grants across every active platform role, then apply the same
+      // per-role permission ceiling used by PlatformPermissionGuard. Do not
+      // infer permissions from role names or combine grants across roles.
+      const permissionRows = await this.dataSource.query<PlatformPermissionGrantRow[]>(
+        `SELECT DISTINCT pr.role, p.key
+         FROM platform_roles pr
+         INNER JOIN platform_role_permissions prp ON prp.platform_role_id = pr.id
+         INNER JOIN permissions p ON p.id = prp.permission_id
+         WHERE pr.user_id = $1
+           AND pr.revoked_at IS NULL
+           AND p.scope = 'platform'
+         ORDER BY p.key ASC, pr.role ASC`,
+        [user.id],
+      );
+      platformPermissions = [...new Set(
+        permissionRows
+          .filter((row) =>
+            isPermissionWithinPlatformRoleCeiling(
+              row.role as PlatformRoleName,
+              row.key,
+            ),
+          )
+          .map((row) => row.key),
+      )];
+    }
 
     const individualWorkspaceRows = await this.dataSource.query<IndividualWorkspaceRow[]>(
       `SELECT id, status
@@ -309,7 +328,7 @@ export class IdentityResolutionService {
         profilePhotoUrl: profile.profilePhotoUrl,
       } : null,
       platformRoles,
-      platformPermissions: platformPermissionRows.map((row) => row.key),
+      platformPermissions,
       organizations,
       availableWorkspaces,
       defaultWorkspace: selectedWorkspace ?? defaultWorkspace,
