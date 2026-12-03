@@ -198,10 +198,9 @@ describe('AuthController', () => {
   });
 
   describe('account session management', () => {
-    it('lists active sessions for the authenticated identity and marks its current session', () => {
+    it('lists active sessions for the authenticated identity and marks its current session', async () => {
       const request = makeRequest({ user: { ...identity, sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } });
-      const result = controller.listSessions(request);
-      expect(result).toEqual([{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', isCurrent: true }]);
+      await expect(controller.listSessions(request)).resolves.toEqual([{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', isCurrent: true }]);
       expect(refreshTokenService.listActiveSessions).toHaveBeenCalledWith(identity.id, request.user.sessionId);
     });
 
