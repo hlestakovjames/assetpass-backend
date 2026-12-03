@@ -14,7 +14,7 @@ const MARKETPLACE_PERMISSION_KEYS = [
 
 export class RegisterMarketplaceAdministrationPermissions1797000000000
   implements MigrationInterface {
-  name = 'RegisterMarketplaceAdministrationPermissions1797000000';
+  name = 'RegisterMarketplaceAdministrationPermissions1797000000000';
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`
