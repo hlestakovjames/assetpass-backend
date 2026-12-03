@@ -49,7 +49,7 @@ describe('AuthCookies host-only browser session contract', () => {
 
   it('sets refresh and CSRF cookies with independent host-only options', () => {
     const cookies = createCookies('production');
-    const response = { cookie: jest.fn() } as never;
+    const response = { cookie: jest.fn(), clearCookie: jest.fn() } as never;
 
     cookies.setAuthCookies(response, 'opaque-refresh-token', 'a'.repeat(43));
 
