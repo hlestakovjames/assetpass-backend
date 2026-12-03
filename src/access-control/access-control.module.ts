@@ -8,8 +8,11 @@ import { OrganizationMembershipRole } from './entities/organization-membership-r
 import { OrganizationRolePermission } from './entities/organization-role-permission.entity';
 import { PlatformRolePermission } from './entities/platform-role-permission.entity';
 import { Permission } from './entities/permission.entity';
+import { MarketplaceAdministratorAppointment } from './entities/marketplace-administrator-appointment.entity';
+import { MarketplaceAdministratorPermission } from './entities/marketplace-administrator-permission.entity';
 import { PlatformAccessController } from './platform-access.controller';
 import { PlatformRoleAssignmentsController } from './platform-role-assignments.controller';
+import { MarketplaceAdministratorsController } from './marketplace-administrators.controller';
 import { PlatformUsersController } from './platform-users.controller';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { MarketplacePermissionGuard } from './marketplace-permission.guard';
@@ -21,11 +24,13 @@ import { PlatformSensitiveAccessService } from './platform-sensitive-access.serv
   imports: [TypeOrmModule.forFeature([
     PlatformRole, PlatformRolePermission, OrganizationRole,
     OrganizationMembershipRole, OrganizationRolePermission, Permission,
+    MarketplaceAdministratorAppointment, MarketplaceAdministratorPermission,
     User, PlatformAuditLog, PlatformSensitiveAccessGrant,
   ])],
   controllers: [
     PlatformAccessController,
     PlatformRoleAssignmentsController,
+    MarketplaceAdministratorsController,
     PlatformUsersController,
     PlatformSensitiveAccessController,
   ],
