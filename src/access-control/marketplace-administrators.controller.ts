@@ -97,7 +97,7 @@ export class MarketplaceAdministratorsController {
       select: { id: true, fullName: true, status: true, emailVerifiedAt: true },
     });
     const grants = await this.grants.find({
-      where: { appointmentId: In(appointments.map((appointment) => appointment.id)) },
+      where: { appointmentId: In(appointments.map((appointment) => appointment.id)), revokedAt: IsNull() },
     });
     const permissions = grants.length
       ? await this.permissions.find({
@@ -231,13 +231,32 @@ export class MarketplaceAdministratorsController {
     if (permissions.length !== keys.length) {
       throw new BadRequestException('One or more permission keys are invalid or not Marketplace-scoped.');
     }
+    const previousGrants = await this.grants.find({
+      where: { appointmentId, revokedAt: IsNull() },
+    });
+    const previousPermissionIds = previousGrants.map((grant) => grant.permissionId);
+    const previousPermissions = previousPermissionIds.length
+      ? await this.permissions.find({ where: { id: In(previousPermissionIds), scope: PermissionScope.MARKETPLACE } })
+      : [];
+    const previousPermissionKeys = previousPermissions.map((permission) => permission.key);
+
     await this.grants.manager.transaction(async (manager) => {
-      await manager.getRepository(MarketplaceAdministratorPermission).delete({ appointmentId });
+      await manager.getRepository(MarketplaceAdministratorPermission).update(
+        { appointmentId, revokedAt: IsNull() },
+        {
+          revokedAt: new Date(),
+          revokedByUserId: request.user.id,
+          revocationReason: (body.reason as string).trim(),
+        },
+      );
       await manager.getRepository(MarketplaceAdministratorPermission).insert(
         permissions.map((permission) => ({
           appointmentId,
           permissionId: permission.id,
           grantedByUserId: request.user.id,
+          revokedAt: null,
+          revokedByUserId: null,
+          revocationReason: null,
         })),
       );
       await manager.getRepository(PlatformAuditLog).save({
@@ -250,7 +269,7 @@ export class MarketplaceAdministratorsController {
         requestId: request.headers['x-request-id']?.toString() ?? null,
         sourceIp: request.ip ?? null,
         userAgent: request.headers['user-agent']?.toString() ?? null,
-        metadata: { targetUserId: appointment.userId, permissionKeys: keys },
+        metadata: { targetUserId: appointment.userId, previousPermissionKeys, permissionKeys: keys },
       });
     });
     return { id: appointmentId, permissionKeys: keys };
