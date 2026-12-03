@@ -84,6 +84,7 @@ describe('MarketplacePermissionGuard', () => {
       where: {
         appointmentId: 'marketplace-admin-appointment',
         permissionId: 'marketplace-permission',
+        revokedAt: expect.anything(),
       },
     });
   });
