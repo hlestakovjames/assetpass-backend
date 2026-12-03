@@ -24,6 +24,7 @@ import { Permission, PermissionScope } from './entities/permission.entity';
 import { MarketplaceAdministratorAppointment } from './entities/marketplace-administrator-appointment.entity';
 import { MarketplaceAdministratorPermission } from './entities/marketplace-administrator-permission.entity';
 import { MarketplacePermissionGuard } from './marketplace-permission.guard';
+import { PlatformSensitiveAccessService, PLATFORM_USER_DIRECTORY_RESOURCE_ID } from './platform-sensitive-access.service';
 import { PlatformPermissionGuard } from './platform-permission.guard';
 import { RequirePlatformOwner } from './platform-permission.decorator';
 import { RequireMarketplacePermission } from './marketplace-permission.decorator';
@@ -46,6 +47,7 @@ export class MarketplaceAdministratorsController {
     private readonly users: Repository<User>,
     @InjectRepository(PlatformAuditLog)
     private readonly auditLogs: Repository<PlatformAuditLog>,
+    private readonly sensitiveAccess: PlatformSensitiveAccessService,
   ) {}
 
   @Get('permissions')
@@ -60,7 +62,10 @@ export class MarketplaceAdministratorsController {
 
   @Get('candidates')
   @RequireMarketplacePermission(MANAGEMENT_PERMISSION)
-  async listCandidates() {
+  async listCandidates(@Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const activeAppointments = await this.appointments.find({
       where: { revokedAt: IsNull() },
       select: { userId: true },
@@ -80,7 +85,10 @@ export class MarketplaceAdministratorsController {
 
   @Get()
   @RequireMarketplacePermission(MANAGEMENT_PERMISSION)
-  async listAppointments() {
+  async listAppointments(@Req() request: AuthenticatedRequest) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_user_directory', PLATFORM_USER_DIRECTORY_RESOURCE_ID, null,
+    );
     const appointments = await this.appointments.find({
       where: { revokedAt: IsNull() },
       order: { assignedAt: 'DESC' },
