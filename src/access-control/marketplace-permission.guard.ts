@@ -12,6 +12,8 @@ import {
   PlatformRoleName,
 } from '../platform-governance/entities/platform-role.entity';
 import { Permission, PermissionScope } from './entities/permission.entity';
+import { MarketplaceAdministratorAppointment } from './entities/marketplace-administrator-appointment.entity';
+import { MarketplaceAdministratorPermission } from './entities/marketplace-administrator-permission.entity';
 import { MARKETPLACE_PERMISSION_KEY } from './marketplace-permission.decorator';
 
 @Injectable()
@@ -22,6 +24,10 @@ export class MarketplacePermissionGuard implements CanActivate {
     private readonly platformRoles: Repository<PlatformRole>,
     @InjectRepository(Permission)
     private readonly permissions: Repository<Permission>,
+    @InjectRepository(MarketplaceAdministratorAppointment)
+    private readonly marketplaceAppointments: Repository<MarketplaceAdministratorAppointment>,
+    @InjectRepository(MarketplaceAdministratorPermission)
+    private readonly marketplaceGrants: Repository<MarketplaceAdministratorPermission>,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -37,6 +43,13 @@ export class MarketplacePermissionGuard implements CanActivate {
       throw new ForbiddenException('Marketplace administration access is required.');
     }
 
+    const permission = await this.permissions.findOne({
+      where: { key: permissionKey, scope: PermissionScope.MARKETPLACE },
+    });
+    if (!permission) {
+      throw new ForbiddenException('Marketplace permission is not registered.');
+    }
+
     const globalAdministrator = await this.platformRoles.findOne({
       where: {
         userId,
@@ -44,17 +57,20 @@ export class MarketplacePermissionGuard implements CanActivate {
         revokedAt: IsNull(),
       },
     });
-    if (!globalAdministrator) {
-      throw new ForbiddenException(
-        'Only the Global Administrator can perform this Marketplace administration action.',
-      );
+    if (globalAdministrator) return true;
+
+    const appointment = await this.marketplaceAppointments.findOne({
+      where: { userId, revokedAt: IsNull() },
+    });
+    if (!appointment) {
+      throw new ForbiddenException('An active Marketplace Administrator appointment is required.');
     }
 
-    const permission = await this.permissions.findOne({
-      where: { key: permissionKey, scope: PermissionScope.MARKETPLACE },
+    const grant = await this.marketplaceGrants.findOne({
+      where: { appointmentId: appointment.id, permissionId: permission.id },
     });
-    if (!permission) {
-      throw new ForbiddenException('Marketplace permission is not registered.');
+    if (!grant) {
+      throw new ForbiddenException('The Marketplace Administrator appointment does not include this permission.');
     }
     return true;
   }
