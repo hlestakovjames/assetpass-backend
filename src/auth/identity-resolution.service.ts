@@ -198,19 +198,17 @@ export class IdentityResolutionService {
         }
       : { active: false, appointmentId: null, permissions: [] as string[] };
 
-    const marketplaceAdministrationPermissions = isGlobalAdministrator
+    const marketplaceAdministrationPermissionRows = isGlobalAdministrator
       ? await this.dataSource.query<PermissionRow[]>(
           `SELECT key FROM permissions WHERE scope = 'marketplace' ORDER BY key ASC`,
         )
-      : marketplaceAdministratorRows
-          .map((row) => row.permission_key)
-          .filter((key): key is string => Boolean(key));
+      : [];
     const marketplaceAdministration = {
       globalAdministrator: isGlobalAdministrator,
       active: isGlobalAdministrator || marketplaceAdministrator.active,
       appointmentId: marketplaceAdministrator.appointmentId,
       permissions: isGlobalAdministrator
-        ? marketplaceAdministrationPermissions.map((row) => row.key)
+        ? marketplaceAdministrationPermissionRows.map((row) => row.key)
         : marketplaceAdministrator.permissions,
     };
 
