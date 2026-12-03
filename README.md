@@ -409,3 +409,16 @@ The backend establishes a distinct Marketplace control-plane permission boundary
 - Marketplace permissions do not grant unrestricted private-record access, organization governance, seller authority, legal ownership or asset custody.
 
 This Part 3 foundation adds the scope, catalogue and Global Administrator authorization guard. It does not claim Marketplace operational administration endpoints or a user-facing administration console are complete; those are later roadmap parts. The reconciled implementation head `c675d14569315099bb057f38245e6fecfa9f580f` passed backend build, 50 unit-test suites / 469 tests, 7 E2E suites / 97 tests, and PostgreSQL migration apply/rollback/reapplication with downstream database validation (run [46848335721](https://github.com/hlestakovjames/assetpass-backend/actions/runs/46848335721)). The existing `platform_audit_logs` record model remains available; Part 3 adds no Marketplace operational mutation endpoints, so Marketplace-specific audit writes will be required alongside the corresponding operational actions in later parts, not represented as already implemented here. No production migration, environment, credential or DNS change is included.
+
+
+## Marketplace Administrator appointments — Part 4 in development
+
+The Global Administrator can appoint a separate Marketplace Administrator through the backend control plane. Marketplace Administrator appointments are not Platform Roles and do not grant App administration, platform governance, organisation governance, seller authority, ownership or custody.
+
+- Migration `1797100000000-CreateMarketplaceAdministratorAppointments` creates a dedicated appointment ledger and a separate Marketplace-permission grant table. Active appointments are unique per user; revoked appointments and permission history remain recorded.
+- The assignment, permission replacement and revocation APIs are under `/api/v1/platform/marketplace-administrators`. They require the active Global Administrator, a registered `marketplace.settings.manage` permission, JWT authentication and CSRF protection for mutations.
+- Candidates must be active, email-verified and non-deactivated. The Global Administrator selects an explicit non-empty subset of Marketplace-scoped permissions; no permission is silently inherited from a Platform Role.
+- Each appointment, permission replacement and revocation writes a corresponding `platform_audit_logs` event in the same database transaction. Audit metadata contains target identity and permission keys, not private evidence or credentials.
+- `MarketplacePermissionGuard` now permits the Global Administrator across the registered Marketplace permission catalogue, or a currently appointed Marketplace Administrator only when that appointment has the exact requested permission. Platform-role grants remain ineligible.
+
+This is a backend API slice only. The App-side Global Administrator management interface and Marketplace operational workflows remain separate follow-on integration work; no production migration, merge or deployment is included.

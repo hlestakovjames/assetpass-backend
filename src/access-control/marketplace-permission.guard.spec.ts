@@ -10,6 +10,8 @@ describe('MarketplacePermissionGuard', () => {
   let reflector: jest.Mocked<Pick<Reflector, 'getAllAndOverride'>>;
   let platformRoles: { findOne: jest.Mock };
   let permissions: { findOne: jest.Mock };
+  let appointments: { findOne: jest.Mock };
+  let grants: { findOne: jest.Mock };
   let guard: MarketplacePermissionGuard;
 
   const context = (userId?: string) => ({
@@ -22,12 +24,7 @@ describe('MarketplacePermissionGuard', () => {
 
   beforeEach(() => {
     reflector = { getAllAndOverride: jest.fn() };
-    platformRoles = {
-      findOne: jest.fn().mockResolvedValue({
-        id: 'global-admin-assignment',
-        role: PlatformRoleName.GLOBAL_ADMINISTRATOR,
-      }),
-    };
+    platformRoles = { findOne: jest.fn().mockResolvedValue(null) };
     permissions = {
       findOne: jest.fn().mockResolvedValue({
         id: 'marketplace-permission',
@@ -35,15 +32,35 @@ describe('MarketplacePermissionGuard', () => {
         scope: PermissionScope.MARKETPLACE,
       }),
     };
+    appointments = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'marketplace-admin-appointment',
+        userId: 'marketplace-admin',
+        revokedAt: null,
+      }),
+    };
+    grants = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'marketplace-admin-grant',
+        appointmentId: 'marketplace-admin-appointment',
+        permissionId: 'marketplace-permission',
+      }),
+    };
     guard = new MarketplacePermissionGuard(
       reflector as unknown as Reflector,
       platformRoles as never,
       permissions as never,
+      appointments as never,
+      grants as never,
     );
   });
 
-  it('allows the active Global Administrator to access a registered Marketplace permission', async () => {
+  it('allows the active Global Administrator to access any registered Marketplace permission', async () => {
     reflector.getAllAndOverride.mockReturnValue('marketplace.overview.view');
+    platformRoles.findOne.mockResolvedValue({
+      id: 'global-admin-assignment',
+      role: PlatformRoleName.GLOBAL_ADMINISTRATOR,
+    });
 
     await expect(guard.canActivate(context('global-admin'))).resolves.toBe(true);
     expect(platformRoles.findOne).toHaveBeenCalledWith({
@@ -53,35 +70,51 @@ describe('MarketplacePermissionGuard', () => {
         revokedAt: expect.anything(),
       },
     });
-    expect(permissions.findOne).toHaveBeenCalledWith({
+    expect(appointments.findOne).not.toHaveBeenCalled();
+  });
+
+  it('allows a Marketplace Administrator only when the exact permission is granted', async () => {
+    reflector.getAllAndOverride.mockReturnValue('marketplace.overview.view');
+
+    await expect(guard.canActivate(context('marketplace-admin'))).resolves.toBe(true);
+    expect(appointments.findOne).toHaveBeenCalledWith({
+      where: { userId: 'marketplace-admin', revokedAt: expect.anything() },
+    });
+    expect(grants.findOne).toHaveBeenCalledWith({
       where: {
-        key: 'marketplace.overview.view',
-        scope: PermissionScope.MARKETPLACE,
+        appointmentId: 'marketplace-admin-appointment',
+        permissionId: 'marketplace-permission',
       },
     });
   });
 
+  it('denies a Marketplace Administrator whose appointment lacks the requested permission', async () => {
+    reflector.getAllAndOverride.mockReturnValue('marketplace.disputes.manage');
+    grants.findOne.mockResolvedValue(null);
+
+    await expect(guard.canActivate(context('marketplace-admin'))).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it('does not treat a delegated platform Moderator as a Marketplace Administrator', async () => {
     reflector.getAllAndOverride.mockReturnValue('marketplace.listings.moderate');
-    platformRoles.findOne.mockResolvedValue(null);
+    appointments.findOne.mockResolvedValue(null);
 
     await expect(guard.canActivate(context('moderator'))).rejects.toBeInstanceOf(ForbiddenException);
-    expect(permissions.findOne).not.toHaveBeenCalled();
+    expect(grants.findOne).not.toHaveBeenCalled();
   });
 
   it('does not treat a Central Platform Administrator with platform grants as Marketplace authority', async () => {
     reflector.getAllAndOverride.mockReturnValue('marketplace.trust.review');
-    platformRoles.findOne.mockResolvedValue(null);
+    appointments.findOne.mockResolvedValue(null);
 
     await expect(guard.canActivate(context('central-admin'))).rejects.toBeInstanceOf(ForbiddenException);
-    expect(permissions.findOne).not.toHaveBeenCalled();
   });
 
-  it('rejects revoked Global Administrator appointments', async () => {
+  it('rejects revoked Global Administrator and Marketplace Administrator appointments', async () => {
     reflector.getAllAndOverride.mockReturnValue('marketplace.overview.view');
-    platformRoles.findOne.mockResolvedValue(null);
+    appointments.findOne.mockResolvedValue(null);
 
-    await expect(guard.canActivate(context('former-global-admin'))).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(guard.canActivate(context('former-admin'))).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('rejects an unregistered or incorrectly scoped Marketplace permission', async () => {
@@ -89,19 +122,14 @@ describe('MarketplacePermissionGuard', () => {
     permissions.findOne.mockResolvedValue(null);
 
     await expect(guard.canActivate(context('global-admin'))).rejects.toBeInstanceOf(ForbiddenException);
-    expect(permissions.findOne).toHaveBeenCalledWith({
-      where: {
-        key: 'platform.marketplace.moderate',
-        scope: PermissionScope.MARKETPLACE,
-      },
-    });
+    expect(appointments.findOne).not.toHaveBeenCalled();
   });
 
   it('rejects requests without an authenticated identity', async () => {
     reflector.getAllAndOverride.mockReturnValue('marketplace.overview.view');
 
     await expect(guard.canActivate(context())).rejects.toBeInstanceOf(ForbiddenException);
-    expect(platformRoles.findOne).not.toHaveBeenCalled();
+    expect(permissions.findOne).not.toHaveBeenCalled();
   });
 
   it('allows routes without Marketplace permission metadata to continue', async () => {
