@@ -8,7 +8,7 @@ A person has one AssetPass user account. Individual ownership and organization p
 
 ## Authorization boundaries
 
-- Platform scope: existing `platform_roles` remains authoritative for Platform Owner and Platform Administrator. The Platform Owner is the global authority and bypasses delegated platform permission checks. Platform Administrators receive only explicitly granted platform permissions.
+- Platform scope: `platform_roles` remains authoritative for the protected Global Administrator and delegated platform appointments. Global Administrator has the full registered platform operational permission set; every other appointment receives only explicit grants within that role's hard permission ceiling.
 - Organization scope: membership and organization role assignments are always scoped to one organization. An organization role never grants platform authority.
 - Personal scope: personal resources are limited to the authenticated user.
 
@@ -28,14 +28,14 @@ A person has one AssetPass user account. Individual ownership and organization p
 - `permissions`: permission catalogue with explicit platform, organization or personal scope.
 - `organization_membership_roles`: role assignments to a membership.
 - `organization_role_permissions`: organization role-to-permission grants.
-- `platform_role_permissions`: explicit permission grants for the existing Platform Administrator role. Existing `platform_roles` is not duplicated.
+- `platform_role_permissions`: explicit permission grants for delegated platform appointments. Existing `platform_roles` remains the appointment source; it is not duplicated.
 
 ## Security invariants
 
 - Password hashes, access tokens and refresh tokens are never exposed by directory endpoints.
 - Registration does not grant access before approval.
 - Organization role assignment must be checked against the membership's organization.
-- Platform permissions are granted only by the Platform Owner.
+- Delegated platform permissions are assigned only through Global Administrator authority and remain constrained by each appointment's hard permission ceiling. Global Administrator succession and the bootstrap record remain protected.
 - The Platform Owner bootstrap and existing owner record are not recreated or modified by this module.
 - All state-changing organization decisions are audited.
 - TypeORM schema synchronization remains disabled; schema changes are migration-only.
