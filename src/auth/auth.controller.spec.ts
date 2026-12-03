@@ -48,6 +48,7 @@ describe('AuthController', () => {
   let authCookies: {
     refreshCookieName: string;
     csrfCookieName: string;
+    csrfScopeCookieName: string;
     createCsrfToken: jest.Mock;
     isValidCsrfToken: jest.Mock;
     setCsrfCookie: jest.Mock;
@@ -147,6 +148,7 @@ describe('AuthController', () => {
     authCookies = {
       refreshCookieName: 'assetpass_refresh',
       csrfCookieName: 'assetpass_csrf',
+      csrfScopeCookieName: 'assetpass_csrf_scope',
       createCsrfToken: jest.fn().mockReturnValue(csrfToken),
       isValidCsrfToken: jest.fn(
         (token: unknown) =>
@@ -224,10 +226,11 @@ describe('AuthController', () => {
   });
 
   describe('csrf bootstrap', () => {
-    it('reuses a valid CSRF cookie without resetting it', () => {
+    it('reuses a valid CSRF cookie only after its current API-wide scope is marked', () => {
       const request = makeRequest({
         cookies: {
           assetpass_csrf: csrfToken,
+          assetpass_csrf_scope: 'v2',
         },
       });
 
@@ -246,6 +249,19 @@ describe('AuthController', () => {
         'Cache-Control',
         'no-store',
       );
+    });
+
+    it('replaces a legacy auth-path cookie when the current scope marker is absent', () => {
+      const result = controller.getCsrfToken(
+        makeRequest({
+          cookies: { assetpass_csrf: csrfToken },
+        }),
+        response as unknown as Response,
+      );
+
+      expect(result).toEqual({ csrfToken });
+      expect(authCookies.createCsrfToken).toHaveBeenCalledTimes(1);
+      expect(authCookies.setCsrfCookie).toHaveBeenCalledWith(response, csrfToken);
     });
 
     it('creates and sets a CSRF cookie when one is missing', () => {

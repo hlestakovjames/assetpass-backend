@@ -233,7 +233,7 @@ describe('Authentication HTTP integration (e2e)', () => {
 
       const cookies = response.headers['set-cookie'] as string[];
 
-      expect(cookies).toHaveLength(2);
+      expect(cookies).toHaveLength(4);
       expect(cookies.join(';')).toContain(
         `${refreshCookie}=integration-refresh-token`,
       );
@@ -253,6 +253,17 @@ describe('Authentication HTTP integration (e2e)', () => {
       expect(csrf).not.toContain('HttpOnly');
       expect(csrf).toContain('Path=/api/v1');
       expect(csrf).toContain('SameSite=Lax');
+
+      const csrfScope = cookies.find((cookie) =>
+        cookie.startsWith('assetpass_csrf_scope='),
+      );
+      expect(csrfScope).toContain('assetpass_csrf_scope=v2');
+      expect(csrfScope).toContain('Path=/api/v1');
+
+      const legacyCsrfCleanup = cookies.find((cookie) =>
+        cookie.startsWith(`${csrfCookie}=; Path=/api/v1/auth`),
+      );
+      expect(legacyCsrfCleanup).toContain('Expires=Thu, 01 Jan 1970');
 
       expect(authService.validateCredentials).toHaveBeenCalledWith(
         identity.email,

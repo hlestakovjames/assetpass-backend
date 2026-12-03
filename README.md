@@ -402,3 +402,7 @@ The Global User Management API is a read-only directory protected by the purpose
 ### Effective platform permissions in `/auth/me`
 
 The authenticated identity response includes `platformPermissions`: Global Administrator receives the registered platform permission catalogue; every other active platform appointment receives only explicit grants attached to its active role assignments and allowed by each role's permission ceiling. The frontend may use this list to shape Platform Administration navigation, but backend endpoint guards remain authoritative. Sensitive directory and evidence access continues to require its separate purpose-bound grant.
+
+## CSRF cookie scope migration
+
+The browser CSRF cookie is scoped to `/api/v1` so it accompanies protected requests across authentication, Individual, Organisation and Platform workspace routes. The former cookie scope was `/api/v1/auth`; browsers may retain that legacy cookie after an upgrade. The `GET /api/v1/auth/csrf` bootstrap endpoint therefore requires the `assetpass_csrf_scope=v2` marker before reusing a token. If the marker is absent, it issues a new API-wide CSRF token, sets the scope marker, and expires the legacy auth-only cookie. Logout and password-reset cleanup expire both cookie scopes and the marker. This migration does not relax Origin validation or the cookie/header token equality requirement.
