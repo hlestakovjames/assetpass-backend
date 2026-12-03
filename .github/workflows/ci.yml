@@ -760,6 +760,20 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Roll back Marketplace Administrator appointment migration
+        run: npm run migration:revert
+      - name: Verify Marketplace Administrator appointment migration rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $marketplace_admin_appointment_rollback$
+          BEGIN
+            IF to_regclass('public.marketplace_administrator_permissions') IS NOT NULL
+              OR to_regclass('public.marketplace_administrator_appointments') IS NOT NULL THEN
+              RAISE EXCEPTION 'Marketplace Administrator appointment tables remained after rollback.';
+            END IF;
+          END;
+          $marketplace_admin_appointment_rollback$;
+          SQL
       - name: Roll back Marketplace administration permission catalog migration
         run: npm run migration:revert
       - name: Verify Marketplace administration permission catalog rollback
