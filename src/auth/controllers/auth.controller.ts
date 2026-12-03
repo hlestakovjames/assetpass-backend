@@ -2,10 +2,13 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
   HttpStatus,
+  NotFoundException,
+  Param,
   Post,
   Patch,
   Req,
@@ -279,6 +282,41 @@ export class AuthController {
     this.authCookies.clearAuthCookies(response);
   }
 
+
+  @Get('sessions')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  listSessions(@Req() request: AuthenticatedRequest) {
+    return this.refreshTokenService.listActiveSessions(
+      request.user.id,
+      request.user.sessionId,
+    );
+  }
+
+  @Delete('sessions/:sessionId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @UseGuards(JwtAuthGuard, CookieCsrfGuard)
+  async revokeSession(
+    @Param('sessionId') sessionId: string,
+    @Req() request: AuthenticatedRequest,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId)) {
+      throw new BadRequestException('Invalid session identifier.');
+    }
+
+    const revoked = await this.refreshTokenService.revokeSession(
+      request.user.id,
+      sessionId,
+      this.getSessionMetadata(request),
+    );
+    if (!revoked) throw new NotFoundException('The active session could not be found.');
+
+    if (sessionId === request.user.sessionId) {
+      this.authCookies.clearAuthCookies(response);
+    }
+    response.setHeader('Cache-Control', 'no-store');
+  }
 
   @Get('application-entitlements')
   @UseGuards(JwtAuthGuard)
