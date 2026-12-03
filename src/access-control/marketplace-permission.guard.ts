@@ -67,7 +67,7 @@ export class MarketplacePermissionGuard implements CanActivate {
     }
 
     const grant = await this.marketplaceGrants.findOne({
-      where: { appointmentId: appointment.id, permissionId: permission.id },
+      where: { appointmentId: appointment.id, permissionId: permission.id, revokedAt: IsNull() },
     });
     if (!grant) {
       throw new ForbiddenException('The Marketplace Administrator appointment does not include this permission.');
