@@ -711,6 +711,58 @@ jobs:
 
           ROLLBACK;
           SQL
+      - name: Verify Marketplace permission scope and administration catalog
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $marketplace_permission_catalog$
+          DECLARE
+            marketplace_permission_count integer;
+            scope_type text;
+          BEGIN
+            SELECT data_type INTO scope_type
+            FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'permissions' AND column_name = 'scope';
+            IF scope_type <> 'character varying' THEN
+              RAISE EXCEPTION 'Permission scope must use the extensible constrained string representation.';
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'CHK_permissions_scope' AND conrelid = 'public.permissions'::regclass
+            ) THEN
+              RAISE EXCEPTION 'Permission scope integrity constraint is missing.';
+            END IF;
+            SELECT COUNT(*) INTO marketplace_permission_count
+            FROM permissions
+            WHERE scope = 'marketplace'
+              AND key = ANY(ARRAY[
+                'marketplace.overview.view', 'marketplace.listings.review',
+                'marketplace.listings.moderate', 'marketplace.participants.manage',
+                'marketplace.trust.review', 'marketplace.disputes.manage',
+                'marketplace.policies.manage', 'marketplace.analytics.view',
+                'marketplace.settings.manage'
+              ]);
+            IF marketplace_permission_count <> 9 THEN
+              RAISE EXCEPTION 'Expected nine Marketplace administration permissions; found %.', marketplace_permission_count;
+            END IF;
+            IF NOT EXISTS (
+              SELECT 1 FROM permissions
+              WHERE key = 'platform.marketplace.moderate' AND scope = 'platform'
+            ) THEN
+              RAISE EXCEPTION 'Existing platform.marketplace.moderate permission was not preserved.';
+            END IF;
+            IF to_regclass('public.marketplace_administrator_appointments') IS NULL
+              OR to_regclass('public.marketplace_administrator_permissions') IS NULL THEN
+              RAISE EXCEPTION 'Marketplace Administrator appointment tables are missing.';
+            END IF;
+          END;
+          $marketplace_permission_catalog$;
+          SQL
+      - name: Roll back Marketplace Administrator appointment migration
+        run: npm run migration:revert
+      - name: Roll back Marketplace administration permission catalog migration
+        run: npm run migration:revert
+      - name: Roll back Marketplace permission scope migration
+        run: npm run migration:revert
       - name: Roll back email-verification enforcement flag migration
         run: npm run migration:revert
       - name: Verify email-verification enforcement flag rollback
