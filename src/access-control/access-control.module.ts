@@ -12,6 +12,10 @@ import { PlatformAccessController } from './platform-access.controller';
 import { PlatformRoleAssignmentsController } from './platform-role-assignments.controller';
 import { PlatformUsersController } from './platform-users.controller';
 import { PlatformPermissionGuard } from './platform-permission.guard';
+import { MarketplacePermissionGuard } from './marketplace-permission.guard';
+import { MarketplaceAdministratorAppointment } from './entities/marketplace-administrator-appointment.entity';
+import { MarketplaceAdministratorPermission } from './entities/marketplace-administrator-permission.entity';
+import { MarketplaceAdministratorsController } from './marketplace-administrators.controller';
 import { PlatformSensitiveAccessGrant } from './entities/platform-sensitive-access-grant.entity';
 import { PlatformSensitiveAccessController } from './platform-sensitive-access.controller';
 import { PlatformSensitiveAccessService } from './platform-sensitive-access.service';
@@ -21,14 +25,16 @@ import { PlatformSensitiveAccessService } from './platform-sensitive-access.serv
     PlatformRole, PlatformRolePermission, OrganizationRole,
     OrganizationMembershipRole, OrganizationRolePermission, Permission,
     User, PlatformAuditLog, PlatformSensitiveAccessGrant,
+    MarketplaceAdministratorAppointment, MarketplaceAdministratorPermission,
   ])],
   controllers: [
     PlatformAccessController,
     PlatformRoleAssignmentsController,
     PlatformUsersController,
     PlatformSensitiveAccessController,
+    MarketplaceAdministratorsController,
   ],
-  providers: [PlatformPermissionGuard, PlatformSensitiveAccessService],
-  exports: [TypeOrmModule, PlatformPermissionGuard, PlatformSensitiveAccessService],
+  providers: [PlatformPermissionGuard, MarketplacePermissionGuard, PlatformSensitiveAccessService],
+  exports: [TypeOrmModule, PlatformPermissionGuard, MarketplacePermissionGuard, PlatformSensitiveAccessService],
 })
 export class AccessControlModule {}

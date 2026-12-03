@@ -92,8 +92,9 @@ describe('IdentityResolutionService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
-        { key: 'platform.users.view' },
-        { key: 'platform.organizations.review' },
+        { key: 'platform.users.view', scope: 'platform', role: null, appointment_id: null },
+        { key: 'platform.organizations.review', scope: 'platform', role: null, appointment_id: null },
+        { key: 'marketplace.overview.view', scope: 'marketplace', role: null, appointment_id: null },
       ])
       .mockResolvedValueOnce([{ id: 'individual-1', status: 'active' }]);
 
@@ -121,7 +122,7 @@ describe('IdentityResolutionService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ role: 'Central Platform Administrator', key: 'platform.users.read' }])
+      .mockResolvedValueOnce([{ role: 'Central Platform Administrator', key: 'platform.users.read', scope: 'platform', appointment_id: null }])
       .mockResolvedValueOnce([]);
 
     const result = await service.resolve(user);
@@ -145,11 +146,11 @@ describe('IdentityResolutionService', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([
-        { role: 'Executive/Corporate Management', key: 'platform.overview.view' },
-        { role: 'Executive/Corporate Management', key: 'platform.analytics.assets.view' },
-        { role: 'Executive/Corporate Management', key: 'platform.users.read' },
-        { role: 'Moderator', key: 'platform.marketplace.moderate' },
-        { role: 'Moderator', key: 'platform.organizations.read' },
+        { role: 'Executive/Corporate Management', key: 'platform.overview.view', scope: 'platform', appointment_id: null },
+        { role: 'Executive/Corporate Management', key: 'platform.analytics.assets.view', scope: 'platform', appointment_id: null },
+        { role: 'Executive/Corporate Management', key: 'platform.users.read', scope: 'platform', appointment_id: null },
+        { role: 'Moderator', key: 'platform.marketplace.moderate', scope: 'platform', appointment_id: null },
+        { role: 'Moderator', key: 'platform.organizations.read', scope: 'platform', appointment_id: null },
       ])
       .mockResolvedValueOnce([]);
 
@@ -167,6 +168,44 @@ describe('IdentityResolutionService', () => {
     expect(query.mock.calls[4][0]).toContain('INNER JOIN platform_role_permissions');
     expect(query.mock.calls[4][0]).toContain("p.scope = 'platform'");
     expect(query.mock.calls[4][1]).toEqual([user.id]);
+  });
+
+  it('resolves Marketplace Administrator permissions as a separate scoped appointment', async () => {
+    query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          role: null,
+          key: 'marketplace.overview.view',
+          scope: 'marketplace',
+          appointment_id: 'marketplace-appointment-1',
+        },
+        {
+          role: null,
+          key: 'marketplace.listings.review',
+          scope: 'marketplace',
+          appointment_id: 'marketplace-appointment-1',
+        },
+      ])
+      .mockResolvedValueOnce([]);
+
+    const result = await service.resolve(user);
+
+    expect(result.marketplaceAdministrator).toEqual({
+      active: true,
+      appointmentId: 'marketplace-appointment-1',
+      permissions: ['marketplace.overview.view', 'marketplace.listings.review'],
+    });
+    expect(result.marketplaceAdministration).toEqual({
+      globalAdministrator: false,
+      active: true,
+      appointmentId: 'marketplace-appointment-1',
+      permissions: ['marketplace.overview.view', 'marketplace.listings.review'],
+    });
+    expect(result.platformPermissions).toEqual([]);
   });
 
   it('keeps a pending organization visible without granting an active organization workspace', async () => {

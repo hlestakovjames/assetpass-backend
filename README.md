@@ -406,3 +406,18 @@ The authenticated identity response includes `platformPermissions`: Global Admin
 ## CSRF cookie scope migration
 
 The browser CSRF cookie is scoped to `/api/v1` so it accompanies protected requests across authentication, Individual, Organisation and Platform workspace routes. The former cookie scope was `/api/v1/auth`; browsers may retain that legacy cookie after an upgrade. The `GET /api/v1/auth/csrf` bootstrap endpoint therefore requires the `assetpass_csrf_scope=v2` marker before reusing a token. If the marker is absent, it issues a new API-wide CSRF token, sets the scope marker, and expires the legacy auth-only cookie. Logout and password-reset cleanup expire both cookie scopes and the marker. This migration does not relax Origin validation or the cookie/header token equality requirement.
+
+## Marketplace administration authority — Phase 3 and Part 4 foundation
+
+Marketplace administration is a separate authorization scope from Platform, Organisation and Personal permissions. The existing `platform.marketplace.moderate` permission remains Platform-scoped and does not satisfy Marketplace control-plane authorization.
+
+- `PermissionScope.MARKETPLACE` uses a constrained string-backed database scope, with a database check constraint and nine registered `marketplace.*` permissions.
+- `MarketplacePermissionGuard` requires the requested permission to exist in the Marketplace scope. It permits the protected Global Administrator appointment or a separate active Marketplace Administrator appointment carrying that exact permission.
+- Marketplace Administrator appointments are independent of Platform roles. Assignment is restricted to active, email-verified accounts; assignment, permission replacement and revocation require a reason and write to the existing platform audit log.
+- The appointment-management API is `/api/v1/platform/marketplace-administrators`. Candidate and appointment directory reads retain the separate purpose-bound `platform_user_directory` access requirement; Marketplace settings authority alone does not expose the global user directory.
+- The authenticated identity response exposes `marketplaceAdministrator.active`, its appointment ID and its exact Marketplace permission keys. This is a navigation/claim aid only; backend guards remain authoritative.
+- The existing App platform-role ceilings and Platform authorization guard remain separate. Marketplace permissions do not grant App administration, organisation governance, legal ownership, asset custody, seller/listing capability or unrestricted private-record access.
+
+The Marketplace Administrator appointment schema and permission catalogue are additive migrations. They must be applied through the approved migration/release process before deploying code that queries the new tables. No production migration, bootstrap operation, environment change or deployment is performed by this branch.
+
+Seller/listing authority is intentionally not represented by these administration permissions. A dedicated backend seller capability and listing workflow contract must be implemented before Seller dashboard access is enabled.

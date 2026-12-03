@@ -8,7 +8,12 @@ import { isPermissionWithinPlatformRoleCeiling } from '../access-control/platfor
 
 type PlatformRoleRow = { role: string };
 type PermissionRow = { key: string };
-type PlatformPermissionGrantRow = { role: string; key: string };
+type MarketplaceAuthorizationRow = {
+  role: string | null;
+  key: string;
+  scope: 'platform' | 'marketplace';
+  appointment_id: string | null;
+};
 type ApplicationEntitlementRow = { application_key: 'assetpass_app' | 'marketplace'; granted_at: Date | string };
 type MarketplaceRepresentationRow = {
   grant_id: string;
@@ -160,6 +165,9 @@ export class IdentityResolutionService {
         grantedAt: activeEntitlements.get('marketplace') ?? null,
       },
     };
+    const platformRoles = platformRoleRows.map((row) => row.role);
+    const isGlobalAdministrator = platformRoles.includes('Global Administrator');
+
     const marketplaceOrganizationRepresentations = marketplaceRepresentationRows.map((row) => ({
       grantId: row.grant_id,
       organizationId: row.organization_id,
@@ -169,40 +177,61 @@ export class IdentityResolutionService {
       authorityBasis: row.authority_basis,
     }));
 
-    const platformRoles = platformRoleRows.map((row) => row.role);
-    const isGlobalAdministrator = platformRoles.includes('Global Administrator');
-    let platformPermissions: string[];
-    if (isGlobalAdministrator) {
-      const permissionRows = await this.dataSource.query<PermissionRow[]>(
-        `SELECT key FROM permissions WHERE scope = 'platform' ORDER BY key ASC`,
-      );
-      platformPermissions = permissionRows.map((row) => row.key);
-    } else {
-      // Resolve grants across every active platform role, then apply the same
-      // per-role permission ceiling used by PlatformPermissionGuard. Do not
-      // infer permissions from role names or combine grants across roles.
-      const permissionRows = await this.dataSource.query<PlatformPermissionGrantRow[]>(
-        `SELECT DISTINCT pr.role, p.key
-         FROM platform_roles pr
-         INNER JOIN platform_role_permissions prp ON prp.platform_role_id = pr.id
-         INNER JOIN permissions p ON p.id = prp.permission_id
-         WHERE pr.user_id = $1
-           AND pr.revoked_at IS NULL
-           AND p.scope = 'platform'
-         ORDER BY p.key ASC, pr.role ASC`,
-        [user.id],
-      );
-      platformPermissions = [...new Set(
-        permissionRows
-          .filter((row) =>
-            isPermissionWithinPlatformRoleCeiling(
-              row.role as PlatformRoleName,
-              row.key,
-            ),
-          )
-          .map((row) => row.key),
-      )];
-    }
+    const authorizationRows = await this.dataSource.query<MarketplaceAuthorizationRow[]>(
+      isGlobalAdministrator
+        ? `SELECT key, scope, NULL::varchar AS role, NULL::uuid AS appointment_id
+           FROM permissions
+           WHERE scope IN ('platform', 'marketplace')
+           ORDER BY scope ASC, key ASC`
+        : `SELECT DISTINCT pr.role, p.key, p.scope, NULL::uuid AS appointment_id
+           FROM platform_roles pr
+           INNER JOIN platform_role_permissions prp ON prp.platform_role_id = pr.id
+           INNER JOIN permissions p ON p.id = prp.permission_id
+           WHERE pr.user_id = $1
+             AND pr.revoked_at IS NULL
+             AND p.scope = 'platform'
+           UNION ALL
+           SELECT DISTINCT NULL::varchar AS role, permission.key, permission.scope,
+                  appointment.id AS appointment_id
+           FROM marketplace_administrator_appointments appointment
+           INNER JOIN marketplace_administrator_permissions grant_row
+             ON grant_row.appointment_id = appointment.id
+             AND grant_row.revoked_at IS NULL
+           INNER JOIN permissions permission
+             ON permission.id = grant_row.permission_id
+             AND permission.scope = 'marketplace'
+           WHERE appointment.user_id = $1
+             AND appointment.revoked_at IS NULL
+           ORDER BY scope ASC, key ASC`,
+      isGlobalAdministrator ? [] : [user.id],
+    );
+
+    const marketplaceAdministratorRows = authorizationRows.filter(
+      (row) => row.scope === 'marketplace' && row.appointment_id !== null,
+    );
+    const marketplaceAdministrator = marketplaceAdministratorRows.length
+      ? {
+          active: true,
+          appointmentId: marketplaceAdministratorRows[0].appointment_id,
+          permissions: [...new Set(marketplaceAdministratorRows.map((row) => row.key))],
+        }
+      : { active: false, appointmentId: null, permissions: [] as string[] };
+    const marketplaceAdministration = {
+      globalAdministrator: isGlobalAdministrator,
+      active: isGlobalAdministrator || marketplaceAdministrator.active,
+      appointmentId: marketplaceAdministrator.appointmentId,
+      permissions: isGlobalAdministrator
+        ? authorizationRows.filter((row) => row.scope === 'marketplace').map((row) => row.key)
+        : marketplaceAdministrator.permissions,
+    };
+
+    const platformPermissions = [...new Set(
+      authorizationRows
+        .filter((row) => row.scope === 'platform')
+        .filter((row) => isGlobalAdministrator ||
+          isPermissionWithinPlatformRoleCeiling(row.role as PlatformRoleName, row.key))
+        .map((row) => row.key),
+    )];
 
     const individualWorkspaceRows = await this.dataSource.query<IndividualWorkspaceRow[]>(
       `SELECT id, status
@@ -310,6 +339,8 @@ export class IdentityResolutionService {
       ...identity,
       applicationEntitlements,
       marketplaceOrganizationRepresentations,
+      marketplaceAdministrator,
+      marketplaceAdministration,
       profile: profile ? {
         firstName: profile.firstName,
         middleName: profile.middleName,
