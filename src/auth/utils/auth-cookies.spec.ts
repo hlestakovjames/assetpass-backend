@@ -29,6 +29,11 @@ describe('AuthCookies host-only browser session contract', () => {
     expect(cookies.refreshCookieOptions).not.toHaveProperty('domain');
     expect(cookies.csrfCookieOptions).not.toHaveProperty('domain');
     expect(cookies.csrfCookieOptions.path).toBe('/api/v1');
+    expect(cookies.csrfScopeCookieName).toBe('assetpass_csrf_scope');
+    expect(cookies.csrfScopeCookieOptions).toMatchObject({
+      httpOnly: false, secure: true, sameSite: 'lax', path: '/api/v1',
+    });
+    expect(cookies.legacyCsrfCookieOptions.path).toBe('/api/v1/auth');
     expect(cookies.refreshCookieOptions.path).toBe('/api/v1/auth');
   });
 
@@ -59,6 +64,16 @@ describe('AuthCookies host-only browser session contract', () => {
       'assetpass_csrf',
       'a'.repeat(43),
       cookies.csrfCookieOptions,
+    );
+    expect(response.cookie).toHaveBeenNthCalledWith(
+      3,
+      'assetpass_csrf_scope',
+      'v2',
+      cookies.csrfScopeCookieOptions,
+    );
+    expect(response.clearCookie).toHaveBeenCalledWith(
+      'assetpass_csrf',
+      cookies.legacyCsrfCookieOptions,
     );
   });
 });
