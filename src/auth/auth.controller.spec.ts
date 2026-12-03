@@ -31,6 +31,8 @@ describe('AuthController', () => {
     createSession: jest.Mock;
     rotate: jest.Mock;
     revoke: jest.Mock;
+    listActiveSessions: jest.Mock;
+    revokeSession: jest.Mock;
     revokeAllForUser: jest.Mock;
   };
 
@@ -131,6 +133,8 @@ describe('AuthController', () => {
         user: identity,
       }),
       revoke: jest.fn().mockResolvedValue(undefined),
+      listActiveSessions: jest.fn().mockResolvedValue([{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', isCurrent: true }]),
+      revokeSession: jest.fn().mockResolvedValue(true),
       revokeAllForUser: jest.fn().mockResolvedValue(2),
     };
 
@@ -192,6 +196,35 @@ describe('AuthController', () => {
       expect(applicationEntitlements.optInIndividualApp).toHaveBeenCalledWith(identity.id, body);
     });
   });
+
+  describe('account session management', () => {
+    it('lists active sessions for the authenticated identity and marks its current session', () => {
+      const request = makeRequest({ user: { ...identity, sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } });
+      const result = controller.listSessions(request);
+      expect(result).toEqual([{ id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', isCurrent: true }]);
+      expect(refreshTokenService.listActiveSessions).toHaveBeenCalledWith(identity.id, request.user.sessionId);
+    });
+
+    it('revokes a selected session and clears cookies when it is the current session', async () => {
+      const sessionId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+      const request = makeRequest({ user: { ...identity, sessionId } });
+      const response = makeResponse();
+      await expect(controller.revokeSession(sessionId, request, response)).resolves.toBeUndefined();
+      expect(refreshTokenService.revokeSession).toHaveBeenCalledWith(identity.id, sessionId, {
+        sourceIp: '127.0.0.1',
+        userAgent: 'AssetPass test client',
+      });
+      expect(authCookies.clearAuthCookies).toHaveBeenCalledWith(response);
+      expect(response.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    });
+
+    it('rejects malformed session identifiers before calling the service', async () => {
+      await expect(controller.revokeSession('not-a-uuid', makeRequest({ user: identity }), makeResponse()))
+        .rejects.toThrow(BadRequestException);
+      expect(refreshTokenService.revokeSession).not.toHaveBeenCalled();
+    });
+  });
+
   describe('registration channel attribution', () => {
     it('derives Marketplace registration from the trusted request Origin', () => {
       const body = { accountType: 'individual', firstName: 'Market', lastName: 'Participant', email: 'market@example.test', password: 'a-secure-password-123', termsAccepted: true, privacyNoticeAcknowledged: true, marketplaceTermsAccepted: true, marketplaceParticipationAccepted: true };
