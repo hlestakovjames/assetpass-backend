@@ -1,59 +1,76 @@
-# Identity, organization and access model
+# Identity, Organisation and Access Model
 
-Status: implementation contract (work in progress). This document describes the first backend foundation; it does not claim that all workspace or registration workflows are complete.
+**Status:** Source-aligned implementation guide for backend `main` (4 December 2026).  
+**Authority:** Backend source, TypeORM migrations, approved AssetPass requirements and the central role/permission matrix. This document describes implemented foundations and keeps target-only capabilities explicit.
 
 ## Identity model
 
-A person has one AssetPass user account. Individual ownership and organization participation are contexts attached to that identity, not separate login accounts. One user may own personal assets and hold different roles in several organizations.
+A human has one central AssetPass user identity across the App, Marketplace and Account Center. Product participation is represented through independent application entitlements and product-specific consent; it does not create duplicate user/password stores.
 
-## Authorization boundaries
+An organisation is an independent principal. A person's membership, organisational role, representative grant, platform appointment and Marketplace appointment are separate relationships with different scopes. A role label or membership alone is not proof of authority for a consequential action.
 
-- Platform scope: `platform_roles` remains authoritative for the protected Global Administrator and delegated platform appointments. Global Administrator has the full registered platform operational permission set; every other appointment receives only explicit grants within that role's hard permission ceiling.
-- Organization scope: membership and organization role assignments are always scoped to one organization. An organization role never grants platform authority.
-- Personal scope: personal resources are limited to the authenticated user.
+## Registration and activation
 
-## Organization onboarding
+- The shared `POST /api/v1/auth/register` endpoint derives the source application from the validated browser `Origin`. The request body cannot choose or spoof the App/Marketplace registration channel.
+- New individual registrations use the central identity service and require email verification before protected account access is activated. Marketplace registration may grant Marketplace entitlement according to the source application policy; App entitlement is not inferred from Marketplace login.
+- Organisation-first Marketplace onboarding is separate from individual account creation. The application can be submitted without first creating a personal AssetPass account. The named representative's mailbox must be verified before organisation review; this proves mailbox control only.
+- Organisation review, evidence assessment, organisation status, representative authority, membership and product entitlements remain separate controls. Approval or mailbox verification must not be described as automatic legal verification or automatic unrestricted workspace access.
+- The verified representative-email proof can be reused when the same named representative later creates a central account with the same verified email, subject to the implemented matching rules.
+- Existing unverified accounts retain the migration/backfill behavior documented in the registration policy. Do not extend enforcement to them without the required impact review.
 
-1. An authenticated user submits an organization registration.
-2. The organization is created as `pending_review`; the submitting user's membership is `pending`.
-3. A platform authority reviews the registration.
-4. Approval activates the organization and membership, then assigns the system Organization Owner role to the submitting user.
-5. Rejection records a decision note and rejects the pending membership. No organization workspace is granted.
+## Organisation onboarding and access
 
-## First data model
+Backend source includes:
+- controlled type-first organisation registration rules and server-side validation;
+- account-free organisation onboarding sessions with scoped, expiring access;
+- private evidence metadata and upload/download boundaries;
+- organisation review and post-approval claim/linking controls;
+- organisation memberships, invitations, rejoin and role assignment;
+- append-only membership lifecycle history;
+- relational country/region/city reference data;
+- organisation Marketplace participation consent and representative grants.
 
-- `organizations`: registration identity, contact details, status and review metadata.
-- `organization_memberships`: user-to-organization relationship and lifecycle status.
-- `organization_roles`: system role templates and organization-scoped custom roles.
-- `permissions`: permission catalogue with explicit platform, organization or personal scope.
-- `organization_membership_roles`: role assignments to a membership.
-- `organization_role_permissions`: organization role-to-permission grants.
-- `platform_role_permissions`: explicit permission grants for delegated platform appointments. Existing `platform_roles` remains the appointment source; it is not duplicated.
+Organisation workspace availability is based on current organisation status, membership state and effective permissions. A claim or application session does not itself grant membership or operational permissions. Organisation permission checks must remain scoped to the selected organisation and action.
+
+## Platform and Marketplace authority
+
+- **Global Administrator** is the highest platform RBAC role and retains all registered platform-scoped operational permissions.
+- **Platform Owner** is the ownership description/title associated with that top authority, not a separate operational RBAC role.
+- **Central Platform Administrator** is a delegated platform appointment with individually granted permissions and a hard permission ceiling.
+- **Marketplace Administrator** is a separate Marketplace-scoped appointment with explicit Marketplace permission grants. It is not a Platform Role or organisation role.
+- Backend `main` contains the Marketplace permission scope/catalogue, appointment and permission entities, appointment-management controller and exact-permission guard. The current identity-resolution response does not yet expose a `marketplacePermissions` claim, so frontend navigation must not infer or fabricate Marketplace Administrator access.
+- Founding Owner is not a platform operational role and must not be conflated with Global Administrator.
+
+Platform-wide authority does not grant unrestricted access to private organisation or personal records. Sensitive directory/evidence access remains separately purpose-bound, resource-scoped and audited.
+
+## API and source ownership
+
+The controllers and services are the executable contract. Relevant source locations include:
+
+- `src/auth/controllers/auth.controller.ts` — registration, email verification, login, profile, password and session routes.
+- `src/auth/registration.service.ts` and `src/auth/identity-resolution.service.ts` — registration policy and resolved identity/context.
+- `src/organizations/organization-onboarding.controller.ts` — restricted organisation onboarding session operations.
+- `src/organizations/organizations.controller.ts` and `src/organizations/platform-organizations.controller.ts` — organisation and platform review operations.
+- `src/access-control/marketplace-administrators.controller.ts` — Global Administrator control-plane management of Marketplace Administrator appointments and grants.
+- `src/access-control/marketplace-permission.guard.ts` — exact Marketplace permission enforcement.
+- `src/database/migrations/` — authoritative migration history.
+
+Do not copy a route from an architecture proposal into this implementation guide unless it exists in the current controller source. Use the central API catalogue for target contracts and label proposals as such.
 
 ## Security invariants
 
-- Password hashes, access tokens and refresh tokens are never exposed by directory endpoints.
-- Registration does not grant access before approval.
-- Organization role assignment must be checked against the membership's organization.
-- Delegated platform permissions are assigned only through Global Administrator authority and remain constrained by each appointment's hard permission ceiling. Global Administrator succession and the bootstrap record remain protected.
-- The Platform Owner bootstrap and existing owner record are not recreated or modified by this module.
-- All state-changing organization decisions are audited.
-- TypeORM schema synchronization remains disabled; schema changes are migration-only.
+- Password hashes, refresh tokens and token hashes are never returned by identity or directory APIs.
+- Refresh sessions are host-only, rotated, revocable and protected by browser-Origin/CSRF controls.
+- The App, Marketplace and Account Center maintain separate browser session families; no shared parent-domain refresh cookie or ad hoc token transfer is permitted.
+- Email verification proves mailbox control only.
+- Membership, employment, custody, possession, application entitlement and organisation representation are not interchangeable.
+- Platform and Marketplace permission scopes are distinct; Marketplace permissions do not grant App/platform authority.
+- Private identity, organisation and evidence records require the applicable permission and purpose-bound sensitive-access grant.
+- TypeORM schema synchronization remains disabled. Schema changes are migration-only and require reviewed, additive migrations.
+- Do not rerun the one-time Global Administrator bootstrap against an existing installation.
 
-## API foundation
+## Source and release status
 
-- `POST /api/v1/organizations`: submit a registration as the authenticated user.
-- `GET /api/v1/organizations/mine`: list the caller's pending and active organization contexts.
-- `GET /api/v1/platform/organizations`: list organizations (permission: `platform.organizations.read`).
-- `PATCH /api/v1/platform/organizations/:id/status`: review an organization (permission: `platform.organizations.review`).
-- `GET /api/v1/platform/users`: global user directory (permission: `platform.users.read`).
-- `GET /api/v1/platform/permissions` and administrator permission endpoints: delegated platform permission management.
+Backend `main` contains 37 TypeORM migration files as of 4 December 2026. That source inventory is not proof that every environment has applied every migration. Production migration state, Vercel deployment, environment variables and live browser behavior must be verified separately.
 
-This is a staged foundation. Organization member invitations, organization role editing, individual workspace APIs and registration UI are subsequent implementation work.
-
-
-## Effective platform permissions in the authenticated identity
-
-The `/auth/me` identity response exposes `platformPermissions` as effective, explicitly granted platform permission keys. Global Administrator receives the registered platform-scoped catalogue. Other platform appointments receive only grants attached to their active platform-role assignments and permitted by that exact role's hard permission ceiling. Grants are not inferred from role names, and a grant held through one role cannot bypass another role's ceiling.
-
-This resolved permission list supports context-aware App navigation. It is not an authorization token: platform endpoints continue to enforce the active role assignment, the exact permission grant and role ceiling. Sensitive user, organization and evidence records additionally require the applicable purpose-bound sensitive-access grant. Organisation permissions remain separately resolved per active organization membership and must not be combined with platform permissions.
+The owner confirmed live verification-email receipt, activation-link consumption, registration and login on 4 December 2026. Automated CI remains separate evidence and does not replace a live acceptance check after provider or deployment changes.

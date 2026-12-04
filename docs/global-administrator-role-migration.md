@@ -1,6 +1,6 @@
 # Global Administrator Role Migration
 
-**Status:** Implemented on the development branch; pending pull-request review and production migration approval.
+**Status:** Implemented and merged on backend `main`; production database application status must be verified from the migration ledger separately.
 
 ## Decision
 
@@ -31,8 +31,8 @@ The migration has guards against mixed target-role rows, updates the role check 
 
 ## Release and production boundary
 
-The role migration is code-reviewed and validated through CI before production application. Merging code does not apply the migration. Neon PostgreSQL remains the production relational database. A production migration requires a separate approved migration window and a recoverable backup/restore point.
+The role migration is merged to backend `main` and validated through CI. Merging code does not itself apply the migration; confirm the target database migration ledger before describing production state. Neon PostgreSQL remains the production relational database. A production migration requires a separate approved migration window and a recoverable backup/restore point.
 
 Before and after production migration, verify the same Global Administrator user ID remains in `platform_governance_state.initial_owner_user_id`, role/grant counts are unchanged, Global Administrator resolves all platform permissions, Central Platform Administrators retain only existing grants, and sign-in/audit continuity is intact.
 
-See the [architecture decision and release sequence](https://github.com/hlestakovjames/assetpass-docs/blob/development/architecture-alignment/identity/global-administrator-role-migration.md).
+See the [architecture decision and release sequence](https://github.com/hlestakovjames/assetpass-docs/blob/main/identity/global-administrator-role-migration.md).
