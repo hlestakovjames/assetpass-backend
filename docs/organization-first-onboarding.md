@@ -2,14 +2,14 @@
 
 **Status:** Account-free organisation-first onboarding foundation implemented on backend `main`; production migration and deployment state are separate release checks.  
 **Migrations:** `1794700000000-CreateOrganizationFirstOnboarding`, `1794800000000-CreateOrganizationOnboardingSessions`.  
-**Production:** Not deployed by this change. Review and apply migrations only under the separately authorised release procedure.
+**Release boundary:** The original onboarding implementation change did not itself deploy production. Current production migration state is not established by this document; verify the target migration ledger independently.
 
 ## Implemented lifecycle
 
 1. A representative submits an organisation application without creating an AssetPass account.
 2. The application records organisation details, representative identity/contact, authority declaration, privacy acknowledgement and a hashed single-use verification token.
 3. The representative verifies mailbox control using the 24-hour token.
-4. Verification creates an organisation with `created_by_user_id = NULL` and `pending_review` status, and issues a separate application-bound read-only onboarding session.
+4. Verification creates an organisation with `created_by_user_id = NULL` and `pending_review` status, and issues a separate application-bound restricted onboarding session for status and evidence operations.
 5. Platform review approves, rejects or suspends the organisation.
 6. Approval issues a separate seven-day one-time claim invitation to the representative email.
 7. The representative authenticates with an active account whose email matches the representative address and submits the invitation code.
@@ -19,18 +19,18 @@ Email verification proves control of the representative mailbox only. It does no
 
 ## Session boundary
 
-The onboarding session is a random bearer token whose SHA-256 hash is stored. The raw token is returned once, is sent in the `X-Organization-Onboarding-Session` header, and is never put in a URL. It is application-bound, read-only, has a two-hour absolute expiry and a 30-minute idle expiry. Explicit close, successful claim, platform rejection and organisation suspension revoke it.
+The onboarding session is a random bearer token whose SHA-256 hash is stored. The raw token is returned once, is sent in the `X-Organization-Onboarding-Session` header, and is never put in a URL. It is application-bound, permits only the explicitly scoped application-status and evidence-upload operations, and has a two-hour absolute expiry and a 30-minute idle expiry. Explicit close, successful claim, platform rejection and organisation suspension revoke it.
 
-The session returns only the representative-facing application status. It does not provide ordinary authentication, organisation administration, evidence upload or platform access.
+The session returns only the representative-facing application status and supports the restricted evidence upload-url/completion operations. It does not provide ordinary authentication, organisation administration or platform access. Reviewer download/accept/reject operations use separate permission-gated reviewer APIs.
 
 ## Migration order
 
-Apply after the already established migrations `1794500000000-CreateIndividualWorkspaceActivation` and `1794600000000-CreateSessionWorkspaceContext`:
+The initial onboarding tables were introduced after `1794500000000-CreateIndividualWorkspaceActivation` and `1794600000000-CreateSessionWorkspaceContext`:
 
 1. `1794700000000-CreateOrganizationFirstOnboarding`
 2. `1794800000000-CreateOrganizationOnboardingSessions`
 
-The older asset-evidence PR #16 is a separate Phase 2 asset-registry concern. Do not use that historical branch as the source for Phase 1 organisation-onboarding evidence; reconcile its migration sequence and provider-neutral storage design independently before any Phase 2 work.
+Subsequent backend-main migrations add organisation onboarding evidence (`1795500000000-CreateOrganizationOnboardingEvidence`), application channel, Marketplace consent history, geographic references, role catalogues and governance controls. The current source migration inventory contains 37 files; this document records the initial onboarding slice, not the complete current schema. The older asset-evidence PR #16 is a separate Phase 2 asset-registry concern and must not be confused with Phase 1 organisation-application evidence.
 
 ## Rollback behavior and data safety
 
