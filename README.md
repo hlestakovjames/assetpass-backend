@@ -85,7 +85,8 @@ Copy `.env.example` to a local `.env` and provide local-only values.
 | `TRUSTED_ORIGINS` | Exact browser origins allowed to use cookie-authenticated routes |
 | `MARKETPLACE_ORIGIN` | Exact Marketplace origin when explicitly configured |
 | `TRUST_PROXY_HOPS` | Set only to the verified reverse-proxy hop count |
-| `EMAIL_PROVIDER`, `BREVO_API_KEY`, `BREVO_SENDER_NAME`, `BREVO_SENDER_EMAIL` | Transactional email delivery; credentials remain in deployment secrets |
+| `EMAIL_PROVIDER`, `BREVO_API_KEY`, `BREVO_SENDER_NAME`, `BREVO_SENDER_EMAIL` | Brevo transactional email delivery; credentials remain in deployment secrets |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Optional Resend provider configuration when `EMAIL_PROVIDER=resend` |
 | `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `ASSET_EVIDENCE_BUCKET` | Private S3-compatible organisation-evidence storage |
 
 Use the exact App and Marketplace origins in the backend trusted-origin configuration. `MARKETPLACE_ORIGIN` must also appear in `TRUSTED_ORIGINS`. Never expose backend origins, migration credentials, succession credentials or storage secrets in browser bundles or public pages. Production values are not supplied by this repository.
