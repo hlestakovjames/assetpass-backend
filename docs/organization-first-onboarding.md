@@ -1,6 +1,6 @@
 # Organisation-First Onboarding — Backend Implementation
 
-**Status:** Initial account-free onboarding slice in `development/architecture-alignment`.  
+**Status:** Account-free organisation-first onboarding foundation implemented on backend `main`; production migration and deployment state are separate release checks.  
 **Migrations:** `1794700000000-CreateOrganizationFirstOnboarding`, `1794800000000-CreateOrganizationOnboardingSessions`.  
 **Production:** Not deployed by this change. Review and apply migrations only under the separately authorised release procedure.
 
@@ -30,7 +30,7 @@ Apply after the already established migrations `1794500000000-CreateIndividualWo
 1. `1794700000000-CreateOrganizationFirstOnboarding`
 2. `1794800000000-CreateOrganizationOnboardingSessions`
 
-Do not combine this sequence with the parked evidence-storage PR #16 unchanged: that PR also used timestamp `1794500000000` and is being reconciled separately against the provider-neutral evidence-storage design.
+The older asset-evidence PR #16 is a separate Phase 2 asset-registry concern. Do not use that historical branch as the source for Phase 1 organisation-onboarding evidence; reconcile its migration sequence and provider-neutral storage design independently before any Phase 2 work.
 
 ## Rollback behavior and data safety
 
