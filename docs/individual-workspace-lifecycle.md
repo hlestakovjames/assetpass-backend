@@ -1,6 +1,6 @@
 # Individual Workspace Lifecycle — Backend Implementation
 
-**Status:** Initial additive implementation in the architecture-alignment development branch.  
+**Status:** Implemented on backend `main`; production migration state must be verified separately from the target database ledger.  
 **Migration:** `1794500000000-CreateIndividualWorkspaceActivation`
 
 ## Scope
