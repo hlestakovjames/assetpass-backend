@@ -73,7 +73,7 @@ export class AssetSaleDelegationsService {
       }
 
       await this.assertNoOverlappingDelegation(
-        manager, assetId, delegateParty.id, data.effectiveAt, data.expiresAt,
+        manager, assetId, asset.owner_party_id, delegateParty.id, data.effectiveAt, data.expiresAt,
       );
 
       const repository = manager.getRepository(AssetSaleDelegation);
@@ -131,7 +131,7 @@ export class AssetSaleDelegationsService {
         throw new BadRequestException('The delegation expiry must be after its effective time and in the future.');
       }
       await this.assertNoOverlappingDelegation(
-        manager, assetId, delegation.delegatePartyId, effectiveAt, expiresAt, delegation.id,
+        manager, assetId, delegation.organizationPartyId, delegation.delegatePartyId, effectiveAt, expiresAt, delegation.id,
       );
       delegation.effectiveAt = effectiveAt;
       delegation.expiresAt = expiresAt;
@@ -307,7 +307,7 @@ export class AssetSaleDelegationsService {
           reasonCode = 'NO_CURRENT_OWNER';
         } else if (asset.status !== AssetStatus.ACTIVE || asset.deactivated_at) {
           reasonCode = 'ASSET_INELIGIBLE';
-        } else if (asset.party_type === AssetPartyType.INDIVIDUAL && asset.user_id === actorUserId) {
+        } else if (!organizationId && asset.party_type === AssetPartyType.INDIVIDUAL && asset.user_id === actorUserId) {
           authorityEstablished = true;
         } else if (asset.party_type === AssetPartyType.ORGANIZATION && asset.organization_id
           && (!organizationId || organizationId === asset.organization_id)) {
@@ -488,6 +488,7 @@ export class AssetSaleDelegationsService {
   private async assertNoOverlappingDelegation(
     manager: EntityManager,
     assetId: string,
+    organizationPartyId: string,
     delegatePartyId: string,
     effectiveAt: Date,
     expiresAt: Date,
@@ -496,14 +497,15 @@ export class AssetSaleDelegationsService {
     const rows = await manager.query(
       `SELECT id FROM asset_sale_delegations
        WHERE asset_id = $1
-         AND delegate_party_id = $2
-         AND action = $3
+         AND organization_party_id = $2
+         AND delegate_party_id = $3
+         AND action = $4
          AND revoked_at IS NULL
-         AND effective_at < $5
-         AND expires_at > $4
-         AND ($6::uuid IS NULL OR id <> $6)
+         AND effective_at < $6
+         AND expires_at > $5
+         AND ($7::uuid IS NULL OR id <> $7)
        LIMIT 1`,
-      [assetId, delegatePartyId, AssetSaleDelegationAction.LIST_FOR_SALE,
+      [assetId, organizationPartyId, delegatePartyId, AssetSaleDelegationAction.LIST_FOR_SALE,
         effectiveAt, expiresAt, excludeId ?? null],
     );
     if (rows.length) throw new ConflictException('An overlapping active sale delegation already exists for this delegate and asset.');
