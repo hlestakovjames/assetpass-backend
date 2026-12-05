@@ -38,11 +38,6 @@ export class CreateAssetSaleDelegations1797300000000 implements MigrationInterfa
       CREATE INDEX "idx_asset_sale_delegations_delegate_validity"
       ON "asset_sale_delegations" ("delegate_party_id", "effective_at", "expires_at")
     `);
-    await queryRunner.query(`
-      CREATE UNIQUE INDEX "UQ_asset_sale_delegations_active_asset_delegate_action"
-      ON "asset_sale_delegations" ("asset_id", "delegate_party_id", "action")
-      WHERE "revoked_at" IS NULL
-    `);
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
