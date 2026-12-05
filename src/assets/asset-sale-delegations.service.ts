@@ -22,14 +22,12 @@ export type CreateAssetSaleDelegationInput = {
   effectiveAt?: unknown;
   expiresAt?: unknown;
   reason?: unknown;
-  evidenceReference?: unknown;
 };
 
 export type AmendAssetSaleDelegationInput = {
   effectiveAt?: unknown;
   expiresAt?: unknown;
   reason?: unknown;
-  evidenceReference?: unknown;
 };
 
 @Injectable()
@@ -89,7 +87,7 @@ export class AssetSaleDelegationsService {
         expiresAt: data.expiresAt,
         grantedByUserId: actorUserId,
         reason: data.reason,
-        evidenceReference: data.evidenceReference,
+        evidenceReference: null,
         revokedAt: null,
         revokedByUserId: null,
         revocationReason: null,
@@ -138,7 +136,6 @@ export class AssetSaleDelegationsService {
       delegation.effectiveAt = effectiveAt;
       delegation.expiresAt = expiresAt;
       if (data.reason !== undefined) delegation.reason = data.reason;
-      if (data.evidenceReference !== undefined) delegation.evidenceReference = data.evidenceReference;
       const saved = await repository.save(delegation);
       await this.audit(manager, actorUserId, 'organization.asset.sale_delegation.amended',
         'asset_sale_delegation', saved.id, data.reason ?? 'Sale delegation amended.', {
@@ -211,6 +208,7 @@ export class AssetSaleDelegationsService {
   }
 
   async listSellerAssets(actorUserId: string, organizationId?: string) {
+    if (organizationId && !this.isUuid(organizationId)) throw new BadRequestException('A valid organization context is required.');
     const rows = await this.dataSource.query(
       `SELECT
          a.id AS "assetId",
@@ -242,6 +240,7 @@ export class AssetSaleDelegationsService {
            AND EXISTS (
              SELECT 1
              FROM organization_memberships membership
+             INNER JOIN organizations seller_organization ON seller_organization.id = membership.organization_id AND seller_organization.status = 'active'
              INNER JOIN asset_parties delegate_party
                ON delegate_party.party_type = 'individual'
               AND delegate_party.user_id = membership.user_id
@@ -268,18 +267,22 @@ export class AssetSaleDelegationsService {
       ...row,
       sellerEligibility: {
         decision: 'deny',
-        reasonCode: 'RESTRICTION_CHECK_UNAVAILABLE',
+        reasonCode: row.status !== AssetStatus.ACTIVE || row.deactivatedAt
+          ? 'ASSET_INELIGIBLE' : 'RESTRICTION_CHECK_UNAVAILABLE',
         policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
       },
     }));
   }
 
   async evaluateSellerAuthority(actorUserId: string, assetId: string, organizationId?: string, requestId?: string) {
+    if (!this.isUuid(assetId) || (organizationId && !this.isUuid(organizationId))) {
+      throw new BadRequestException('A valid asset and optional organization identifier are required.');
+    }
     return this.dataSource.transaction(async (manager) => {
       const rows = await manager.query(
         `SELECT
            a.id AS asset_id, a.status, a.deactivated_at, a.updated_at,
-           ownership.id AS ownership_id, ownership.owner_party_id,
+           ownership.id AS ownership_id, ownership.owner_party_id, ownership.valid_from AS ownership_version,
            owner_party.party_type, owner_party.user_id, owner_party.organization_id
          FROM assets a
          LEFT JOIN asset_ownership ownership
@@ -342,6 +345,7 @@ export class AssetSaleDelegationsService {
         decisionReference,
         evaluatedAt: new Date().toISOString(),
         assetVersion: rows[0]?.updated_at ?? null,
+        ownershipVersion: rows[0]?.ownership_version ?? null,
         ownershipReference: ownershipId,
         policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
       };
@@ -400,8 +404,7 @@ export class AssetSaleDelegationsService {
     return {
       effectiveAt,
       expiresAt,
-      reason: input.reason === undefined ? undefined : (input.reason as string).trim(),
-      evidenceReference: input.evidenceReference === undefined ? undefined : this.validateEvidenceReference(input.evidenceReference),
+      reason: this.validateReason(input.reason, 'An amendment reason of 5 to 1000 characters is required.'),
     };
   }
 
