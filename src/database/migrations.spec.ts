@@ -1,5 +1,5 @@
 import { QueryRunner } from 'typeorm';
-import { RegisterOrganizationSaleDelegationPermission1797200000000 } from './1797200000000-RegisterOrganizationSaleDelegationPermission';
+import { RegisterOrganizationSaleDelegationPermission1797200000000 } from './migrations/1797200000000-RegisterOrganizationSaleDelegationPermission';
 
 describe('RegisterOrganizationSaleDelegationPermission1797200000000', () => {
   it('preserves a permission row that existed before this migration', async () => {

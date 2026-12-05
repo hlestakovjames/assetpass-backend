@@ -273,7 +273,7 @@ export class OrganizationsService {
     reason: string,
   ) {
     if (!Array.isArray(permissionKeys) || permissionKeys.length > 100
-      || permissionKeys.some((key) => typeof key !== 'string' || !/^[a-z][a-z0-9_.]{1,119}$/.test(key))
+      || permissionKeys.some((key) => typeof key !== 'string' || !/^[a-z][a-z0-9_.-]{1,119}$/.test(key))
       || new Set(permissionKeys).size !== permissionKeys.length) {
       throw new BadRequestException('Provide a unique list of up to 100 valid organization permission keys.');
     }
