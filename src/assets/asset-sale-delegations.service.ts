@@ -6,13 +6,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationStatus } from '../organizations/entities/organization.entity';
 import { OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
 import { AssetParty, AssetPartyType } from './entities/asset-party.entity';
-import { AssetOwnership } from './entities/asset-ownership.entity';
-import { Asset, AssetStatus } from './entities/asset.entity';
+import { AssetStatus } from './entities/asset.entity';
 import { AssetSaleDelegation, AssetSaleDelegationAction } from './entities/asset-sale-delegation.entity';
 
 const SALE_DELEGATION_PERMISSION = 'organization.assets.sale-delegation.manage';
@@ -50,6 +49,7 @@ export class AssetSaleDelegationsService {
       const delegateMembership = await manager.query(
         `SELECT id FROM organization_memberships
          WHERE organization_id = $1 AND user_id = $2 AND status = $3
+           AND EXISTS (SELECT 1 FROM users WHERE users.id = organization_memberships.user_id AND users.status = 'active' AND users.deactivated_at IS NULL)
          FOR UPDATE`,
         [organizationId, data.delegateUserId, OrganizationMembershipStatus.ACTIVE],
       );
@@ -235,7 +235,7 @@ export class AssetSaleDelegationsService {
          ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
        INNER JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
        WHERE (
-         (owner_party.party_type = 'individual' AND owner_party.user_id = $1)
+         ($2::uuid IS NULL AND owner_party.party_type = 'individual' AND owner_party.user_id = $1)
          OR (
            owner_party.party_type = 'organization'
            AND ($2::uuid IS NULL OR owner_party.organization_id = $2)
@@ -257,6 +257,7 @@ export class AssetSaleDelegationsService {
              WHERE membership.organization_id = owner_party.organization_id
                AND membership.user_id = $1
                AND membership.status = 'active'
+               AND EXISTS (SELECT 1 FROM users WHERE users.id = membership.user_id AND users.status = 'active' AND users.deactivated_at IS NULL)
            )
          )
        )
@@ -277,7 +278,7 @@ export class AssetSaleDelegationsService {
     return this.dataSource.transaction(async (manager) => {
       const rows = await manager.query(
         `SELECT
-           a.id AS asset_id, a.status, a.deactivated_at,
+           a.id AS asset_id, a.status, a.deactivated_at, a.updated_at,
            ownership.id AS ownership_id, ownership.owner_party_id,
            owner_party.party_type, owner_party.user_id, owner_party.organization_id
          FROM assets a
@@ -315,6 +316,7 @@ export class AssetSaleDelegationsService {
                ON membership.organization_id = delegation.organization_id
               AND membership.user_id = delegate_party.user_id
               AND membership.status = $2
+             INNER JOIN users delegate_user ON delegate_user.id = membership.user_id AND delegate_user.status = 'active' AND delegate_user.deactivated_at IS NULL
              INNER JOIN organizations organization
                ON organization.id = delegation.organization_id AND organization.status = $3
              WHERE delegation.asset_id = $1
@@ -470,7 +472,7 @@ export class AssetSaleDelegationsService {
         AND owner_party.organization_id = $2
        INNER JOIN organizations organization
          ON organization.id = $2 AND organization.status = $3
-       WHERE a.id = $1
+       WHERE a.id = $1 AND a.status = 'active' AND a.deactivated_at IS NULL
        FOR UPDATE OF a, ownership`,
       [assetId, organizationId, OrganizationStatus.ACTIVE],
     );
