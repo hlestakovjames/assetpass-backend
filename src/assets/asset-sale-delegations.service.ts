@@ -498,7 +498,7 @@ export class AssetSaleDelegationsService {
     rawKey: unknown,
     requestHash: string,
   ): Promise<{ replayed: true; response: any } | { replayed: false; recordId: string }> {
-    if (typeof rawKey !== 'string' || rawKey.trim().length < 8 || rawKey.trim().length > 128 || /[\\r\\n\\u0000-\\u001f]/.test(rawKey)) {
+    if (typeof rawKey !== 'string' || rawKey.trim().length < 8 || rawKey.trim().length > 128 || /[\r\n\u0000-\u001f]/.test(rawKey)) {
       throw new BadRequestException('A valid Idempotency-Key header of 8 to 128 characters is required.');
     }
     const keyHash = createHash('sha256').update(rawKey.trim()).digest('hex');
