@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../src/auth/guards/cookie-csrf.guard';
 import { OrganizationAssetsController } from '../src/assets/organization-assets.controller';
 import { AssetsService } from '../src/assets/assets.service';
+import { AssetSaleDelegationsService } from '../src/assets/asset-sale-delegations.service';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const ORGANIZATION_ID = '22222222-2222-4222-8222-222222222222';
@@ -46,7 +47,10 @@ describe('Organization asset inventory HTTP integration (e2e)', () => {
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [OrganizationAssetsController],
-      providers: [{ provide: AssetsService, useValue: assetsService }],
+      providers: [
+        { provide: AssetsService, useValue: assetsService },
+        { provide: AssetSaleDelegationsService, useValue: {} },
+      ],
     })
       .overrideGuard(JwtAuthGuard)
       .useClass(OrganizationAssetsTestJwtGuard)

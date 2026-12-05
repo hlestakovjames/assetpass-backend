@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -7,13 +7,24 @@ import { IndividualWorkspaceActiveGuard } from '../workspaces/guards/individual-
 import { RequirePlatformPermission } from '../access-control/platform-permission.decorator';
 import { PlatformPermissionGuard } from '../access-control/platform-permission.guard';
 import { AssetsService, type CreateAssetRegistrationInput, type ReviewAssetRegistrationInput } from './assets.service';
+import { AssetSaleDelegationsService } from './asset-sale-delegations.service';
 
 type AuthenticatedRequest = Request & { user: AuthenticatedIdentity };
 
 @Controller('assets')
 @UseGuards(JwtAuthGuard)
 export class AssetsController {
-  constructor(private readonly service: AssetsService) {}
+  constructor(private readonly service: AssetsService, private readonly saleDelegations: AssetSaleDelegationsService) {}
+
+  @Get('marketplace/seller-assets')
+  sellerAssets(@Req() request: AuthenticatedRequest, @Query('organizationId') organizationId?: string) {
+    return this.saleDelegations.listSellerAssets(request.user.id, organizationId);
+  }
+
+  @Get('marketplace/seller-authority/:assetId')
+  sellerAuthority(@Req() request: AuthenticatedRequest, @Param('assetId') assetId: string, @Query('organizationId') organizationId?: string) {
+    return this.saleDelegations.evaluateSellerAuthority(request.user.id, assetId, organizationId);
+  }
 
   @Post('registrations/individual')
   @UseGuards(CookieCsrfGuard, IndividualWorkspaceActiveGuard)
