@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
 import { OrganizationStatus } from '../organizations/entities/organization.entity';
@@ -39,9 +39,13 @@ export class AssetSaleDelegationsService {
     organizationId: string,
     assetId: string,
     input: CreateAssetSaleDelegationInput,
+    idempotencyKey: unknown,
   ) {
     const data = this.validateGrantInput(input);
+    const requestHash = this.hashPayload({ delegateUserId: data.delegateUserId, effectiveAt: data.effectiveAt.toISOString(), expiresAt: data.expiresAt.toISOString(), reason: data.reason });
     return this.dataSource.transaction(async (manager) => {
+      const replay = await this.beginIdempotentMutation(manager, actorUserId, organizationId, assetId, 'grant', 'new', idempotencyKey, requestHash);
+      if (replay.replayed) return replay.response;
       await this.assertManagePermission(manager, actorUserId, organizationId);
       const asset = await this.lockOrganizationOwnedAsset(manager, organizationId, assetId);
       const delegateMembership = await manager.query(
@@ -104,7 +108,9 @@ export class AssetSaleDelegationsService {
           action: delegation.action, effectiveAt: delegation.effectiveAt.toISOString(),
           expiresAt: delegation.expiresAt.toISOString(),
         });
-      return this.toSafeDelegation(delegation, data.delegateUserId);
+      const response = this.toSafeDelegation(delegation, data.delegateUserId);
+      await this.completeIdempotentMutation(manager, replay.recordId, response);
+      return response;
     });
   }
 
@@ -114,9 +120,13 @@ export class AssetSaleDelegationsService {
     assetId: string,
     delegationId: string,
     input: AmendAssetSaleDelegationInput,
+    idempotencyKey: unknown,
   ) {
     const data = this.validateAmendInput(input);
+    const requestHash = this.hashPayload({ effectiveAt: data.effectiveAt?.toISOString() ?? null, expiresAt: data.expiresAt?.toISOString() ?? null, reason: data.reason });
     return this.dataSource.transaction(async (manager) => {
+      const replay = await this.beginIdempotentMutation(manager, actorUserId, organizationId, assetId, 'amend', delegationId, idempotencyKey, requestHash);
+      if (replay.replayed) return replay.response;
       await this.assertManagePermission(manager, actorUserId, organizationId);
       await this.lockOrganizationOwnedAsset(manager, organizationId, assetId);
       const repository = manager.getRepository(AssetSaleDelegation);
@@ -152,7 +162,9 @@ export class AssetSaleDelegationsService {
             reason: saved.reason,
           },
         });
-      return this.toSafeDelegation(saved);
+      const response = this.toSafeDelegation(saved);
+      await this.completeIdempotentMutation(manager, replay.recordId, response);
+      return response;
     });
   }
 
@@ -162,9 +174,13 @@ export class AssetSaleDelegationsService {
     assetId: string,
     delegationId: string,
     reason: unknown,
+    idempotencyKey: unknown,
   ) {
     const normalizedReason = this.validateReason(reason, 'A revocation reason of 5 to 1000 characters is required.');
+    const requestHash = this.hashPayload({ reason: normalizedReason });
     return this.dataSource.transaction(async (manager) => {
+      const replay = await this.beginIdempotentMutation(manager, actorUserId, organizationId, assetId, 'revoke', delegationId, idempotencyKey, requestHash);
+      if (replay.replayed) return replay.response;
       await this.assertManagePermission(manager, actorUserId, organizationId);
       const repository = manager.getRepository(AssetSaleDelegation);
       const delegation = await repository.findOne({
@@ -183,7 +199,9 @@ export class AssetSaleDelegationsService {
           organizationId, assetId, delegatePartyId: saved.delegatePartyId,
           action: saved.action, revokedAt: now.toISOString(),
         });
-      return { id: saved.id, status: 'revoked', revokedAt: now };
+      const response = { id: saved.id, status: 'revoked', revokedAt: now };
+      await this.completeIdempotentMutation(manager, replay.recordId, response);
+      return response;
     });
   }
 
@@ -460,6 +478,64 @@ export class AssetSaleDelegationsService {
     });
     return result;
 
+  }
+
+  private hashPayload(value: Record<string, unknown>) {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  }
+
+  private async beginIdempotentMutation(
+    manager: EntityManager,
+    actorUserId: string,
+    organizationId: string,
+    assetId: string,
+    operation: 'grant' | 'amend' | 'revoke',
+    targetId: string,
+    rawKey: unknown,
+    requestHash: string,
+  ): Promise<{ replayed: true; response: any } | { replayed: false; recordId: string }> {
+    if (typeof rawKey !== 'string' || rawKey.trim().length < 8 || rawKey.trim().length > 128 || /[\\r\\n\\u0000-\\u001f]/.test(rawKey)) {
+      throw new BadRequestException('A valid Idempotency-Key header of 8 to 128 characters is required.');
+    }
+    const keyHash = createHash('sha256').update(rawKey.trim()).digest('hex');
+    const scope = [actorUserId, organizationId, assetId, operation, targetId, keyHash].join(':');
+    await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [scope]);
+    const existing = await manager.query(
+      `SELECT id, request_hash, response_body
+       FROM asset_sale_delegation_idempotency
+       WHERE actor_user_id = $1 AND organization_id = $2 AND asset_id = $3
+         AND operation = $4 AND target_id = $5 AND key_hash = $6
+       FOR UPDATE`,
+      [actorUserId, organizationId, assetId, operation, targetId, keyHash],
+    );
+    if (existing.length) {
+      if (existing[0].request_hash !== requestHash) {
+        throw new ConflictException('This Idempotency-Key was already used with a different request payload.');
+      }
+      if (!existing[0].response_body) {
+        throw new ConflictException('The prior idempotent request has no completed response; retry with a new key.');
+      }
+      const response = typeof existing[0].response_body === 'string'
+        ? JSON.parse(existing[0].response_body) : existing[0].response_body;
+      return { replayed: true, response };
+    }
+    const inserted = await manager.query(
+      `INSERT INTO asset_sale_delegation_idempotency
+         (actor_user_id, organization_id, asset_id, operation, target_id, key_hash, request_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
+      [actorUserId, organizationId, assetId, operation, targetId, keyHash, requestHash],
+    );
+    return { replayed: false, recordId: inserted[0].id };
+  }
+
+  private async completeIdempotentMutation(manager: EntityManager, recordId: string, response: unknown) {
+    await manager.query(
+      `UPDATE asset_sale_delegation_idempotency
+       SET response_body = $2::jsonb, completed_at = now()
+       WHERE id = $1`,
+      [recordId, JSON.stringify(response)],
+    );
   }
 
   private validateGrantInput(input: CreateAssetSaleDelegationInput) {
