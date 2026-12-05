@@ -11,7 +11,7 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
 
   function serviceWithManager(manager: any) {
     const dataSource = {
-      transaction: jest.fn(async (callback) => callback(manager)),
+      transaction: jest.fn(async (callback: (manager: any) => Promise<any>) => callback(manager)),
     } as unknown as DataSource;
     return new AssetSaleDelegationsService(dataSource);
   }
@@ -111,6 +111,60 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
     expect(manager.query).toHaveBeenCalledTimes(3);
     expect(result.decision).toBe('deny');
     expect(result.reasonCode).toBe('RESTRICTION_CHECK_UNAVAILABLE');
+  });
+
+
+  it('requires individual Marketplace participation before treating ownership as seller authority', async () => {
+    const audit = { save: jest.fn().mockResolvedValue(undefined) };
+    const manager = {
+      query: jest.fn()
+        .mockResolvedValueOnce([{
+          asset_id: assetId,
+          status: AssetStatus.ACTIVE,
+          deactivated_at: null,
+          updated_at: new Date(),
+          ownership_id: '55555555-5555-4555-8555-555555555555',
+          owner_party_id: '66666666-6666-4666-8666-666666666666',
+          ownership_version: new Date(),
+          party_type: 'individual',
+          user_id: actorUserId,
+          organization_id: null,
+        }])
+        .mockResolvedValueOnce([]),
+      getRepository: jest.fn().mockReturnValue(audit),
+    };
+    const service = serviceWithManager(manager);
+
+    const result = await service.evaluateSellerAuthority(actorUserId, assetId);
+
+    expect(result.decision).toBe('deny');
+    expect(result.reasonCode).toBe('MARKETPLACE_PARTICIPATION_REQUIRED');
+  });
+
+  it('returns only the purpose-specific seller projection and marks unresolved restrictions ineligible', async () => {
+    const dataSource = {
+      query: jest.fn().mockResolvedValue([{
+        assetId, assetpassId: 'AP-2026-00000001', name: 'Laptop',
+        manufacturer: 'Example', model: 'M1', status: AssetStatus.ACTIVE,
+        condition: 'good', deactivatedAt: null, sellerPartyId: '66666666-6666-4666-8666-666666666666',
+        sellerPartyType: 'individual', organizationId: null, ownershipReference: '55555555-5555-4555-8555-555555555555',
+        sellerAuthorityBasis: 'direct_owner',
+      }]),
+    } as unknown as DataSource;
+    const service = new AssetSaleDelegationsService(dataSource);
+
+    const result = await service.listSellerAssets(actorUserId);
+
+    expect(result[0].sellerEligibility).toEqual(expect.objectContaining({
+      decision: 'deny',
+      reasonCode: 'RESTRICTION_CHECK_UNAVAILABLE',
+    }));
+    const sql = (dataSource.query as jest.Mock).mock.calls[0][0] as string;
+    expect(sql).not.toContain('serial_number');
+    expect(sql).not.toContain('acquisition_cost');
+    expect(sql).not.toContain('description');
+    expect(sql).toContain('user_application_entitlements');
+    expect(sql).toContain('organization_application_entitlements');
   });
 
   it('denies an ineligible asset before checking delegation', async () => {
