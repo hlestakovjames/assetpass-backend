@@ -135,10 +135,10 @@ export class AssetSaleDelegationsService {
       );
       delegation.effectiveAt = effectiveAt;
       delegation.expiresAt = expiresAt;
-      if (data.reason !== undefined) delegation.reason = data.reason;
+      delegation.reason = data.reason;
       const saved = await repository.save(delegation);
       await this.audit(manager, actorUserId, 'organization.asset.sale_delegation.amended',
-        'asset_sale_delegation', saved.id, data.reason ?? 'Sale delegation amended.', {
+        'asset_sale_delegation', saved.id, data.reason, {
           organizationId, assetId, before,
           after: {
             effectiveAt: saved.effectiveAt.toISOString(),
@@ -385,7 +385,6 @@ export class AssetSaleDelegationsService {
       effectiveAt,
       expiresAt,
       reason: this.validateReason(input.reason, 'A delegation reason of 5 to 1000 characters is required.'),
-      evidenceReference: this.validateEvidenceReference(input.evidenceReference),
     };
   }
 
@@ -406,15 +405,6 @@ export class AssetSaleDelegationsService {
       expiresAt,
       reason: this.validateReason(input.reason, 'An amendment reason of 5 to 1000 characters is required.'),
     };
-  }
-
-  private validateEvidenceReference(value: unknown): string | null {
-    if (value == null || value === '') return null;
-    if (typeof value !== 'string' || value.trim().length > 2000
-      || /^https?:\/\//i.test(value.trim()) || value.includes('..')) {
-      throw new BadRequestException('Evidence must be a private object-storage reference.');
-    }
-    return value.trim();
   }
 
   private validateReason(value: unknown, message: string) {
