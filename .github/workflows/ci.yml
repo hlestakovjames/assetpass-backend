@@ -757,6 +757,51 @@ jobs:
           END;
           $marketplace_permission_catalog$;
           SQL
+      - name: Verify organisation sale-delegation permission registration
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $sale_delegation_permission$
+          DECLARE
+            permission_count integer;
+            grant_count integer;
+          BEGIN
+            SELECT COUNT(*) INTO permission_count
+            FROM permissions
+            WHERE key = 'organization.assets.sale-delegation.manage'
+              AND scope = 'organization';
+            IF permission_count <> 1 THEN
+              RAISE EXCEPTION 'Expected exactly one organisation-scoped sale-delegation permission; found %.', permission_count;
+            END IF;
+
+            SELECT COUNT(*) INTO grant_count
+            FROM organization_role_permissions role_permission
+            JOIN permissions permission ON permission.id = role_permission.permission_id
+            WHERE permission.key = 'organization.assets.sale-delegation.manage';
+            IF grant_count <> 0 THEN
+              RAISE EXCEPTION 'Sale-delegation management permission must not be granted to any role by default.';
+            END IF;
+          END;
+          $sale_delegation_permission$;
+          SQL
+      - name: Roll back organisation sale-delegation permission migration
+        run: npm run migration:revert
+      - name: Verify organisation sale-delegation permission rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $sale_delegation_permission_rollback$
+          BEGIN
+            IF EXISTS (
+              SELECT 1 FROM permissions
+              WHERE key = 'organization.assets.sale-delegation.manage'
+            ) THEN
+              RAISE EXCEPTION 'Sale-delegation permission migration did not roll back its owned permission.';
+            END IF;
+            IF to_regclass('public.assetpass_migration_owned_permissions_1797200000000') IS NOT NULL THEN
+              RAISE EXCEPTION 'Sale-delegation permission migration ownership marker table was not removed.';
+            END IF;
+          END;
+          $sale_delegation_permission_rollback$;
+          SQL
       - name: Roll back Marketplace Administrator appointment migration
         run: npm run migration:revert
       - name: Roll back Marketplace administration permission catalog migration
