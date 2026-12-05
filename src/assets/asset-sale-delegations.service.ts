@@ -1,0 +1,552 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { DataSource, EntityManager, IsNull } from 'typeorm';
+import { PlatformAuditLog } from '../audit/entities/platform-audit-log.entity';
+import { OrganizationStatus } from '../organizations/entities/organization.entity';
+import { OrganizationMembershipStatus } from '../organizations/entities/organization-membership.entity';
+import { AssetParty, AssetPartyType } from './entities/asset-party.entity';
+import { AssetOwnership } from './entities/asset-ownership.entity';
+import { Asset, AssetStatus } from './entities/asset.entity';
+import { AssetSaleDelegation, AssetSaleDelegationAction } from './entities/asset-sale-delegation.entity';
+
+const SALE_DELEGATION_PERMISSION = 'organization.assets.sale-delegation.manage';
+const SELLER_AUTHORITY_POLICY_VERSION = 'mp-seller-authority-v1';
+
+export type CreateAssetSaleDelegationInput = {
+  delegateUserId?: unknown;
+  effectiveAt?: unknown;
+  expiresAt?: unknown;
+  reason?: unknown;
+  evidenceReference?: unknown;
+};
+
+export type AmendAssetSaleDelegationInput = {
+  effectiveAt?: unknown;
+  expiresAt?: unknown;
+  reason?: unknown;
+  evidenceReference?: unknown;
+};
+
+@Injectable()
+export class AssetSaleDelegationsService {
+  constructor(private readonly dataSource: DataSource) {}
+
+  async create(
+    actorUserId: string,
+    organizationId: string,
+    assetId: string,
+    input: CreateAssetSaleDelegationInput,
+  ) {
+    const data = this.validateGrantInput(input);
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertManagePermission(manager, actorUserId, organizationId);
+      const asset = await this.lockOrganizationOwnedAsset(manager, organizationId, assetId);
+      const delegateMembership = await manager.query(
+        `SELECT id FROM organization_memberships
+         WHERE organization_id = $1 AND user_id = $2 AND status = $3
+         FOR UPDATE`,
+        [organizationId, data.delegateUserId, OrganizationMembershipStatus.ACTIVE],
+      );
+      if (!delegateMembership.length) {
+        throw new ForbiddenException('The named delegate must be an active member of this organization.');
+      }
+      if (data.delegateUserId === actorUserId) {
+        throw new BadRequestException('A member cannot create a sale delegation to themselves.');
+      }
+
+      const partyRepo = manager.getRepository(AssetParty);
+      let delegateParty = await partyRepo.findOneBy({
+        partyType: AssetPartyType.INDIVIDUAL,
+        userId: data.delegateUserId,
+      });
+      if (!delegateParty) {
+        delegateParty = await partyRepo.save(partyRepo.create({
+          partyType: AssetPartyType.INDIVIDUAL,
+          userId: data.delegateUserId,
+          organizationId: null,
+          isAssetpassPlatformParty: false,
+        }));
+      }
+
+      await this.assertNoOverlappingDelegation(
+        manager, assetId, delegateParty.id, data.effectiveAt, data.expiresAt,
+      );
+
+      const repository = manager.getRepository(AssetSaleDelegation);
+      const delegation = await repository.save(repository.create({
+        organizationId,
+        assetId,
+        organizationPartyId: asset.owner_party_id,
+        delegatePartyId: delegateParty.id,
+        action: AssetSaleDelegationAction.LIST_FOR_SALE,
+        effectiveAt: data.effectiveAt,
+        expiresAt: data.expiresAt,
+        grantedByUserId: actorUserId,
+        reason: data.reason,
+        evidenceReference: data.evidenceReference,
+        revokedAt: null,
+        revokedByUserId: null,
+        revocationReason: null,
+      }));
+      await this.audit(manager, actorUserId, 'organization.asset.sale_delegation.created',
+        'asset_sale_delegation', delegation.id, data.reason, {
+          organizationId, assetId, delegatePartyId: delegateParty.id,
+          action: delegation.action, effectiveAt: delegation.effectiveAt.toISOString(),
+          expiresAt: delegation.expiresAt.toISOString(),
+        });
+      return this.toSafeDelegation(delegation, data.delegateUserId);
+    });
+  }
+
+  async amend(
+    actorUserId: string,
+    organizationId: string,
+    assetId: string,
+    delegationId: string,
+    input: AmendAssetSaleDelegationInput,
+  ) {
+    const data = this.validateAmendInput(input);
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertManagePermission(manager, actorUserId, organizationId);
+      await this.lockOrganizationOwnedAsset(manager, organizationId, assetId);
+      const repository = manager.getRepository(AssetSaleDelegation);
+      const delegation = await repository.findOne({
+        where: { id: delegationId, organizationId, assetId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!delegation) throw new NotFoundException('Sale delegation not found.');
+      if (delegation.revokedAt) throw new ConflictException('A revoked sale delegation cannot be amended.');
+      const before = {
+        effectiveAt: delegation.effectiveAt.toISOString(),
+        expiresAt: delegation.expiresAt.toISOString(),
+        reason: delegation.reason,
+      };
+      const effectiveAt = data.effectiveAt ?? delegation.effectiveAt;
+      const expiresAt = data.expiresAt ?? delegation.expiresAt;
+      if (expiresAt <= effectiveAt || expiresAt <= new Date()) {
+        throw new BadRequestException('The delegation expiry must be after its effective time and in the future.');
+      }
+      await this.assertNoOverlappingDelegation(
+        manager, assetId, delegation.delegatePartyId, effectiveAt, expiresAt, delegation.id,
+      );
+      delegation.effectiveAt = effectiveAt;
+      delegation.expiresAt = expiresAt;
+      if (data.reason !== undefined) delegation.reason = data.reason;
+      if (data.evidenceReference !== undefined) delegation.evidenceReference = data.evidenceReference;
+      const saved = await repository.save(delegation);
+      await this.audit(manager, actorUserId, 'organization.asset.sale_delegation.amended',
+        'asset_sale_delegation', saved.id, data.reason ?? 'Sale delegation amended.', {
+          organizationId, assetId, before,
+          after: {
+            effectiveAt: saved.effectiveAt.toISOString(),
+            expiresAt: saved.expiresAt.toISOString(),
+            reason: saved.reason,
+          },
+        });
+      return this.toSafeDelegation(saved);
+    });
+  }
+
+  async revoke(
+    actorUserId: string,
+    organizationId: string,
+    assetId: string,
+    delegationId: string,
+    reason: unknown,
+  ) {
+    const normalizedReason = this.validateReason(reason, 'A revocation reason of 5 to 1000 characters is required.');
+    return this.dataSource.transaction(async (manager) => {
+      await this.assertManagePermission(manager, actorUserId, organizationId);
+      const repository = manager.getRepository(AssetSaleDelegation);
+      const delegation = await repository.findOne({
+        where: { id: delegationId, organizationId, assetId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!delegation) throw new NotFoundException('Sale delegation not found.');
+      if (delegation.revokedAt) throw new ConflictException('Sale delegation has already been revoked.');
+      const now = new Date();
+      delegation.revokedAt = now;
+      delegation.revokedByUserId = actorUserId;
+      delegation.revocationReason = normalizedReason;
+      const saved = await repository.save(delegation);
+      await this.audit(manager, actorUserId, 'organization.asset.sale_delegation.revoked',
+        'asset_sale_delegation', saved.id, normalizedReason, {
+          organizationId, assetId, delegatePartyId: saved.delegatePartyId,
+          action: saved.action, revokedAt: now.toISOString(),
+        });
+      return { id: saved.id, status: 'revoked', revokedAt: now };
+    });
+  }
+
+  async list(actorUserId: string, organizationId: string, assetId: string) {
+    await this.assertManagePermission(this.dataSource.manager, actorUserId, organizationId);
+    await this.assertOrganizationAssetExists(this.dataSource.manager, organizationId, assetId);
+    const rows = await this.dataSource.getRepository(AssetSaleDelegation).createQueryBuilder('delegation')
+      .innerJoin(AssetParty, 'delegate', 'delegate.id = delegation.delegate_party_id')
+      .where('delegation.organization_id = :organizationId', { organizationId })
+      .andWhere('delegation.asset_id = :assetId', { assetId })
+      .select([
+        'delegation.id AS id',
+        'delegation.action AS action',
+        'delegation.effective_at AS effective_at',
+        'delegation.expires_at AS expires_at',
+        'delegation.granted_by_user_id AS granted_by_user_id',
+        'delegation.reason AS reason',
+        'delegation.revoked_at AS revoked_at',
+        'delegation.revoked_by_user_id AS revoked_by_user_id',
+        'delegation.revocation_reason AS revocation_reason',
+        'delegate.user_id AS delegate_user_id',
+        'delegation.created_at AS created_at',
+        'delegation.updated_at AS updated_at',
+      ])
+      .orderBy('delegation.created_at', 'DESC')
+      .getRawMany();
+    return rows;
+  }
+
+  async listSellerAssets(actorUserId: string, organizationId?: string) {
+    const rows = await this.dataSource.query(
+      `SELECT
+         a.id AS "assetId",
+         a.assetpass_id AS "assetpassId",
+         a.name,
+         a.description,
+         a.manufacturer,
+         a.model,
+         a.status,
+         a.condition_label AS "condition",
+         a.deactivated_at AS "deactivatedAt",
+         owner_party.id AS "sellerPartyId",
+         owner_party.party_type AS "sellerPartyType",
+         owner_party.organization_id AS "organizationId",
+         ownership.id AS "ownershipReference",
+         CASE
+           WHEN owner_party.party_type = 'individual' THEN 'direct_owner'
+           ELSE 'active_sale_delegation'
+         END AS "sellerAuthorityBasis"
+       FROM assets a
+       INNER JOIN asset_ownership ownership
+         ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
+       INNER JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
+       WHERE (
+         (owner_party.party_type = 'individual' AND owner_party.user_id = $1)
+         OR (
+           owner_party.party_type = 'organization'
+           AND ($2::uuid IS NULL OR owner_party.organization_id = $2)
+           AND EXISTS (
+             SELECT 1
+             FROM organization_memberships membership
+             INNER JOIN asset_parties delegate_party
+               ON delegate_party.party_type = 'individual'
+              AND delegate_party.user_id = membership.user_id
+             INNER JOIN asset_sale_delegations delegation
+               ON delegation.organization_id = membership.organization_id
+              AND delegation.asset_id = a.id
+              AND delegation.organization_party_id = owner_party.id
+              AND delegation.delegate_party_id = delegate_party.id
+              AND delegation.action = 'list_for_sale'
+              AND delegation.revoked_at IS NULL
+              AND delegation.effective_at <= now()
+              AND delegation.expires_at > now()
+             WHERE membership.organization_id = owner_party.organization_id
+               AND membership.user_id = $1
+               AND membership.status = 'active'
+           )
+         )
+       )
+       ORDER BY a.updated_at DESC`,
+      [actorUserId, organizationId ?? null],
+    );
+    return rows.map((row: Record<string, unknown>) => ({
+      ...row,
+      sellerEligibility: {
+        decision: 'deny',
+        reasonCode: 'RESTRICTION_CHECK_UNAVAILABLE',
+        policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
+      },
+    }));
+  }
+
+  async evaluateSellerAuthority(actorUserId: string, assetId: string, organizationId?: string, requestId?: string) {
+    return this.dataSource.transaction(async (manager) => {
+      const rows = await manager.query(
+        `SELECT
+           a.id AS asset_id, a.status, a.deactivated_at,
+           ownership.id AS ownership_id, ownership.owner_party_id,
+           owner_party.party_type, owner_party.user_id, owner_party.organization_id
+         FROM assets a
+         LEFT JOIN asset_ownership ownership
+           ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
+         LEFT JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
+         WHERE a.id = $1`,
+        [assetId],
+      );
+      const decisionReference = randomUUID();
+      let reasonCode = 'SELLER_AUTHORITY_DENIED';
+      let ownerPartyId: string | null = null;
+      let ownershipId: string | null = null;
+      let authorityEstablished = false;
+
+      if (!rows.length) {
+        reasonCode = 'ASSET_NOT_FOUND';
+      } else {
+        const asset = rows[0];
+        ownerPartyId = asset.owner_party_id ?? null;
+        ownershipId = asset.ownership_id ?? null;
+        if (!ownershipId || !ownerPartyId || !asset.party_type) {
+          reasonCode = 'NO_CURRENT_OWNER';
+        } else if (asset.status !== AssetStatus.ACTIVE || asset.deactivated_at) {
+          reasonCode = 'ASSET_INELIGIBLE';
+        } else if (asset.party_type === AssetPartyType.INDIVIDUAL && asset.user_id === actorUserId) {
+          authorityEstablished = true;
+        } else if (asset.party_type === AssetPartyType.ORGANIZATION && asset.organization_id
+          && (!organizationId || organizationId === asset.organization_id)) {
+          const grants = await manager.query(
+            `SELECT delegation.id
+             FROM asset_sale_delegations delegation
+             INNER JOIN asset_parties delegate_party ON delegate_party.id = delegation.delegate_party_id
+             INNER JOIN organization_memberships membership
+               ON membership.organization_id = delegation.organization_id
+              AND membership.user_id = delegate_party.user_id
+              AND membership.status = $2
+             INNER JOIN organizations organization
+               ON organization.id = delegation.organization_id AND organization.status = $3
+             WHERE delegation.asset_id = $1
+               AND delegation.organization_party_id = $4
+               AND delegation.action = $5
+               AND delegation.revoked_at IS NULL
+               AND delegation.effective_at <= now()
+               AND delegation.expires_at > now()
+               AND delegate_party.party_type = 'individual'
+               AND delegate_party.user_id = $6
+             LIMIT 1`,
+            [assetId, OrganizationMembershipStatus.ACTIVE, OrganizationStatus.ACTIVE,
+              ownerPartyId, AssetSaleDelegationAction.LIST_FOR_SALE, actorUserId],
+          );
+          authorityEstablished = grants.length > 0;
+        }
+        if (authorityEstablished) reasonCode = 'RESTRICTION_CHECK_UNAVAILABLE';
+      }
+
+      const result = {
+        decision: 'deny',
+        reasonCode,
+        decisionReference,
+        evaluatedAt: new Date().toISOString(),
+        assetVersion: rows[0]?.updated_at ?? null,
+        ownershipReference: ownershipId,
+        policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
+      };
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'asset.sale_authority.evaluated',
+        entityType: 'asset',
+        entityId: rows[0]?.asset_id ?? assetId,
+        outcome: 'denied',
+        reason: reasonCode,
+        requestId: requestId ?? null,
+        metadata: {
+          decisionReference,
+          action: AssetSaleDelegationAction.LIST_FOR_SALE,
+          organizationId: organizationId ?? null,
+          ownerPartyId,
+          ownershipId,
+          policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
+        },
+      });
+      return result;
+    });
+  }
+
+  private validateGrantInput(input: CreateAssetSaleDelegationInput) {
+    if (!input || typeof input !== 'object' || typeof input.delegateUserId !== 'string'
+      || !this.isUuid(input.delegateUserId)) {
+      throw new BadRequestException('A valid active organization delegate user is required.');
+    }
+    const effectiveAt = this.parseDate(input.effectiveAt, 'A valid delegation effective time is required.');
+    const expiresAt = this.parseDate(input.expiresAt, 'A valid delegation expiry time is required.');
+    if (effectiveAt < new Date(Date.now() - 60_000) || expiresAt <= effectiveAt || expiresAt <= new Date()) {
+      throw new BadRequestException('The delegation must have a future expiry after its effective time.');
+    }
+    return {
+      delegateUserId: input.delegateUserId,
+      effectiveAt,
+      expiresAt,
+      reason: this.validateReason(input.reason, 'A delegation reason of 5 to 1000 characters is required.'),
+      evidenceReference: this.validateEvidenceReference(input.evidenceReference),
+    };
+  }
+
+  private validateAmendInput(input: AmendAssetSaleDelegationInput) {
+    if (!input || typeof input !== 'object') throw new BadRequestException('Delegation changes are required.');
+    const effectiveAt = input.effectiveAt === undefined ? undefined
+      : this.parseDate(input.effectiveAt, 'A valid delegation effective time is required.');
+    const expiresAt = input.expiresAt === undefined ? undefined
+      : this.parseDate(input.expiresAt, 'A valid delegation expiry time is required.');
+    if (effectiveAt && effectiveAt < new Date(Date.now() - 60_000)) {
+      throw new BadRequestException('A delegation cannot be amended to begin in the past.');
+    }
+    if (input.reason !== undefined && (typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.trim().length > 1000)) {
+      throw new BadRequestException('A delegation reason of 5 to 1000 characters is required.');
+    }
+    return {
+      effectiveAt,
+      expiresAt,
+      reason: input.reason === undefined ? undefined : (input.reason as string).trim(),
+      evidenceReference: input.evidenceReference === undefined ? undefined : this.validateEvidenceReference(input.evidenceReference),
+    };
+  }
+
+  private validateEvidenceReference(value: unknown): string | null {
+    if (value == null || value === '') return null;
+    if (typeof value !== 'string' || value.trim().length > 2000
+      || /^https?:\/\//i.test(value.trim()) || value.includes('..')) {
+      throw new BadRequestException('Evidence must be a private object-storage reference.');
+    }
+    return value.trim();
+  }
+
+  private validateReason(value: unknown, message: string) {
+    if (typeof value !== 'string' || value.trim().length < 5 || value.trim().length > 1000) {
+      throw new BadRequestException(message);
+    }
+    return value.trim();
+  }
+
+  private parseDate(value: unknown, message: string): Date {
+    if (typeof value !== 'string' || !value.trim()) throw new BadRequestException(message);
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) throw new BadRequestException(message);
+    return date;
+  }
+
+  private isUuid(value: string) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  }
+
+  private async assertManagePermission(manager: EntityManager, actorUserId: string, organizationId: string) {
+    const rows = await manager.query(
+      `SELECT 1
+       FROM organizations organization
+       INNER JOIN organization_memberships membership
+         ON membership.organization_id = organization.id
+        AND membership.user_id = $2
+        AND membership.status = $3
+       INNER JOIN organization_membership_roles assignment
+         ON assignment.membership_id = membership.id
+        AND assignment.revoked_at IS NULL
+       INNER JOIN organization_roles role
+         ON role.id = assignment.role_id
+        AND role.is_active = true
+        AND (role.organization_id IS NULL OR role.organization_id = organization.id)
+       INNER JOIN organization_role_permissions role_permission ON role_permission.role_id = role.id
+       INNER JOIN permissions permission
+         ON permission.id = role_permission.permission_id
+        AND permission.scope = 'organization'
+        AND permission.key = $4
+       WHERE organization.id = $1 AND organization.status = $5
+       LIMIT 1`,
+      [organizationId, actorUserId, OrganizationMembershipStatus.ACTIVE,
+        SALE_DELEGATION_PERMISSION, OrganizationStatus.ACTIVE],
+    );
+    if (!rows.length) throw new ForbiddenException('The active organization sale-delegation management permission is required.');
+  }
+
+  private async lockOrganizationOwnedAsset(manager: EntityManager, organizationId: string, assetId: string) {
+    const rows = await manager.query(
+      `SELECT a.id, ownership.owner_party_id
+       FROM assets a
+       INNER JOIN asset_ownership ownership
+         ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
+       INNER JOIN asset_parties owner_party
+         ON owner_party.id = ownership.owner_party_id
+        AND owner_party.party_type = 'organization'
+        AND owner_party.organization_id = $2
+       INNER JOIN organizations organization
+         ON organization.id = $2 AND organization.status = $3
+       WHERE a.id = $1
+       FOR UPDATE OF a, ownership`,
+      [assetId, organizationId, OrganizationStatus.ACTIVE],
+    );
+    if (!rows.length) throw new NotFoundException('The asset is not currently owned by this active organization.');
+    return rows[0];
+  }
+
+  private async assertOrganizationAssetExists(manager: EntityManager, organizationId: string, assetId: string) {
+    const rows = await manager.query(
+      `SELECT 1 FROM assets a
+       INNER JOIN asset_ownership ownership ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
+       INNER JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
+         AND owner_party.party_type = 'organization' AND owner_party.organization_id = $2
+       WHERE a.id = $1 LIMIT 1`,
+      [assetId, organizationId],
+    );
+    if (!rows.length) throw new NotFoundException('The asset is not currently owned by this organization.');
+  }
+
+  private async assertNoOverlappingDelegation(
+    manager: EntityManager,
+    assetId: string,
+    delegatePartyId: string,
+    effectiveAt: Date,
+    expiresAt: Date,
+    excludeId?: string,
+  ) {
+    const rows = await manager.query(
+      `SELECT id FROM asset_sale_delegations
+       WHERE asset_id = $1
+         AND delegate_party_id = $2
+         AND action = $3
+         AND revoked_at IS NULL
+         AND effective_at < $5
+         AND expires_at > $4
+         AND ($6::uuid IS NULL OR id <> $6)
+       LIMIT 1`,
+      [assetId, delegatePartyId, AssetSaleDelegationAction.LIST_FOR_SALE,
+        effectiveAt, expiresAt, excludeId ?? null],
+    );
+    if (rows.length) throw new ConflictException('An overlapping active sale delegation already exists for this delegate and asset.');
+  }
+
+  private async audit(
+    manager: EntityManager,
+    actorUserId: string,
+    action: string,
+    entityType: string,
+    entityId: string,
+    reason: string,
+    metadata: Record<string, unknown>,
+  ) {
+    await manager.getRepository(PlatformAuditLog).save({
+      actorUserId, action, entityType, entityId, outcome: 'success', reason, metadata,
+    });
+  }
+
+  private toSafeDelegation(delegation: AssetSaleDelegation, delegateUserId?: string) {
+    return {
+      id: delegation.id,
+      organizationId: delegation.organizationId,
+      assetId: delegation.assetId,
+      delegateUserId: delegateUserId ?? undefined,
+      action: delegation.action,
+      effectiveAt: delegation.effectiveAt,
+      expiresAt: delegation.expiresAt,
+      grantedByUserId: delegation.grantedByUserId,
+      reason: delegation.reason,
+      status: delegation.revokedAt ? 'revoked'
+        : delegation.effectiveAt > new Date() ? 'scheduled'
+          : delegation.expiresAt <= new Date() ? 'expired' : 'active',
+      revokedAt: delegation.revokedAt,
+      revokedByUserId: delegation.revokedByUserId,
+      revocationReason: delegation.revocationReason,
+      createdAt: delegation.createdAt,
+      updatedAt: delegation.updatedAt,
+    };
+  }
+}
