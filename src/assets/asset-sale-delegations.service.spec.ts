@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { AssetSaleDelegationsService } from './asset-sale-delegations.service';
 import { AssetStatus } from './entities/asset.entity';
 
