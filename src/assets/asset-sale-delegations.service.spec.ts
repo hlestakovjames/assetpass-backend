@@ -55,7 +55,8 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
   it('fails closed for a direct individual owner while authoritative restriction checks are unavailable', async () => {
     const audit = { save: jest.fn().mockResolvedValue(undefined) };
     const manager = {
-      query: jest.fn().mockResolvedValue([{
+      query: jest.fn()
+        .mockResolvedValueOnce([{
         asset_id: assetId,
         status: AssetStatus.ACTIVE,
         deactivated_at: null,
@@ -66,7 +67,8 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
         party_type: 'individual',
         user_id: actorUserId,
         organization_id: null,
-      }]),
+      }])
+        .mockResolvedValueOnce([{ '?column?': 1 }]),
       getRepository: jest.fn().mockReturnValue(audit),
     };
     const service = serviceWithManager(manager);
@@ -98,6 +100,7 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
           user_id: null,
           organization_id: organizationId,
         }])
+        .mockResolvedValueOnce([{ '?column?': 1 }])
         .mockResolvedValueOnce([{ id: '77777777-7777-4777-8777-777777777777' }]),
       getRepository: jest.fn().mockReturnValue(audit),
     };
@@ -105,7 +108,7 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
 
     const result = await service.evaluateSellerAuthority(actorUserId, assetId, organizationId);
 
-    expect(manager.query).toHaveBeenCalledTimes(2);
+    expect(manager.query).toHaveBeenCalledTimes(3);
     expect(result.decision).toBe('deny');
     expect(result.reasonCode).toBe('RESTRICTION_CHECK_UNAVAILABLE');
   });
