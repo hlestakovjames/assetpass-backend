@@ -274,6 +274,9 @@ describe('OrganizationsService organization authorization and membership history
       .rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.assertPermission(userId, organizationId, 'organization.assets.read'))
       .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.assertPermission(
+      userId, organizationId, 'organization.assets.sale-delegation.manage',
+    )).rejects.toBeInstanceOf(ForbiddenException);
 
     const workspace = await service.getWorkspace(userId, organizationId);
     expect(workspace.governancePosition).toBe('founding_owner');
@@ -284,6 +287,242 @@ describe('OrganizationsService organization authorization and membership history
       'organization.roles.manage',
       'organization.marketplace.representatives.manage',
     ]));
+    expect(workspace.permissions).not.toContain('organization.assets.sale-delegation.manage');
+  });
+
+
+  function createSaleDelegationPermissionService(options: {
+    organizationActive?: boolean;
+    membershipActive?: boolean;
+    foundingOwnerActive?: boolean;
+    existingPermissions?: Array<{ id: string; key: string }>;
+    requestedPermissions?: Array<{ id: string; key: string }>;
+  } = {}) {
+    const existingPermissions = options.existingPermissions ?? [];
+    const requestedPermissions = options.requestedPermissions ?? [];
+    const roles = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'custom-role-id',
+        organizationId,
+        key: 'sales_delegate',
+        isActive: true,
+        isSystem: false,
+      }),
+    };
+    const grants = {
+      find: jest.fn().mockResolvedValue(existingPermissions.map((permission) => ({
+        roleId: 'custom-role-id',
+        permissionId: permission.id,
+      }))),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+      create: jest.fn((value) => value),
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const permissions = {
+      find: jest.fn()
+        .mockResolvedValueOnce(existingPermissions)
+        .mockResolvedValueOnce(requestedPermissions),
+    };
+    const memberships = {
+      findOneBy: jest.fn().mockResolvedValue(options.membershipActive === false ? null : {
+        id: 'active-membership',
+        organizationId,
+        userId,
+        status: OrganizationMembershipStatus.ACTIVE,
+      }),
+    };
+    const appointments = {
+      findOneBy: jest.fn().mockResolvedValue(options.foundingOwnerActive === false ? null : {
+        id: 'active-founding-owner',
+        organizationId,
+        userId,
+      }),
+    };
+    const audit = {
+      save: jest.fn().mockImplementation(async (value) => value),
+    };
+    const manager = {
+      query: jest.fn().mockResolvedValue(options.organizationActive === false ? [] : [{ id: organizationId }]),
+      getRepository: jest.fn((entity: unknown) => {
+        if (entity === OrganizationRole) return roles;
+        if (entity === OrganizationRolePermission) return grants;
+        if (entity === Permission) return permissions;
+        if (entity === OrganizationMembership) return memberships;
+        if (entity === OrganizationGovernanceAppointment) return appointments;
+        if (entity === PlatformAuditLog) return audit;
+        throw new Error('Unexpected repository requested.');
+      }),
+    };
+    const dataSource = {
+      transaction: jest.fn(async (callback) => callback(manager)),
+    } as unknown as DataSource;
+    const service = new OrganizationsService(
+      dataSource,
+      {} as Repository<Organization>,
+      {} as Repository<OrganizationMembership>,
+      roles as unknown as Repository<OrganizationRole>,
+      {} as Repository<OrganizationMembershipRole>,
+      grants as unknown as Repository<OrganizationRolePermission>,
+      permissions as unknown as Repository<Permission>,
+      {} as Repository<User>,
+      {} as LocationsService,
+    );
+    return { service, roles, grants, permissions, memberships, appointments, audit, manager };
+  }
+
+  it('allows the active Founding Owner to grant only sale-delegation management while preserving other role permissions', async () => {
+    const readPermission = { id: 'permission-read', key: 'organization.assets.read' };
+    const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
+    const { service, grants, audit, memberships, appointments } = createSaleDelegationPermissionService({
+      existingPermissions: [readPermission],
+      requestedPermissions: [readPermission, salePermission],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.read', 'organization.assets.sale-delegation.manage'],
+      'Authorize the designated sales representative.',
+    )).resolves.toEqual({
+      roleId: 'custom-role-id',
+      permissionKeys: ['organization.assets.read', 'organization.assets.sale-delegation.manage'],
+    });
+
+    expect(memberships.findOneBy).toHaveBeenCalledWith({
+      organizationId, userId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    expect(appointments.findOneBy).toHaveBeenCalledWith(expect.objectContaining({
+      organizationId, userId,
+    }));
+    expect(grants.delete).toHaveBeenCalledWith({ roleId: 'custom-role-id' });
+    expect(grants.save).toHaveBeenCalledWith([
+      { roleId: 'custom-role-id', permissionId: 'permission-read' },
+      { roleId: 'custom-role-id', permissionId: 'permission-sale' },
+    ]);
+    expect(audit.save).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'organization.role.permissions.replaced',
+      entityId: 'custom-role-id',
+      outcome: 'success',
+    }));
+  });
+
+  it('rejects sale-delegation permission changes when the organization is inactive', async () => {
+    const { service, roles, manager } = createSaleDelegationPermissionService({
+      organizationActive: false,
+      requestedPermissions: [{ id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' }],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to grant sale-delegation authority.',
+    )).rejects.toBeInstanceOf(NotFoundException);
+
+    expect(manager.getRepository).not.toHaveBeenCalled();
+    expect(roles.findOne).not.toHaveBeenCalled();
+  });
+
+  it('rejects sale-delegation permission changes by a member without the active Founding Owner appointment', async () => {
+    const { service, grants } = createSaleDelegationPermissionService({
+      foundingOwnerActive: false,
+      requestedPermissions: [{ id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' }],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to grant sale-delegation authority.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grants.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects sale-delegation permission changes when the Founding Owner has no active membership in the organisation', async () => {
+    const { service, grants, memberships } = createSaleDelegationPermissionService({
+      membershipActive: false,
+      requestedPermissions: [{ id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' }],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to grant sale-delegation authority without active membership.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(memberships.findOneBy).toHaveBeenCalledWith({
+      organizationId, userId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    expect(grants.delete).not.toHaveBeenCalled();
+  });
+
+  it('allows the active Founding Owner to revoke only sale-delegation management while preserving other role permissions', async () => {
+    const readPermission = { id: 'permission-read', key: 'organization.assets.read' };
+    const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
+    const { service, grants } = createSaleDelegationPermissionService({
+      existingPermissions: [readPermission, salePermission],
+      requestedPermissions: [readPermission],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.read'],
+      'Revoke the designated sales representative authority.',
+    )).resolves.toEqual({
+      roleId: 'custom-role-id',
+      permissionKeys: ['organization.assets.read'],
+    });
+
+    expect(grants.delete).toHaveBeenCalledWith({ roleId: 'custom-role-id' });
+    expect(grants.save).toHaveBeenCalledWith([
+      { roleId: 'custom-role-id', permissionId: 'permission-read' },
+    ]);
+  });
+
+  it('prevents a sale-delegation permission holder from using that permission to grant or retain it on a role', async () => {
+    const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
+    const { service, grants } = createSaleDelegationPermissionService({
+      existingPermissions: [salePermission],
+      requestedPermissions: [salePermission],
+      foundingOwnerActive: false,
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to use held delegation authority to reassign itself.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grants.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects a protected sale-delegation change that also changes unrelated role permissions', async () => {
+    const readPermission = { id: 'permission-read', key: 'organization.assets.read' };
+    const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
+    const { service, grants } = createSaleDelegationPermissionService({
+      existingPermissions: [readPermission],
+      requestedPermissions: [salePermission],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to combine unrelated permission changes.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grants.delete).not.toHaveBeenCalled();
   });
 
   it.each([

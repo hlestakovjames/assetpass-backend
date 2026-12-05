@@ -273,7 +273,7 @@ export class OrganizationsService {
     reason: string,
   ) {
     if (!Array.isArray(permissionKeys) || permissionKeys.length > 100
-      || permissionKeys.some((key) => typeof key !== 'string' || !/^[a-z][a-z0-9_.]{1,119}$/.test(key))
+      || permissionKeys.some((key) => typeof key !== 'string' || !/^[a-z][a-z0-9_.-]{1,119}$/.test(key))
       || new Set(permissionKeys).size !== permissionKeys.length) {
       throw new BadRequestException('Provide a unique list of up to 100 valid organization permission keys.');
     }
@@ -311,10 +311,13 @@ export class OrganizationsService {
       throw new BadRequestException('The selected permissions violate separation-of-duties rules. Split request, approval, completion and exception-review duties across different roles.');
     }
     return this.dataSource.transaction(async (manager) => {
-      await this.assertPermission(actorUserId, organizationId, 'organization.roles.permissions.manage', manager);
-      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
-        organizationId, OrganizationStatus.ACTIVE,
-      ]);
+      const activeOrganizations = await manager.query(
+        'SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE',
+        [organizationId, OrganizationStatus.ACTIVE],
+      );
+      if (!activeOrganizations.length) {
+        throw new NotFoundException('Active organization workspace not found.');
+      }
       const roleRepo = manager.getRepository(OrganizationRole);
       const role = await roleRepo.findOne({
         where: { id: roleId, organizationId, isActive: true },
@@ -323,6 +326,40 @@ export class OrganizationsService {
       if (!role || role.isSystem) {
         throw new ForbiddenException('Only active organization-specific custom roles can have their permission sets changed. System roles are centrally controlled.');
       }
+
+      const grantsRepo = manager.getRepository(OrganizationRolePermission);
+      const existingGrants = await grantsRepo.find({ where: { roleId } });
+      const existingPermissionIds = existingGrants.map((grant) => grant.permissionId);
+      const existingPermissions = existingPermissionIds.length
+        ? await manager.getRepository(Permission).find({ where: { id: In(existingPermissionIds), scope: PermissionScope.ORGANIZATION } })
+        : [];
+      const existingKeys = existingPermissions.map((permission) => permission.key);
+      const saleDelegationPermission = 'organization.assets.sale-delegation.manage';
+      const touchesSaleDelegationPermission = existingKeys.includes(saleDelegationPermission)
+        || keys.includes(saleDelegationPermission);
+
+      if (touchesSaleDelegationPermission) {
+        const activeMembership = await manager.getRepository(OrganizationMembership).findOneBy({
+          organizationId, userId: actorUserId, status: OrganizationMembershipStatus.ACTIVE,
+        });
+        const foundingOwner = await manager.getRepository(OrganizationGovernanceAppointment).findOneBy({
+          organizationId,
+          userId: actorUserId,
+          appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+          status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+        });
+        if (!activeMembership || !foundingOwner) {
+          throw new ForbiddenException('Only the active Founding Owner with active organization membership may grant or revoke sale-delegation management permission.');
+        }
+        const otherExistingKeys = existingKeys.filter((key) => key !== saleDelegationPermission).sort();
+        const otherRequestedKeys = keys.filter((key) => key !== saleDelegationPermission).sort();
+        if (JSON.stringify(otherExistingKeys) !== JSON.stringify(otherRequestedKeys)) {
+          throw new ForbiddenException('The Founding Owner may change only the sale-delegation management permission through this protected grant path. Use the normal permission-management authority for all other role permissions.');
+        }
+      } else {
+        await this.assertPermission(actorUserId, organizationId, 'organization.roles.permissions.manage', manager);
+      }
+
       const permissionRepo = manager.getRepository(Permission);
       const permissions = keys.length ? await permissionRepo.find({
         where: { key: In(keys), scope: PermissionScope.ORGANIZATION },
@@ -330,7 +367,6 @@ export class OrganizationsService {
       if (permissions.length !== keys.length) {
         throw new BadRequestException('One or more permission keys are unknown or outside the organization scope.');
       }
-      const grantsRepo = manager.getRepository(OrganizationRolePermission);
       await grantsRepo.delete({ roleId });
       if (permissions.length) {
         await grantsRepo.save(permissions.map((permission) => grantsRepo.create({
