@@ -1,0 +1,158 @@
+import { BadRequestException } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
+import { AssetSaleDelegationsService } from './asset-sale-delegations.service';
+import { AssetStatus } from './entities/asset.entity';
+
+describe('AssetSaleDelegationsService validation and authority decisions', () => {
+  const actorUserId = '11111111-1111-4111-8111-111111111111';
+  const assetId = '22222222-2222-4222-8222-222222222222';
+  const organizationId = '33333333-3333-4333-8333-333333333333';
+  const delegateUserId = '44444444-4444-4444-8444-444444444444';
+
+  function serviceWithManager(manager: any) {
+    const dataSource = {
+      transaction: jest.fn(async (callback) => callback(manager)),
+    } as unknown as DataSource;
+    return new AssetSaleDelegationsService(dataSource);
+  }
+
+  function validGrant() {
+    return {
+      delegateUserId,
+      effectiveAt: new Date(Date.now() + 60_000).toISOString(),
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      reason: 'Approved asset sale delegation',
+    };
+  }
+
+  it('accepts a bounded grant with a named delegate and explicit validity interval', () => {
+    const service = new AssetSaleDelegationsService({} as DataSource);
+    const validate = Reflect.get(service, 'validateGrantInput') as (input: unknown) => any;
+    const result = validate(validGrant());
+    expect(result.delegateUserId).toBe(delegateUserId);
+    expect(result.effectiveAt).toBeInstanceOf(Date);
+    expect(result.expiresAt.getTime()).toBeGreaterThan(result.effectiveAt.getTime());
+    expect(result.reason).toBe('Approved asset sale delegation');
+  });
+
+  it('rejects a grant without an explicit expiry or reason', () => {
+    const service = new AssetSaleDelegationsService({} as DataSource);
+    const validate = Reflect.get(service, 'validateGrantInput') as (input: unknown) => any;
+    expect(() => validate({ ...validGrant(), expiresAt: undefined })).toThrow(BadRequestException);
+    expect(() => validate({ ...validGrant(), reason: 'no' })).toThrow(BadRequestException);
+  });
+
+  it('requires a reason for every amendment', () => {
+    const service = new AssetSaleDelegationsService({} as DataSource);
+    const validate = Reflect.get(service, 'validateAmendInput') as (input: unknown) => any;
+    expect(() => validate({ expiresAt: new Date(Date.now() + 172_800_000).toISOString() })).toThrow(BadRequestException);
+    expect(validate({
+      expiresAt: new Date(Date.now() + 172_800_000).toISOString(),
+      reason: 'Extend delegation validity',
+    }).reason).toBe('Extend delegation validity');
+  });
+
+  it('fails closed for a direct individual owner while authoritative restriction checks are unavailable', async () => {
+    const audit = { save: jest.fn().mockResolvedValue(undefined) };
+    const manager = {
+      query: jest.fn().mockResolvedValue([{
+        asset_id: assetId,
+        status: AssetStatus.ACTIVE,
+        deactivated_at: null,
+        updated_at: new Date(),
+        ownership_id: '55555555-5555-4555-8555-555555555555',
+        owner_party_id: '66666666-6666-4666-8666-666666666666',
+        ownership_version: new Date(),
+        party_type: 'individual',
+        user_id: actorUserId,
+        organization_id: null,
+      }]),
+      getRepository: jest.fn().mockReturnValue(audit),
+    };
+    const service = serviceWithManager(manager);
+
+    const result = await service.evaluateSellerAuthority(actorUserId, assetId);
+
+    expect(result.decision).toBe('deny');
+    expect(result.reasonCode).toBe('RESTRICTION_CHECK_UNAVAILABLE');
+    expect(result.ownershipVersion).toBeInstanceOf(Date);
+    expect(audit.save).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'asset.sale_authority.evaluated',
+      outcome: 'denied',
+    }));
+  });
+
+  it('fails closed for an organisation delegate even when a current delegation is found', async () => {
+    const audit = { save: jest.fn().mockResolvedValue(undefined) };
+    const manager = {
+      query: jest.fn()
+        .mockResolvedValueOnce([{
+          asset_id: assetId,
+          status: AssetStatus.ACTIVE,
+          deactivated_at: null,
+          updated_at: new Date(),
+          ownership_id: '55555555-5555-4555-8555-555555555555',
+          owner_party_id: '66666666-6666-4666-8666-666666666666',
+          ownership_version: new Date(),
+          party_type: 'organization',
+          user_id: null,
+          organization_id: organizationId,
+        }])
+        .mockResolvedValueOnce([{ id: '77777777-7777-4777-8777-777777777777' }]),
+      getRepository: jest.fn().mockReturnValue(audit),
+    };
+    const service = serviceWithManager(manager);
+
+    const result = await service.evaluateSellerAuthority(actorUserId, assetId, organizationId);
+
+    expect(manager.query).toHaveBeenCalledTimes(2);
+    expect(result.decision).toBe('deny');
+    expect(result.reasonCode).toBe('RESTRICTION_CHECK_UNAVAILABLE');
+  });
+
+  it('denies an ineligible asset before checking delegation', async () => {
+    const audit = { save: jest.fn().mockResolvedValue(undefined) };
+    const manager = {
+      query: jest.fn().mockResolvedValue([{
+        asset_id: assetId,
+        status: AssetStatus.UNDER_MAINTENANCE,
+        deactivated_at: null,
+        updated_at: new Date(),
+        ownership_id: '55555555-5555-4555-8555-555555555555',
+        owner_party_id: '66666666-6666-4666-8666-666666666666',
+        ownership_version: new Date(),
+        party_type: 'organization',
+        organization_id: organizationId,
+      }]),
+      getRepository: jest.fn().mockReturnValue(audit),
+    };
+    const service = serviceWithManager(manager);
+
+    const result = await service.evaluateSellerAuthority(actorUserId, assetId, organizationId);
+
+    expect(result.reasonCode).toBe('ASSET_INELIGIBLE');
+    expect(manager.query).toHaveBeenCalledTimes(1);
+  });
+
+  it('denies an asset without a current owner', async () => {
+    const audit = { save: jest.fn().mockResolvedValue(undefined) };
+    const manager = {
+      query: jest.fn().mockResolvedValue([{
+        asset_id: assetId,
+        status: AssetStatus.ACTIVE,
+        deactivated_at: null,
+        updated_at: new Date(),
+        ownership_id: null,
+        owner_party_id: null,
+        ownership_version: null,
+        party_type: null,
+      }]),
+      getRepository: jest.fn().mockReturnValue(audit),
+    };
+    const service = serviceWithManager(manager);
+
+    const result = await service.evaluateSellerAuthority(actorUserId, assetId);
+
+    expect(result.reasonCode).toBe('NO_CURRENT_OWNER');
+  });
+});
