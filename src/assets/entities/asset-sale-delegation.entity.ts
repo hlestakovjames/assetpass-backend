@@ -7,10 +7,6 @@ export enum AssetSaleDelegationAction {
 @Entity('asset_sale_delegations')
 @Index('idx_asset_sale_delegations_org_asset', ['organizationId', 'assetId', 'createdAt'])
 @Index('idx_asset_sale_delegations_delegate_validity', ['delegatePartyId', 'effectiveAt', 'expiresAt'])
-@Index('idx_asset_sale_delegations_active_asset_delegate', ['assetId', 'delegatePartyId', 'action'], {
-  unique: true,
-  where: '"revoked_at" IS NULL',
-})
 export class AssetSaleDelegation {
   @PrimaryGeneratedColumn('uuid')
   id: string;
