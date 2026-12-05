@@ -12,6 +12,7 @@
 - Delegation management requires `organization.assets.sale-delegation.manage`.
 - The Founding Owner grant ceiling for assigning that permission is implemented separately in PR #65.
 - An active delegate must have an active, approved account and active membership in the owning organisation.
+- At seller-authority evaluation time, the delegation's original grantor must still have an active, approved account, active membership in the same organisation, and the dedicated sale-delegation management permission. Loss of that authority makes the prior delegation ineffective; a new authorised delegation is required.
 - Individual and organisation Marketplace entitlements are required at seller-authority evaluation time.
 - Marketplace representation is not used as sale authority.
 
