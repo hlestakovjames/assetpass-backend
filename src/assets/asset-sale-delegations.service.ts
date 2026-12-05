@@ -220,7 +220,6 @@ export class AssetSaleDelegationsService {
          a.id AS "assetId",
          a.assetpass_id AS "assetpassId",
          a.name,
-         a.description,
          a.manufacturer,
          a.model,
          a.status,
