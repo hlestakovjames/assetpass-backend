@@ -260,6 +260,31 @@ export class AssetSaleDelegationsService {
               AND delegation.revoked_at IS NULL
               AND delegation.effective_at <= now()
               AND delegation.expires_at > now()
+              AND EXISTS (
+                SELECT 1
+                FROM organization_memberships grantor_membership
+                INNER JOIN users grantor_user
+                  ON grantor_user.id = grantor_membership.user_id
+                 AND grantor_user.status = 'active'
+                 AND grantor_user.approval_status = 'approved'
+                 AND grantor_user.deactivated_at IS NULL
+                INNER JOIN organization_membership_roles grantor_assignment
+                  ON grantor_assignment.membership_id = grantor_membership.id
+                 AND grantor_assignment.revoked_at IS NULL
+                INNER JOIN organization_roles grantor_role
+                  ON grantor_role.id = grantor_assignment.role_id
+                 AND grantor_role.is_active = true
+                 AND (grantor_role.organization_id IS NULL OR grantor_role.organization_id = delegation.organization_id)
+                INNER JOIN organization_role_permissions grantor_role_permission
+                  ON grantor_role_permission.role_id = grantor_role.id
+                INNER JOIN permissions grantor_permission
+                  ON grantor_permission.id = grantor_role_permission.permission_id
+                 AND grantor_permission.scope = 'organization'
+                 AND grantor_permission.key = 'organization.assets.sale-delegation.manage'
+                WHERE grantor_membership.organization_id = delegation.organization_id
+                  AND grantor_membership.user_id = delegation.granted_by_user_id
+                  AND grantor_membership.status = 'active'
+              )
              WHERE membership.organization_id = owner_party.organization_id
                AND membership.user_id = $1
                AND membership.status = 'active'
@@ -370,6 +395,31 @@ export class AssetSaleDelegationsService {
              AND delegation.revoked_at IS NULL
              AND delegation.effective_at <= now()
              AND delegation.expires_at > now()
+             AND EXISTS (
+               SELECT 1
+               FROM organization_memberships grantor_membership
+               INNER JOIN users grantor_user
+                 ON grantor_user.id = grantor_membership.user_id
+                AND grantor_user.status = 'active'
+                AND grantor_user.approval_status = 'approved'
+                AND grantor_user.deactivated_at IS NULL
+               INNER JOIN organization_membership_roles grantor_assignment
+                 ON grantor_assignment.membership_id = grantor_membership.id
+                AND grantor_assignment.revoked_at IS NULL
+               INNER JOIN organization_roles grantor_role
+                 ON grantor_role.id = grantor_assignment.role_id
+                AND grantor_role.is_active = true
+                AND (grantor_role.organization_id IS NULL OR grantor_role.organization_id = delegation.organization_id)
+               INNER JOIN organization_role_permissions grantor_role_permission
+                 ON grantor_role_permission.role_id = grantor_role.id
+               INNER JOIN permissions grantor_permission
+                 ON grantor_permission.id = grantor_role_permission.permission_id
+                AND grantor_permission.scope = 'organization'
+                AND grantor_permission.key = 'organization.assets.sale-delegation.manage'
+               WHERE grantor_membership.organization_id = delegation.organization_id
+                 AND grantor_membership.user_id = delegation.granted_by_user_id
+                 AND grantor_membership.status = 'active'
+             )
              AND delegate_party.party_type = 'individual'
              AND delegate_party.user_id = $6
            LIMIT 1`,
