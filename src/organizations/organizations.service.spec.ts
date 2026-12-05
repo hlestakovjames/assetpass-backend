@@ -442,6 +442,70 @@ describe('OrganizationsService organization authorization and membership history
     expect(grants.delete).not.toHaveBeenCalled();
   });
 
+  it('rejects sale-delegation permission changes when the Founding Owner has no active membership in the organisation', async () => {
+    const { service, grants, memberships } = createSaleDelegationPermissionService({
+      membershipActive: false,
+      requestedPermissions: [{ id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' }],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to grant sale-delegation authority without active membership.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(memberships.findOneBy).toHaveBeenCalledWith({
+      organizationId, userId, status: OrganizationMembershipStatus.ACTIVE,
+    });
+    expect(grants.delete).not.toHaveBeenCalled();
+  });
+
+  it('allows the active Founding Owner to revoke only sale-delegation management while preserving other role permissions', async () => {
+    const readPermission = { id: 'permission-read', key: 'organization.assets.read' };
+    const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
+    const { service, grants } = createSaleDelegationPermissionService({
+      existingPermissions: [readPermission, salePermission],
+      requestedPermissions: [readPermission],
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.read'],
+      'Revoke the designated sales representative authority.',
+    )).resolves.toEqual({
+      roleId: 'custom-role-id',
+      permissionKeys: ['organization.assets.read'],
+    });
+
+    expect(grants.delete).toHaveBeenCalledWith({ roleId: 'custom-role-id' });
+    expect(grants.save).toHaveBeenCalledWith([
+      { roleId: 'custom-role-id', permissionId: 'permission-read' },
+    ]);
+  });
+
+  it('prevents a sale-delegation permission holder from using that permission to grant or retain it on a role', async () => {
+    const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
+    const { service, grants } = createSaleDelegationPermissionService({
+      existingPermissions: [salePermission],
+      requestedPermissions: [salePermission],
+      foundingOwnerActive: false,
+    });
+
+    await expect(service.replaceCustomRolePermissions(
+      userId,
+      organizationId,
+      'custom-role-id',
+      ['organization.assets.sale-delegation.manage'],
+      'Attempt to use held delegation authority to reassign itself.',
+    )).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(grants.delete).not.toHaveBeenCalled();
+  });
+
   it('rejects a protected sale-delegation change that also changes unrelated role permissions', async () => {
     const readPermission = { id: 'permission-read', key: 'organization.assets.read' };
     const salePermission = { id: 'permission-sale', key: 'organization.assets.sale-delegation.manage' };
