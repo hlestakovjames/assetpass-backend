@@ -785,6 +785,32 @@ jobs:
           END;
           $sale_delegation_permission$;
           SQL
+      - name: Roll back sale-delegation idempotency migration
+        run: npm run migration:revert
+      - name: Verify sale-delegation idempotency rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $sale_delegation_idempotency_rollback$
+          BEGIN
+            IF to_regclass('public.asset_sale_delegation_idempotency') IS NOT NULL THEN
+              RAISE EXCEPTION 'Sale-delegation idempotency migration did not drop its table.';
+            END IF;
+          END;
+          $sale_delegation_idempotency_rollback$;
+          SQL
+      - name: Roll back asset sale-delegation lifecycle migration
+        run: npm run migration:revert
+      - name: Verify asset sale-delegation lifecycle rollback
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $asset_sale_delegation_rollback$
+          BEGIN
+            IF to_regclass('public.asset_sale_delegations') IS NOT NULL THEN
+              RAISE EXCEPTION 'Asset sale-delegation lifecycle migration did not drop its table.';
+            END IF;
+          END;
+          $asset_sale_delegation_rollback$;
+          SQL
       - name: Roll back organisation sale-delegation permission migration
         run: npm run migration:revert
       - name: Verify organisation sale-delegation permission rollback
