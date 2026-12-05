@@ -375,7 +375,7 @@ export class AssetSaleDelegationsService {
            LIMIT 1`,
           [assetId, OrganizationMembershipStatus.ACTIVE, OrganizationStatus.ACTIVE,
             ownerPartyId, AssetSaleDelegationAction.LIST_FOR_SALE, actorUserId],
-        );
+        ) : [];
         authorityEstablished = grants.length > 0;
       }
       if (authorityEstablished) reasonCode = 'RESTRICTION_CHECK_UNAVAILABLE';
