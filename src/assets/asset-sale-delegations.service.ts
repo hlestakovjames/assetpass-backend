@@ -44,9 +44,11 @@ export class AssetSaleDelegationsService {
     const data = this.validateGrantInput(input);
     const requestHash = this.hashPayload({ delegateUserId: data.delegateUserId, effectiveAt: data.effectiveAt.toISOString(), expiresAt: data.expiresAt.toISOString(), reason: data.reason });
     return this.dataSource.transaction(async (manager) => {
+      // Revalidate current authority before looking up or returning a stored response.
+      // Idempotency must never become a way to replay data after permission revocation.
+      await this.assertManagePermission(manager, actorUserId, organizationId);
       const replay = await this.beginIdempotentMutation(manager, actorUserId, organizationId, assetId, 'grant', 'new', idempotencyKey, requestHash);
       if (replay.replayed) return replay.response;
-      await this.assertManagePermission(manager, actorUserId, organizationId);
       const asset = await this.lockOrganizationOwnedAsset(manager, organizationId, assetId);
       const delegateMembership = await manager.query(
         `SELECT id FROM organization_memberships
@@ -125,9 +127,10 @@ export class AssetSaleDelegationsService {
     const data = this.validateAmendInput(input);
     const requestHash = this.hashPayload({ effectiveAt: data.effectiveAt?.toISOString() ?? null, expiresAt: data.expiresAt?.toISOString() ?? null, reason: data.reason });
     return this.dataSource.transaction(async (manager) => {
+      // Revalidate current authority before looking up or returning a stored response.
+      await this.assertManagePermission(manager, actorUserId, organizationId);
       const replay = await this.beginIdempotentMutation(manager, actorUserId, organizationId, assetId, 'amend', delegationId, idempotencyKey, requestHash);
       if (replay.replayed) return replay.response;
-      await this.assertManagePermission(manager, actorUserId, organizationId);
       await this.lockOrganizationOwnedAsset(manager, organizationId, assetId);
       const repository = manager.getRepository(AssetSaleDelegation);
       const delegation = await repository.findOne({
@@ -179,9 +182,10 @@ export class AssetSaleDelegationsService {
     const normalizedReason = this.validateReason(reason, 'A revocation reason of 5 to 1000 characters is required.');
     const requestHash = this.hashPayload({ reason: normalizedReason });
     return this.dataSource.transaction(async (manager) => {
+      // Revalidate current authority before looking up or returning a stored response.
+      await this.assertManagePermission(manager, actorUserId, organizationId);
       const replay = await this.beginIdempotentMutation(manager, actorUserId, organizationId, assetId, 'revoke', delegationId, idempotencyKey, requestHash);
       if (replay.replayed) return replay.response;
-      await this.assertManagePermission(manager, actorUserId, organizationId);
       const repository = manager.getRepository(AssetSaleDelegation);
       const delegation = await repository.findOne({
         where: { id: delegationId, organizationId, assetId },
