@@ -41,6 +41,15 @@ export class CreateAssetSaleDelegations1797300000000 implements MigrationInterfa
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    await queryRunner.query(`
+      DO $sale_delegation_rollback_guard$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM "asset_sale_delegations") THEN
+          RAISE EXCEPTION 'Cannot roll back asset sale delegation history after records exist; use a forward migration.';
+        END IF;
+      END;
+      $sale_delegation_rollback_guard$;
+    `);
     await queryRunner.query('DROP TABLE IF EXISTS "asset_sale_delegations"');
   }
 }
