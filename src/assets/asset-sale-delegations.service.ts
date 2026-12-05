@@ -233,7 +233,9 @@ export class AssetSaleDelegationsService {
          ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
        INNER JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
        WHERE (
-         ($2::uuid IS NULL AND owner_party.party_type = 'individual' AND owner_party.user_id = $1)
+         ($2::uuid IS NULL AND owner_party.party_type = 'individual' AND owner_party.user_id = $1
+           AND EXISTS (SELECT 1 FROM user_application_entitlements user_entitlement WHERE user_entitlement.user_id = owner_party.user_id AND user_entitlement.application_key = 'marketplace' AND user_entitlement.revoked_at IS NULL)
+           AND EXISTS (SELECT 1 FROM users owner_user WHERE owner_user.id = owner_party.user_id AND owner_user.status = 'active' AND owner_user.approval_status = 'approved' AND owner_user.deactivated_at IS NULL))
          OR (
            owner_party.party_type = 'organization'
            AND ($2::uuid IS NULL OR owner_party.organization_id = $2)
@@ -256,7 +258,8 @@ export class AssetSaleDelegationsService {
              WHERE membership.organization_id = owner_party.organization_id
                AND membership.user_id = $1
                AND membership.status = 'active'
-               AND EXISTS (SELECT 1 FROM users WHERE users.id = membership.user_id AND users.status = 'active' AND users.deactivated_at IS NULL)
+               AND EXISTS (SELECT 1 FROM users WHERE users.id = membership.user_id AND users.status = 'active' AND users.approval_status = 'approved' AND users.deactivated_at IS NULL)
+               AND EXISTS (SELECT 1 FROM organization_application_entitlements org_entitlement WHERE org_entitlement.organization_id = owner_party.organization_id AND org_entitlement.application_key = 'marketplace' AND org_entitlement.revoked_at IS NULL)
            )
          )
        )
@@ -308,10 +311,27 @@ export class AssetSaleDelegationsService {
         } else if (asset.status !== AssetStatus.ACTIVE || asset.deactivated_at) {
           reasonCode = 'ASSET_INELIGIBLE';
         } else if (!organizationId && asset.party_type === AssetPartyType.INDIVIDUAL && asset.user_id === actorUserId) {
-          authorityEstablished = true;
+          const entitlement = await manager.query(
+            `SELECT 1 FROM user_application_entitlements entitlement
+             INNER JOIN users owner_user ON owner_user.id = entitlement.user_id
+               AND owner_user.status = 'active' AND owner_user.approval_status = 'approved'
+               AND owner_user.deactivated_at IS NULL
+             WHERE entitlement.user_id = $1 AND entitlement.application_key = 'marketplace'
+               AND entitlement.revoked_at IS NULL LIMIT 1`,
+            [actorUserId],
+          );
+          if (!entitlement.length) reasonCode = 'MARKETPLACE_PARTICIPATION_REQUIRED';
+          else authorityEstablished = true;
         } else if (asset.party_type === AssetPartyType.ORGANIZATION && asset.organization_id
           && (!organizationId || organizationId === asset.organization_id)) {
-          const grants = await manager.query(
+          const participation = await manager.query(
+            `SELECT 1 FROM organization_application_entitlements
+             WHERE organization_id = $1 AND application_key = 'marketplace'
+               AND revoked_at IS NULL LIMIT 1`,
+            [asset.organization_id],
+          );
+          if (!participation.length) reasonCode = 'MARKETPLACE_PARTICIPATION_REQUIRED';
+          const grants = participation.length ? await manager.query(
             `SELECT delegation.id
              FROM asset_sale_delegations delegation
              INNER JOIN asset_parties delegate_party ON delegate_party.id = delegation.delegate_party_id
@@ -319,7 +339,7 @@ export class AssetSaleDelegationsService {
                ON membership.organization_id = delegation.organization_id
               AND membership.user_id = delegate_party.user_id
               AND membership.status = $2
-             INNER JOIN users delegate_user ON delegate_user.id = membership.user_id AND delegate_user.status = 'active' AND delegate_user.deactivated_at IS NULL
+             INNER JOIN users delegate_user ON delegate_user.id = membership.user_id AND delegate_user.status = 'active' AND delegate_user.approval_status = 'approved' AND delegate_user.deactivated_at IS NULL
              INNER JOIN organizations organization
                ON organization.id = delegation.organization_id AND organization.status = $3
              WHERE delegation.asset_id = $1
