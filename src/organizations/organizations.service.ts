@@ -311,9 +311,13 @@ export class OrganizationsService {
       throw new BadRequestException('The selected permissions violate separation-of-duties rules. Split request, approval, completion and exception-review duties across different roles.');
     }
     return this.dataSource.transaction(async (manager) => {
-      await manager.query('SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE', [
-        organizationId, OrganizationStatus.ACTIVE,
-      ]);
+      const activeOrganizations = await manager.query(
+        'SELECT id FROM organizations WHERE id = $1 AND status = $2 FOR UPDATE',
+        [organizationId, OrganizationStatus.ACTIVE],
+      );
+      if (!activeOrganizations.length) {
+        throw new NotFoundException('Active organization workspace not found.');
+      }
       const roleRepo = manager.getRepository(OrganizationRole);
       const role = await roleRepo.findOne({
         where: { id: roleId, organizationId, isActive: true },
