@@ -29,6 +29,17 @@ The API does not accept client-supplied evidence object references. The evidence
 
 Validity intervals must be explicit and bounded by an expiry. Overlapping active intervals for the same asset, owner principal, delegate and action are rejected. Revocation is terminal.
 
+### Mutation idempotency
+
+Grant, amend and revoke require an `Idempotency-Key` request header containing 8–128 characters. The Backend stores only a SHA-256 digest of the key and a SHA-256 hash of the normalized request payload. The idempotency scope includes actor, organisation, asset, operation and target (the grant target is the asset's new-delegation slot).
+
+- A repeated key in the same scope with the same normalized payload replays the original JSON response and does not repeat the mutation or audit event.
+- Reusing a key in the same scope with a different payload returns a conflict.
+- PostgreSQL transaction-scoped advisory locking serializes concurrent requests in the same scope. The idempotency record, delegation write and audit event commit or roll back together.
+- Keys are not shared across actors, organisations, assets, operations or delegation targets. Clients should generate a fresh key for each distinct intended mutation and retain it across retries.
+- This is a slice-specific mechanism; it is not a claim that the platform has a general idempotency framework.
+
+
 ## Marketplace seller APIs
 
 - `GET /assets/marketplace/seller-assets` — returns the authenticated individual's owned assets and assets for which the user has a current organisation sale delegation, subject to Marketplace entitlement and account/membership state.
