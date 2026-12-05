@@ -111,6 +111,10 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
     expect(manager.query).toHaveBeenCalledTimes(3);
     expect(result.decision).toBe('deny');
     expect(result.reasonCode).toBe('RESTRICTION_CHECK_UNAVAILABLE');
+    const delegationLookupSql = (manager.query as jest.Mock).mock.calls[2][0] as string;
+    expect(delegationLookupSql).toContain('delegation.granted_by_user_id');
+    expect(delegationLookupSql).toContain('organization.assets.sale-delegation.manage');
+    expect(delegationLookupSql).toContain('grantor_membership.status = \'active\'');
   });
 
 
