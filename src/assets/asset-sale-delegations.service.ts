@@ -47,7 +47,7 @@ export class AssetSaleDelegationsService {
       const delegateMembership = await manager.query(
         `SELECT id FROM organization_memberships
          WHERE organization_id = $1 AND user_id = $2 AND status = $3
-           AND EXISTS (SELECT 1 FROM users WHERE users.id = organization_memberships.user_id AND users.status = 'active' AND users.deactivated_at IS NULL)
+           AND EXISTS (SELECT 1 FROM users WHERE users.id = organization_memberships.user_id AND users.status = 'active' AND users.approval_status = 'approved' AND users.deactivated_at IS NULL)
          FOR UPDATE`,
         [organizationId, data.delegateUserId, OrganizationMembershipStatus.ACTIVE],
       );
@@ -488,6 +488,7 @@ export class AssetSaleDelegationsService {
         AND permission.scope = 'organization'
         AND permission.key = $4
        WHERE organization.id = $1 AND organization.status = $5
+         AND EXISTS (SELECT 1 FROM users actor_user WHERE actor_user.id = membership.user_id AND actor_user.status = 'active' AND actor_user.approval_status = 'approved' AND actor_user.deactivated_at IS NULL)
        LIMIT 1`,
       [organizationId, actorUserId, OrganizationMembershipStatus.ACTIVE,
         SALE_DELEGATION_PERMISSION, OrganizationStatus.ACTIVE],
