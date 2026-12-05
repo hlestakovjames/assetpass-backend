@@ -12,23 +12,25 @@ import { AssetRegistrationEvidence } from './entities/asset-registration-evidenc
 import { Asset } from './entities/asset.entity';
 import { AssetOwnership } from './entities/asset-ownership.entity';
 import { AssetRegistrationRecord } from './entities/asset-registration-record.entity';
+import { AssetSaleDelegation } from './entities/asset-sale-delegation.entity';
 import { AssetsController } from './assets.controller';
 import { OrganizationAssetsController } from './organization-assets.controller';
 import { AssetsService } from './assets.service';
+import { AssetSaleDelegationsService } from './asset-sale-delegations.service';
 import { IndividualWorkspaceActiveGuard } from '../workspaces/guards/individual-workspace-active.guard';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([
       AssetParty, ExternalAssetParty, AssetRegistrationApplication, AssetRegistrationEvidence,
-      Asset, AssetOwnership, AssetRegistrationRecord, Organization,
+      Asset, AssetOwnership, AssetRegistrationRecord, AssetSaleDelegation, Organization,
       OrganizationMembership, PlatformAuditLog,
     ]),
     AuthModule,
     AccessControlModule,
   ],
   controllers: [AssetsController, OrganizationAssetsController],
-  providers: [AssetsService, IndividualWorkspaceActiveGuard],
-  exports: [AssetsService],
+  providers: [AssetsService, AssetSaleDelegationsService, IndividualWorkspaceActiveGuard],
+  exports: [AssetsService, AssetSaleDelegationsService],
 })
 export class AssetsModule {}
