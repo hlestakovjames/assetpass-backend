@@ -281,113 +281,130 @@ export class AssetSaleDelegationsService {
     if (!this.isUuid(assetId) || (organizationId && !this.isUuid(organizationId))) {
       throw new BadRequestException('A valid asset and optional organization identifier are required.');
     }
-    return this.dataSource.transaction(async (manager) => {
-      const rows = await manager.query(
-        `SELECT
-           a.id AS asset_id, a.status, a.deactivated_at, a.updated_at,
-           ownership.id AS ownership_id, ownership.owner_party_id, ownership.valid_from AS ownership_version,
-           owner_party.party_type, owner_party.user_id, owner_party.organization_id
-         FROM assets a
-         LEFT JOIN asset_ownership ownership
-           ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
-         LEFT JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
-         WHERE a.id = $1`,
-        [assetId],
-      );
-      const decisionReference = randomUUID();
-      let reasonCode = 'SELLER_AUTHORITY_DENIED';
-      let ownerPartyId: string | null = null;
-      let ownershipId: string | null = null;
-      let authorityEstablished = false;
+    return this.dataSource.transaction((manager) =>
+      this.evaluateSellerAuthorityInTransaction(manager, actorUserId, assetId, organizationId, requestId));
+  }
 
-      if (!rows.length) {
-        reasonCode = 'ASSET_NOT_FOUND';
-      } else {
-        const asset = rows[0];
-        ownerPartyId = asset.owner_party_id ?? null;
-        ownershipId = asset.ownership_id ?? null;
-        if (!ownershipId || !ownerPartyId || !asset.party_type) {
-          reasonCode = 'NO_CURRENT_OWNER';
-        } else if (asset.status !== AssetStatus.ACTIVE || asset.deactivated_at) {
-          reasonCode = 'ASSET_INELIGIBLE';
-        } else if (!organizationId && asset.party_type === AssetPartyType.INDIVIDUAL && asset.user_id === actorUserId) {
-          const entitlement = await manager.query(
-            `SELECT 1 FROM user_application_entitlements entitlement
-             INNER JOIN users owner_user ON owner_user.id = entitlement.user_id
-               AND owner_user.status = 'active' AND owner_user.approval_status = 'approved'
-               AND owner_user.deactivated_at IS NULL
-             WHERE entitlement.user_id = $1 AND entitlement.application_key = 'marketplace'
-               AND entitlement.revoked_at IS NULL LIMIT 1`,
-            [actorUserId],
-          );
-          if (!entitlement.length) reasonCode = 'MARKETPLACE_PARTICIPATION_REQUIRED';
-          else authorityEstablished = true;
-        } else if (asset.party_type === AssetPartyType.ORGANIZATION && asset.organization_id
-          && (!organizationId || organizationId === asset.organization_id)) {
-          const participation = await manager.query(
-            `SELECT 1 FROM organization_application_entitlements
-             WHERE organization_id = $1 AND application_key = 'marketplace'
-               AND revoked_at IS NULL LIMIT 1`,
-            [asset.organization_id],
-          );
-          if (!participation.length) reasonCode = 'MARKETPLACE_PARTICIPATION_REQUIRED';
-          const grants = participation.length ? await manager.query(
-            `SELECT delegation.id
-             FROM asset_sale_delegations delegation
-             INNER JOIN asset_parties delegate_party ON delegate_party.id = delegation.delegate_party_id
-             INNER JOIN organization_memberships membership
-               ON membership.organization_id = delegation.organization_id
-              AND membership.user_id = delegate_party.user_id
-              AND membership.status = $2
-             INNER JOIN users delegate_user ON delegate_user.id = membership.user_id AND delegate_user.status = 'active' AND delegate_user.approval_status = 'approved' AND delegate_user.deactivated_at IS NULL
-             INNER JOIN organizations organization
-               ON organization.id = delegation.organization_id AND organization.status = $3
-             WHERE delegation.asset_id = $1
-               AND delegation.organization_party_id = $4
-               AND delegation.action = $5
-               AND delegation.revoked_at IS NULL
-               AND delegation.effective_at <= now()
-               AND delegation.expires_at > now()
-               AND delegate_party.party_type = 'individual'
-               AND delegate_party.user_id = $6
-             LIMIT 1`,
-            [assetId, OrganizationMembershipStatus.ACTIVE, OrganizationStatus.ACTIVE,
-              ownerPartyId, AssetSaleDelegationAction.LIST_FOR_SALE, actorUserId],
-          );
-          authorityEstablished = grants.length > 0;
-        }
-        if (authorityEstablished) reasonCode = 'RESTRICTION_CHECK_UNAVAILABLE';
+  /**
+   * Call from the Marketplace listing command's own transaction so current ownership,
+   * participation, delegation, restriction checks and the listing write share one boundary.
+   */
+  async evaluateSellerAuthorityInTransaction(
+    manager: EntityManager,
+    actorUserId: string,
+    assetId: string,
+    organizationId?: string,
+    requestId?: string,
+  ) {
+    if (!this.isUuid(assetId) || (organizationId && !this.isUuid(organizationId))) {
+      throw new BadRequestException('A valid asset and optional organization identifier are required.');
+    }
+    const rows = await manager.query(
+      `SELECT
+         a.id AS asset_id, a.status, a.deactivated_at, a.updated_at,
+         ownership.id AS ownership_id, ownership.owner_party_id, ownership.valid_from AS ownership_version,
+         owner_party.party_type, owner_party.user_id, owner_party.organization_id
+       FROM assets a
+       LEFT JOIN asset_ownership ownership
+         ON ownership.asset_id = a.id AND ownership.valid_to IS NULL
+       LEFT JOIN asset_parties owner_party ON owner_party.id = ownership.owner_party_id
+       WHERE a.id = $1`,
+      [assetId],
+    );
+    const decisionReference = randomUUID();
+    let reasonCode = 'SELLER_AUTHORITY_DENIED';
+    let ownerPartyId: string | null = null;
+    let ownershipId: string | null = null;
+    let authorityEstablished = false;
+
+    if (!rows.length) {
+      reasonCode = 'ASSET_NOT_FOUND';
+    } else {
+      const asset = rows[0];
+      ownerPartyId = asset.owner_party_id ?? null;
+      ownershipId = asset.ownership_id ?? null;
+      if (!ownershipId || !ownerPartyId || !asset.party_type) {
+        reasonCode = 'NO_CURRENT_OWNER';
+      } else if (asset.status !== AssetStatus.ACTIVE || asset.deactivated_at) {
+        reasonCode = 'ASSET_INELIGIBLE';
+      } else if (!organizationId && asset.party_type === AssetPartyType.INDIVIDUAL && asset.user_id === actorUserId) {
+        const entitlement = await manager.query(
+          `SELECT 1 FROM user_application_entitlements entitlement
+           INNER JOIN users owner_user ON owner_user.id = entitlement.user_id
+             AND owner_user.status = 'active' AND owner_user.approval_status = 'approved'
+             AND owner_user.deactivated_at IS NULL
+           WHERE entitlement.user_id = $1 AND entitlement.application_key = 'marketplace'
+             AND entitlement.revoked_at IS NULL LIMIT 1`,
+          [actorUserId],
+        );
+        if (!entitlement.length) reasonCode = 'MARKETPLACE_PARTICIPATION_REQUIRED';
+        else authorityEstablished = true;
+      } else if (asset.party_type === AssetPartyType.ORGANIZATION && asset.organization_id
+        && (!organizationId || organizationId === asset.organization_id)) {
+        const participation = await manager.query(
+          `SELECT 1 FROM organization_application_entitlements
+           WHERE organization_id = $1 AND application_key = 'marketplace'
+             AND revoked_at IS NULL LIMIT 1`,
+          [asset.organization_id],
+        );
+        if (!participation.length) reasonCode = 'MARKETPLACE_PARTICIPATION_REQUIRED';
+        const grants = participation.length ? await manager.query(
+          `SELECT delegation.id
+           FROM asset_sale_delegations delegation
+           INNER JOIN asset_parties delegate_party ON delegate_party.id = delegation.delegate_party_id
+           INNER JOIN organization_memberships membership
+             ON membership.organization_id = delegation.organization_id
+            AND membership.user_id = delegate_party.user_id
+            AND membership.status = $2
+           INNER JOIN users delegate_user ON delegate_user.id = membership.user_id AND delegate_user.status = 'active' AND delegate_user.approval_status = 'approved' AND delegate_user.deactivated_at IS NULL
+           INNER JOIN organizations organization
+             ON organization.id = delegation.organization_id AND organization.status = $3
+           WHERE delegation.asset_id = $1
+             AND delegation.organization_party_id = $4
+             AND delegation.action = $5
+             AND delegation.revoked_at IS NULL
+             AND delegation.effective_at <= now()
+             AND delegation.expires_at > now()
+             AND delegate_party.party_type = 'individual'
+             AND delegate_party.user_id = $6
+           LIMIT 1`,
+          [assetId, OrganizationMembershipStatus.ACTIVE, OrganizationStatus.ACTIVE,
+            ownerPartyId, AssetSaleDelegationAction.LIST_FOR_SALE, actorUserId],
+        );
+        authorityEstablished = grants.length > 0;
       }
+      if (authorityEstablished) reasonCode = 'RESTRICTION_CHECK_UNAVAILABLE';
+    }
 
-      const result = {
-        decision: 'deny',
-        reasonCode,
+    const result = {
+      decision: 'deny',
+      reasonCode,
+      decisionReference,
+      evaluatedAt: new Date().toISOString(),
+      assetVersion: rows[0]?.updated_at ?? null,
+      ownershipVersion: rows[0]?.ownership_version ?? null,
+      ownershipReference: ownershipId,
+      policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
+    };
+    await manager.getRepository(PlatformAuditLog).save({
+      actorUserId,
+      action: 'asset.sale_authority.evaluated',
+      entityType: 'asset',
+      entityId: rows[0]?.asset_id ?? assetId,
+      outcome: 'denied',
+      reason: reasonCode,
+      requestId: requestId ?? null,
+      metadata: {
         decisionReference,
-        evaluatedAt: new Date().toISOString(),
-        assetVersion: rows[0]?.updated_at ?? null,
-        ownershipVersion: rows[0]?.ownership_version ?? null,
-        ownershipReference: ownershipId,
+        action: AssetSaleDelegationAction.LIST_FOR_SALE,
+        organizationId: organizationId ?? null,
+        ownerPartyId,
+        ownershipId,
         policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
-      };
-      await manager.getRepository(PlatformAuditLog).save({
-        actorUserId,
-        action: 'asset.sale_authority.evaluated',
-        entityType: 'asset',
-        entityId: rows[0]?.asset_id ?? assetId,
-        outcome: 'denied',
-        reason: reasonCode,
-        requestId: requestId ?? null,
-        metadata: {
-          decisionReference,
-          action: AssetSaleDelegationAction.LIST_FOR_SALE,
-          organizationId: organizationId ?? null,
-          ownerPartyId,
-          ownershipId,
-          policyVersion: SELLER_AUTHORITY_POLICY_VERSION,
-        },
-      });
-      return result;
+      },
     });
+    return result;
+
   }
 
   private validateGrantInput(input: CreateAssetSaleDelegationInput) {
