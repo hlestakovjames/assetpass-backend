@@ -64,12 +64,18 @@ export class AssetSaleDelegationsService {
         userId: data.delegateUserId,
       });
       if (!delegateParty) {
-        delegateParty = await partyRepo.save(partyRepo.create({
+        await manager.query(
+          `INSERT INTO asset_parties
+             (party_type, user_id, organization_id, is_assetpass_platform_party)
+           VALUES ($1, $2, NULL, FALSE)
+           ON CONFLICT (user_id) WHERE user_id IS NOT NULL DO NOTHING`,
+          [AssetPartyType.INDIVIDUAL, data.delegateUserId],
+        );
+        delegateParty = await partyRepo.findOneBy({
           partyType: AssetPartyType.INDIVIDUAL,
           userId: data.delegateUserId,
-          organizationId: null,
-          isAssetpassPlatformParty: false,
-        }));
+        });
+        if (!delegateParty) throw new ConflictException('The delegate identity could not be resolved to a canonical Asset Party.');
       }
 
       await this.assertNoOverlappingDelegation(
