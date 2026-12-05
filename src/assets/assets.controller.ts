@@ -23,7 +23,7 @@ export class AssetsController {
 
   @Get('marketplace/seller-authority/:assetId')
   sellerAuthority(@Req() request: AuthenticatedRequest, @Param('assetId') assetId: string, @Query('organizationId') organizationId?: string) {
-    return this.saleDelegations.evaluateSellerAuthority(request.user.id, assetId, organizationId, request.id);
+    return this.saleDelegations.evaluateSellerAuthority(request.user.id, assetId, organizationId);
   }
 
   @Post('registrations/individual')
