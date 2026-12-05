@@ -28,7 +28,7 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
   it('accepts a bounded grant with a named delegate and explicit validity interval', () => {
     const service = new AssetSaleDelegationsService({} as DataSource);
     const validate = Reflect.get(service, 'validateGrantInput') as (input: unknown) => any;
-    const result = validate(validGrant());
+    const result = validate.call(service, validGrant());
     expect(result.delegateUserId).toBe(delegateUserId);
     expect(result.effectiveAt).toBeInstanceOf(Date);
     expect(result.expiresAt.getTime()).toBeGreaterThan(result.effectiveAt.getTime());
@@ -38,15 +38,15 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
   it('rejects a grant without an explicit expiry or reason', () => {
     const service = new AssetSaleDelegationsService({} as DataSource);
     const validate = Reflect.get(service, 'validateGrantInput') as (input: unknown) => any;
-    expect(() => validate({ ...validGrant(), expiresAt: undefined })).toThrow(BadRequestException);
-    expect(() => validate({ ...validGrant(), reason: 'no' })).toThrow(BadRequestException);
+    expect(() => validate.call(service, { ...validGrant(), expiresAt: undefined })).toThrow(BadRequestException);
+    expect(() => validate.call(service, { ...validGrant(), reason: 'no' })).toThrow(BadRequestException);
   });
 
   it('requires a reason for every amendment', () => {
     const service = new AssetSaleDelegationsService({} as DataSource);
     const validate = Reflect.get(service, 'validateAmendInput') as (input: unknown) => any;
-    expect(() => validate({ expiresAt: new Date(Date.now() + 172_800_000).toISOString() })).toThrow(BadRequestException);
-    expect(validate({
+    expect(() => validate.call(service, { expiresAt: new Date(Date.now() + 172_800_000).toISOString() })).toThrow(BadRequestException);
+    expect(validate.call(service, {
       expiresAt: new Date(Date.now() + 172_800_000).toISOString(),
       reason: 'Extend delegation validity',
     }).reason).toBe('Extend delegation validity');
@@ -278,6 +278,7 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
   });
 
   describe('authorization before idempotency replay', () => {
+    const target = '55555555-5555-4555-8555-555555555555';
     async function expectDeniedBeforeReplay(
       invoke: (service: AssetSaleDelegationsService) => Promise<unknown>,
     ) {
