@@ -216,4 +216,65 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
 
     expect(result.reasonCode).toBe('NO_CURRENT_OWNER');
   });
+  describe('sale-delegation idempotency contract', () => {
+    const actor = actorUserId;
+    const target = '55555555-5555-4555-8555-555555555555';
+    const requestHash = 'a'.repeat(64);
+
+    function idempotencyMethod(service: AssetSaleDelegationsService) {
+      return Reflect.get(service, 'beginIdempotentMutation') as (...args: any[]) => Promise<any>;
+    }
+
+    it('serializes a new scoped key and creates one pending record in the transaction', async () => {
+      const manager = {
+        query: jest.fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([{ id: '88888888-8888-4888-8888-888888888888' }]),
+      };
+      const service = new AssetSaleDelegationsService({} as DataSource);
+      const result = await idempotencyMethod(service)(
+        manager, actor, organizationId, assetId, 'grant', 'new', 'request-key-0001', requestHash,
+      );
+      expect(manager.query).toHaveBeenCalledTimes(3);
+      expect(manager.query.mock.calls[0][0]).toContain('pg_advisory_xact_lock');
+      expect(manager.query.mock.calls[1][0]).toContain('FOR UPDATE');
+      expect(result).toEqual({ replayed: false, recordId: '88888888-8888-4888-8888-888888888888' });
+    });
+
+    it('replays the stored response for the same scoped key and payload', async () => {
+      const response = { id: target, status: 'revoked' };
+      const manager = {
+        query: jest.fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([{ id: '99999999-9999-4999-8999-999999999999', request_hash: requestHash, response_body: response }]),
+      };
+      const service = new AssetSaleDelegationsService({} as DataSource);
+      const result = await idempotencyMethod(service)(
+        manager, actor, organizationId, assetId, 'revoke', target, 'request-key-0002', requestHash,
+      );
+      expect(result).toEqual({ replayed: true, response });
+      expect(manager.query).toHaveBeenCalledTimes(2);
+    });
+
+    it('rejects reuse of a scoped key with a different payload', async () => {
+      const manager = {
+        query: jest.fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([{ id: target, request_hash: 'b'.repeat(64), response_body: { id: target } }]),
+      };
+      const service = new AssetSaleDelegationsService({} as DataSource);
+      await expect(idempotencyMethod(service)(
+        manager, actor, organizationId, assetId, 'amend', target, 'request-key-0003', requestHash,
+      )).rejects.toThrow('already used with a different request payload');
+    });
+
+    it('requires a bounded Idempotency-Key value', async () => {
+      const service = new AssetSaleDelegationsService({} as DataSource);
+      await expect(idempotencyMethod(service)(
+        { query: jest.fn() }, actor, organizationId, assetId, 'grant', 'new', 'short', requestHash,
+      )).rejects.toThrow('Idempotency-Key');
+    });
+  });
+
 });
