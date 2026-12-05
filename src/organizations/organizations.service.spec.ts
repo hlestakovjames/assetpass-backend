@@ -274,6 +274,9 @@ describe('OrganizationsService organization authorization and membership history
       .rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.assertPermission(userId, organizationId, 'organization.assets.read'))
       .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.assertPermission(
+      userId, organizationId, 'organization.assets.sale-delegation.manage',
+    )).rejects.toBeInstanceOf(ForbiddenException);
 
     const workspace = await service.getWorkspace(userId, organizationId);
     expect(workspace.governancePosition).toBe('founding_owner');
@@ -284,6 +287,7 @@ describe('OrganizationsService organization authorization and membership history
       'organization.roles.manage',
       'organization.marketplace.representatives.manage',
     ]));
+    expect(workspace.permissions).not.toContain('organization.assets.sale-delegation.manage');
   });
 
   it.each([
