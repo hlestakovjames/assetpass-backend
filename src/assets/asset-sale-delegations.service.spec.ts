@@ -277,4 +277,43 @@ describe('AssetSaleDelegationsService validation and authority decisions', () =>
     });
   });
 
+  describe('authorization before idempotency replay', () => {
+    async function expectDeniedBeforeReplay(
+      invoke: (service: AssetSaleDelegationsService) => Promise<unknown>,
+    ) {
+      const dataSource = {
+        transaction: jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback({})),
+      } as unknown as DataSource;
+      const service = new AssetSaleDelegationsService(dataSource);
+      const permissionCheck = jest.spyOn(service as any, 'assertManagePermission')
+        .mockRejectedValue(new Error('current sale-delegation permission has been revoked'));
+      const replayLookup = jest.spyOn(service as any, 'beginIdempotentMutation')
+        .mockResolvedValue({ replayed: true, response: { id: 'previously-stored-response' } });
+
+      await expect(invoke(service)).rejects.toThrow('permission has been revoked');
+      expect(permissionCheck).toHaveBeenCalledTimes(1);
+      expect(replayLookup).not.toHaveBeenCalled();
+    }
+
+    it('rechecks current permission before replaying a grant response', async () => {
+      await expectDeniedBeforeReplay((service) =>
+        service.create(actorUserId, organizationId, assetId, validGrant(), 'grant-replay-key-0001'));
+    });
+
+    it('rechecks current permission before replaying an amendment response', async () => {
+      await expectDeniedBeforeReplay((service) =>
+        service.amend(actorUserId, organizationId, assetId, target, {
+          effectiveAt: new Date(Date.now() + 120_000).toISOString(),
+          expiresAt: new Date(Date.now() + 172_800_000).toISOString(),
+          reason: 'Updated delegation validity',
+        }, 'amend-replay-key-0001'));
+    });
+
+    it('rechecks current permission before replaying a revocation response', async () => {
+      await expectDeniedBeforeReplay((service) =>
+        service.revoke(actorUserId, organizationId, assetId, target,
+          'Revocation retry after permission removal', 'revoke-replay-key-0001'));
+    });
+  });
+
 });
