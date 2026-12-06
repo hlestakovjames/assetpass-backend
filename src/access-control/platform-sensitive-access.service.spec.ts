@@ -32,6 +32,40 @@ describe('PlatformSensitiveAccessService', () => {
     expect(auditSave).not.toHaveBeenCalled();
   });
 
+  it('prevents the Global Administrator from creating a redundant organization-evidence access request', async () => {
+    const auditSave = jest.fn().mockResolvedValue({});
+    const grantRepository = {
+      findOneBy: jest.fn(),
+      findOne: jest.fn(),
+      create: jest.fn((value) => value),
+      save: jest.fn(),
+    };
+    const userRepository = {
+      findOne: jest.fn().mockResolvedValue({
+        id: actorId, status: UserStatus.ACTIVE, approvalStatus: UserApprovalStatus.APPROVED, deactivatedAt: null,
+      }),
+    };
+    const dataSource = {
+      getRepository: jest.fn((entity: unknown) => entity === User ? userRepository
+        : entity === PlatformSensitiveAccessGrant ? grantRepository : { save: auditSave }),
+      query: jest.fn().mockResolvedValue([{ role: 'Global Administrator' }]),
+    } as unknown as DataSource;
+    const service = new PlatformSensitiveAccessService(dataSource);
+
+    await expect(service.requestAccess(actorId, {
+      resourceType: 'organization_evidence',
+      resourceId: organizationId,
+      organizationId,
+      purpose: 'legal_compliance',
+      caseReference: 'COMPLIANCE-2026-001',
+      reason: 'Review submitted organization authority evidence.',
+      durationMinutes: 15,
+    })).rejects.toThrow('Global Administrator organisation evidence review is part of the organisation approval workflow');
+
+    expect(grantRepository.save).not.toHaveBeenCalled();
+    expect(auditSave).not.toHaveBeenCalled();
+  });
+
   it('allows a platform reviewer to request time-limited evidence access while an organization is pending review', async () => {
     const savedAudit = jest.fn().mockResolvedValue({});
     const savedGrant = {
