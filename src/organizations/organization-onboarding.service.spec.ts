@@ -558,6 +558,15 @@ describe('OrganizationOnboardingService', () => {
     }));
   });
 
+  it('rejects representative-authority uploads while retaining other organisation document uploads', async () => {
+    const { service, appRepo, evidenceStorage } = setup();
+    appRepo.findOneBy.mockResolvedValue({ ...application, organizationId: 'organization-1', status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW });
+    await expect(service.createEvidenceUpload('application-1', {
+      evidenceType: 'representative_authority', originalFileName: 'appointment.pdf', contentType: 'application/pdf', fileSizeBytes: 2048,
+    })).rejects.toThrow('Representative-authority evidence uploads are not part of organisation onboarding.');
+    expect(evidenceStorage.createPresignedUpload).not.toHaveBeenCalled();
+  });
+
   it('rejects unsupported evidence media types and oversized files before requesting storage URLs', async () => {
     const { service, appRepo, evidenceStorage } = setup();
     appRepo.findOneBy.mockResolvedValue({ ...application, organizationId: 'organization-1', status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW });
@@ -688,12 +697,9 @@ describe('OrganizationOnboardingService', () => {
     appRepo.find.mockResolvedValue([{
       ...application, organizationId: 'organization-1', organizationData: { registrationStatus: 'registered' },
     }]);
-    evidenceRepo.find.mockResolvedValue([{ evidenceType: 'representative_authority' }]);
+    evidenceRepo.find.mockResolvedValue([]);
     await expect(service.assertRequiredEvidenceAccepted('organization-1')).rejects.toThrow('registration_certificate');
-    evidenceRepo.find.mockResolvedValue([
-      { evidenceType: 'representative_authority' },
-      { evidenceType: 'registration_certificate' },
-    ]);
+    evidenceRepo.find.mockResolvedValue([{ evidenceType: 'registration_certificate' }]);
     await expect(service.assertRequiredEvidenceAccepted('organization-1')).resolves.toBeUndefined();
   });
   it('closes a restricted onboarding session without affecting an AssetPass account', async () => {
