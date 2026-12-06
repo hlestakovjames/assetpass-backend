@@ -1640,6 +1640,99 @@ export class OrganizationsService {
     return this.organizations.find({ where: status ? { status } : {}, order: { createdAt: 'DESC' } });
   }
 
+
+  async reconsiderRejectedAndApprove(id: string, actorUserId: string, reason: string) {
+    if (typeof reason !== 'string' || reason.trim().length < 5 || reason.trim().length > 2000) {
+      throw new BadRequestException('A reconsideration reason of 5 to 2000 characters is required.');
+    }
+    return this.dataSource.transaction(async (manager) => {
+      const rows = await manager.query(
+        'SELECT id, status FROM organizations WHERE id = $1 FOR UPDATE',
+        [id],
+      ) as Array<{ id: string; status: OrganizationStatus }>;
+      if (!rows.length) throw new NotFoundException('Organization not found.');
+      if (rows[0].status !== OrganizationStatus.REJECTED) {
+        throw new ConflictException('Only a rejected organization registration can be reconsidered.');
+      }
+      const applicationRepo = manager.getRepository(OrganizationOnboardingApplication);
+      const application = await applicationRepo.findOne({
+        where: { organizationId: id },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!application || application.status !== OrganizationOnboardingStatus.REJECTED || !application.emailVerifiedAt) {
+        throw new ConflictException('A rejected, email-verified onboarding application is required for reconsideration.');
+      }
+      const membershipRepo = manager.getRepository(OrganizationMembership);
+      const membership = await membershipRepo.findOne({
+        where: { organizationId: id, status: OrganizationMembershipStatus.REJECTED },
+        order: { createdAt: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!membership) throw new ConflictException('The rejected registration has no eligible original representative membership to restore.');
+      const now = new Date();
+      const previousMembershipStatus = membership.status;
+      membership.status = OrganizationMembershipStatus.ACTIVE;
+      membership.joinedAt = membership.joinedAt ?? now;
+      await membershipRepo.save(membership);
+      await appendOrganizationMembershipEvent(manager, {
+        membershipId: membership.id,
+        eventType: OrganizationMembershipEventType.MEMBERSHIP_ACTIVATED,
+        previousStatus: previousMembershipStatus,
+        newStatus: OrganizationMembershipStatus.ACTIVE,
+        actorUserId,
+        reason: reason.trim(),
+        metadata: { source: 'global_administrator_reconsideration', previousOrganizationDecision: 'rejected' },
+      });
+      await applicationRepo.update(application.id, {
+        status: OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW,
+        claimTokenHash: null,
+        claimTokenExpiresAt: null,
+        claimTokenIssuedAt: null,
+      });
+      const appointmentRepo = manager.getRepository(OrganizationGovernanceAppointment);
+      const currentFoundingOwner = await appointmentRepo.findOneBy({
+        organizationId: id,
+        appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+        status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+      });
+      if (!currentFoundingOwner) {
+        await appointmentRepo.save(appointmentRepo.create({
+          organizationId: id,
+          userId: membership.userId,
+          appointmentType: OrganizationGovernanceAppointmentType.FOUNDING_OWNER,
+          status: OrganizationGovernanceAppointmentStatus.ACTIVE,
+          appointedByUserId: actorUserId,
+          reason: 'Founding Owner appointment following Global Administrator reconsideration.',
+        }));
+      } else if (currentFoundingOwner.userId !== membership.userId) {
+        throw new ConflictException('An active Founding Owner appointment already exists for this organization.');
+      }
+      const organizationRepo = manager.getRepository(Organization);
+      await organizationRepo.update(id, {
+        status: OrganizationStatus.ACTIVE,
+        reviewedByUserId: actorUserId,
+        reviewedAt: now,
+        decisionNote: reason.trim(),
+      });
+      await manager.getRepository(PlatformAuditLog).save({
+        actorUserId,
+        action: 'organization.registration.reconsidered_and_approved',
+        entityType: 'organization',
+        entityId: id,
+        outcome: 'success',
+        reason: reason.trim(),
+        metadata: {
+          previousStatus: OrganizationStatus.REJECTED,
+          newStatus: OrganizationStatus.ACTIVE,
+          onboardingApplicationId: application.id,
+          representativeMembershipId: membership.id,
+          originalRejectionPreserved: true,
+        },
+      });
+      return organizationRepo.findOneByOrFail({ id });
+    });
+  }
+
   async review(id: string, actorUserId: string, status: OrganizationStatus, note?: string) {
     if (![OrganizationStatus.ACTIVE, OrganizationStatus.REJECTED, OrganizationStatus.SUSPENDED].includes(status)) throw new BadRequestException('Unsupported organization status transition.');
     if (status === OrganizationStatus.REJECTED && !note?.trim()) throw new BadRequestException('A reason is required when rejecting an organization.');
