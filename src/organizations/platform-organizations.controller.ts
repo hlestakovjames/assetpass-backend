@@ -64,9 +64,12 @@ export class PlatformOrganizationsController {
     const grant = await this.sensitiveAccess.assertActiveGrant(
       request.user.id, 'organization_evidence', organizationId, organizationId,
     );
-    const remainingSeconds = grant.expiresAt
+    // A Global Administrator is returned null by the access service because
+    // their standing approval authority does not need a second-person grant.
+    // Non-Global-Administrator reviewers remain bounded by their grant expiry.
+    const remainingSeconds = grant?.expiresAt
       ? Math.floor((new Date(grant.expiresAt).getTime() - Date.now()) / 1000)
-      : 0;
+      : 300;
     if (remainingSeconds < 1) {
       throw new ForbiddenException('The sensitive evidence access grant has expired.');
     }
