@@ -105,6 +105,31 @@ describe('PlatformOrganizationsController evidence review', () => {
     expect(onboarding.reviewEvidence).not.toHaveBeenCalled();
   });
 
+  it('allows Global Administrator evidence access and private download without a separate grant', async () => {
+    const onboarding = {
+      listOrganizationEvidence: jest.fn().mockResolvedValue({ applicationId: 'application-1', requiredEvidenceTypes: ['representative_authority'], evidence: [] }),
+      createEvidenceDownloadUrl: jest.fn().mockResolvedValue({ downloadUrl: 'https://private.example/download' }),
+      reviewEvidence: jest.fn().mockResolvedValue({ id: 'evidence-1', reviewStatus: 'accepted' }),
+    };
+    const sensitiveAccess = { assertActiveGrant: jest.fn().mockResolvedValue(null) };
+    const controller = new PlatformOrganizationsController({} as never, onboarding as never, sensitiveAccess as never);
+
+    await expect(controller.listEvidence('organization-1', reviewer as never))
+      .resolves.toMatchObject({ requiredEvidenceTypes: ['representative_authority'] });
+    await expect(controller.downloadEvidence('organization-1', 'evidence-1', reviewer as never))
+      .resolves.toMatchObject({ downloadUrl: 'https://private.example/download' });
+    await expect(controller.reviewEvidence(
+      'organization-1', 'evidence-1', reviewer as never, { decision: 'accepted' },
+    )).resolves.toMatchObject({ reviewStatus: 'accepted' });
+
+    expect(onboarding.createEvidenceDownloadUrl).toHaveBeenCalledWith(
+      'organization-1', 'evidence-1', 'reviewer-1', 300,
+    );
+    expect(onboarding.reviewEvidence).toHaveBeenCalledWith(
+      'organization-1', 'evidence-1', 'reviewer-1', 'accepted', undefined,
+    );
+  });
+
   it('exposes evidence list, private download and attributed review operations to the controller layer', async () => {
     const organizations = { review: jest.fn() };
     const onboarding = {
