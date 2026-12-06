@@ -325,11 +325,13 @@ describe('PlatformSensitiveAccessService', () => {
     }));
   });
 
-  it('does not grant a Global Administrator implicit access to private evidence', async () => {
+  it('allows the Global Administrator to review organisation evidence without a second-person grant and audits each access', async () => {
     const globalAdministratorId = '44444444-4444-4444-8444-444444444444';
     const auditSave = jest.fn().mockResolvedValue({});
-    const grantRepository = { findOne: jest.fn().mockResolvedValue(null) };
+    const grantRepository = { findOne: jest.fn() };
+    const query = jest.fn().mockResolvedValue([{ id: 'global-admin-role' }]);
     const dataSource = {
+      query,
       getRepository: jest.fn((entity: unknown) => entity === PlatformSensitiveAccessGrant
         ? grantRepository : { save: auditSave }),
     } as unknown as DataSource;
@@ -337,16 +339,19 @@ describe('PlatformSensitiveAccessService', () => {
 
     await expect(service.assertActiveGrant(
       globalAdministratorId, 'organization_evidence', organizationId, organizationId,
-    )).rejects.toBeInstanceOf(ForbiddenException);
+    )).resolves.toBeNull();
 
-    expect(grantRepository.findOne).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({
-        requesterUserId: globalAdministratorId,
-        resourceType: 'organization_evidence',
-        resourceId: organizationId,
-        organizationId,
-        status: PlatformSensitiveAccessStatus.APPROVED,
-      }),
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('platform_roles'), [
+      globalAdministratorId, 'Global Administrator',
+    ]);
+    expect(grantRepository.findOne).not.toHaveBeenCalled();
+    expect(auditSave).toHaveBeenCalledWith(expect.objectContaining({
+      actorUserId: globalAdministratorId,
+      action: 'platform.organization_evidence.global_admin_accessed',
+      entityType: 'organization',
+      entityId: organizationId,
+      outcome: 'success',
+      metadata: expect.objectContaining({ authority: 'global_administrator' }),
     }));
   });
 
