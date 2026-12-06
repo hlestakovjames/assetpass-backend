@@ -1,10 +1,10 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedIdentity } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CookieCsrfGuard } from '../auth/guards/cookie-csrf.guard';
 import { PlatformSensitiveAccessService, PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID } from '../access-control/platform-sensitive-access.service';
-import { RequirePlatformPermission } from '../access-control/platform-permission.decorator';
+import { RequireGlobalAdministrator, RequirePlatformPermission } from '../access-control/platform-permission.decorator';
 import { PlatformPermissionGuard } from '../access-control/platform-permission.guard';
 import { OrganizationStatus } from './entities/organization.entity';
 import { OrganizationsService } from './organizations.service';
@@ -43,6 +43,24 @@ export class PlatformOrganizationsController {
       }
       return organization;
     });
+  }
+
+
+  @Post(':id/reconsider-approval')
+  @RequireGlobalAdministrator()
+  @UseGuards(CookieCsrfGuard)
+  async reconsiderRejectedAndApprove(
+    @Param('id') id: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { reason: string },
+  ) {
+    await this.sensitiveAccess.assertActiveGrant(
+      request.user.id, 'platform_organization_directory', PLATFORM_ORGANIZATION_DIRECTORY_RESOURCE_ID, null,
+    );
+    await this.onboarding.assertRequiredEvidenceAccepted(id);
+    const organization = await this.service.reconsiderRejectedAndApprove(id, request.user.id, body.reason);
+    const claimInvitation = await this.onboarding.issueClaimInvitation(id, request.user.id);
+    return { ...organization, claimInvitation };
   }
 
   @Get(':organizationId/evidence')

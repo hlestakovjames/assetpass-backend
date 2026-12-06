@@ -457,7 +457,7 @@ export class OrganizationOnboardingService {
       submittedAt: application.createdAt,
       updatedAt: application.updatedAt,
       requiredEvidenceTypes: requiredOrganizationEvidenceTypes(application.organizationData),
-      evidence: evidence.map((item) => ({
+      evidence: evidence.filter((item) => item.evidenceType !== OrganizationOnboardingEvidenceType.REPRESENTATIVE_AUTHORITY).map((item) => ({
         id: item.id,
         evidenceType: item.evidenceType,
         originalFileName: item.originalFileName,
@@ -476,6 +476,9 @@ export class OrganizationOnboardingService {
     if (!application || !application.organizationId) throw new NotFoundException('Organisation onboarding application not found.');
     if (![OrganizationOnboardingStatus.SUBMITTED_FOR_REVIEW, OrganizationOnboardingStatus.PENDING_EMAIL_VERIFICATION].includes(application.status)) {
       throw new ConflictException('Evidence can only be uploaded for a pending organisation application.');
+    }
+    if (input?.evidenceType === 'representative_authority') {
+      throw new BadRequestException('Representative-authority evidence uploads are not part of organisation onboarding.');
     }
     if (!Object.values(OrganizationOnboardingEvidenceType).includes(input?.evidenceType as OrganizationOnboardingEvidenceType)) {
       throw new BadRequestException('Select a supported organisation evidence type.');
@@ -1027,7 +1030,7 @@ function sanitizeEvidenceFileName(value: unknown): string {
 }
 
 function requiredOrganizationEvidenceTypes(organizationData: Record<string, unknown>): OrganizationOnboardingEvidenceType[] {
-  const required: OrganizationOnboardingEvidenceType[] = [OrganizationOnboardingEvidenceType.REPRESENTATIVE_AUTHORITY];
+  const required: OrganizationOnboardingEvidenceType[] = [];
   if (organizationData.registrationStatus === 'registered') {
     required.push(OrganizationOnboardingEvidenceType.REGISTRATION_CERTIFICATE);
   }
