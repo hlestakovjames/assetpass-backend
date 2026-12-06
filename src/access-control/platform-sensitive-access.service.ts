@@ -54,11 +54,16 @@ export class PlatformSensitiveAccessService {
       select: { id: true, status: true, approvalStatus: true, deactivatedAt: true },
     });
     if (!actor) throw new ForbiddenException('An approved active account is required.');
-    const platformRoles = await this.dataSource.query(
-      'SELECT id FROM platform_roles WHERE user_id = $1 AND revoked_at IS NULL LIMIT 1',
+    const platformRoles = await this.dataSource.query<{ role: string }[]>(
+      'SELECT role FROM platform_roles WHERE user_id = $1 AND revoked_at IS NULL',
       [actorUserId],
     );
     if (!platformRoles.length) throw new ForbiddenException('A current platform appointment is required to request platform sensitive access.');
+    if (isOrganizationEvidence && platformRoles.some((row) => row.role === PlatformRoleName.GLOBAL_ADMINISTRATOR)) {
+      throw new ForbiddenException(
+        'Global Administrator organisation evidence review is part of the organisation approval workflow; a separate sensitive-access request is not required.',
+      );
+    }
     if (isOrganizationEvidence) {
       const organization = await this.dataSource.getRepository(Organization).findOneBy({
         id: input.organizationId as string,
