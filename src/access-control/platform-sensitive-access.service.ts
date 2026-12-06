@@ -243,19 +243,33 @@ export class PlatformSensitiveAccessService {
     });
   }
 
-  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence', resourceId: string, organizationId: string): Promise<PlatformSensitiveAccessGrant>;
+  async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence', resourceId: string, organizationId: string): Promise<PlatformSensitiveAccessGrant | null>;
   async assertActiveGrant(actorUserId: string, resourceType: 'platform_user_directory' | 'platform_organization_directory', resourceId: string, organizationId: null): Promise<PlatformSensitiveAccessGrant | null>;
   async assertActiveGrant(actorUserId: string, resourceType: 'organization_evidence' | 'platform_user_directory' | 'platform_organization_directory', resourceId: string, organizationId: string | null) {
-    // Global Administrator standing authority covers ordinary platform directories.
-    // Private organization evidence remains independently grant-gated.
-    if (resourceType !== 'organization_evidence') {
-      const globalAdministrator = typeof this.dataSource.query === 'function'
-        ? await this.dataSource.query(
-          'SELECT 1 FROM platform_roles WHERE user_id = $1 AND role = $2 AND revoked_at IS NULL LIMIT 1',
-          [actorUserId, PlatformRoleName.GLOBAL_ADMINISTRATOR],
-        )
-        : [];
-      if (globalAdministrator.length > 0) return null;
+    // Global Administrator standing authority includes organisation registration
+    // evidence review. This is part of the single organisation-approval authority,
+    // not a separate sensitive-access approval that would require a second person.
+    // Every access is still recorded; private objects remain server-side and are
+    // exposed only through the short-lived, audited download URL.
+    const globalAdministrator = typeof this.dataSource.query === 'function'
+      ? await this.dataSource.query(
+        'SELECT 1 FROM platform_roles WHERE user_id = $1 AND role = $2 AND revoked_at IS NULL LIMIT 1',
+        [actorUserId, PlatformRoleName.GLOBAL_ADMINISTRATOR],
+      )
+      : [];
+    if (globalAdministrator.length > 0) {
+      if (resourceType === 'organization_evidence') {
+        await this.dataSource.getRepository(PlatformAuditLog).save({
+          actorUserId,
+          action: 'platform.organization_evidence.global_admin_accessed',
+          entityType: 'organization',
+          entityId: organizationId ?? resourceId,
+          outcome: 'success',
+          reason: 'Global Administrator organisation approval and evidence-review authority.',
+          metadata: { resourceType, resourceId, organizationId, authority: 'global_administrator' },
+        });
+      }
+      return null;
     }
     const now = new Date();
     const grant = await this.dataSource.getRepository(PlatformSensitiveAccessGrant).findOne({

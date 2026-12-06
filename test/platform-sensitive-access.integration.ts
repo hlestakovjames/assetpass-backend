@@ -105,6 +105,7 @@ async function run() {
       ids.organization,
       ids.organization,
     );
+    assert.ok(activeGrant, 'a non-Global-Administrator requester must receive the independently approved evidence grant');
     assert.equal(activeGrant.id, request.id);
 
     await assert.rejects(
