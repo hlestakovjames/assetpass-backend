@@ -21,7 +21,7 @@ Email verification proves control of the representative mailbox only. It does no
 
 The onboarding session is a random bearer token whose SHA-256 hash is stored. The raw token is returned once, is sent in the `X-Organization-Onboarding-Session` header, and is never put in a URL. It is application-bound, permits only the explicitly scoped application-status and evidence-upload operations, and has a two-hour absolute expiry and a 30-minute idle expiry. Explicit close, successful claim, platform rejection and organisation suspension revoke it.
 
-The session returns only the representative-facing application status and supports the restricted evidence upload-url/completion operations. It does not provide ordinary authentication, organisation administration or platform access. Reviewer download/accept/reject operations use separate permission-gated reviewer APIs.
+The session returns only the representative-facing application status and supports the restricted evidence upload-url/completion operations. It does not provide ordinary authentication, organisation administration or platform access. Reviewer download/accept/reject operations use permission-gated platform APIs. The Global Administrator can use those APIs under standing organisation-approval authority without requesting a separate sensitive-access grant or waiting for a second approver. Each Global Administrator evidence access is audited, and private objects remain available only through short-lived download URLs. Other platform reviewers remain subject to the existing purpose-bound, independently approved sensitive-access grant.
 
 ## Migration order
 
@@ -46,9 +46,17 @@ The preceding onboarding-session migration must be reverted first. The migration
 
 A failed guarded rollback requires an explicit data-retention/reconciliation plan. Do not delete or fabricate creator identities merely to make a migration rollback succeed.
 
+## Evidence review and Global Administrator approval authority
+
+The Global Administrator is the single final decision-maker for organisation registration. The required `representative_authority` evidence (and any other category required by the submitted organisation type/status) remains mandatory, but its review is part of the same Global Administrator organisation-approval workflow. It must not be gated by a second person's approval of a purpose-bound evidence-access request.
+
+Global Administrator access to organisation onboarding evidence is granted by the current Global Administrator appointment and is audited on each access. Evidence review records the reviewer, decision, timestamp and note; rejection requires a reason. The subsequent organisation approval still checks that every required evidence category has been accepted. The approval transaction records the organisation decision and associated membership/Founding Owner changes. There is no second reviewer or second approval stage.
+
+Non-Global-Administrator platform reviewers continue to require the existing purpose-bound, independently approved and time-limited sensitive-access grant. This exception is scoped only to organisation onboarding evidence needed for Global Administrator registration review; it does not grant general access to other private records or change other sensitive-access policies.
+
 ## Outstanding scope
 
-Evidence upload/review, RFI responses, editable application amendments, session recovery, multiple-representative authority and a complete browser-driven submit → verify → review → claim journey remain outside this implementation slice. The evidence-storage architecture is provider-neutral; object storage is separate from the Neon PostgreSQL production relational database.
+RFI responses, editable application amendments, session recovery, multiple-representative authority and a complete browser-driven submit → verify → evidence review → approve/reject → claim journey remain outside this implementation slice. The evidence-storage architecture is provider-neutral; object storage is separate from the Neon PostgreSQL production relational database.
 
 
 ## Rollback verification
