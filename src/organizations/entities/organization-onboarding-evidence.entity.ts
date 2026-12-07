@@ -14,6 +14,14 @@ export enum OrganizationOnboardingEvidenceUploadStatus {
   FAILED = 'failed',
 }
 
+export enum OrganizationOnboardingEvidenceScanStatus {
+  PENDING = 'pending',
+  SCANNING = 'scanning',
+  CLEAN = 'clean',
+  INFECTED = 'infected',
+  ERROR = 'error',
+}
+
 export enum OrganizationOnboardingEvidenceReviewStatus {
   PENDING_REVIEW = 'pending_review',
   ACCEPTED = 'accepted',
@@ -33,6 +41,11 @@ export class OrganizationOnboardingEvidence {
   @Column({ name: 'object_key', type: 'varchar', length: 512 }) objectKey: string;
   @Column({ name: 'upload_status', type: 'varchar', length: 24, default: OrganizationOnboardingEvidenceUploadStatus.PENDING_UPLOAD }) uploadStatus: OrganizationOnboardingEvidenceUploadStatus;
   @Column({ name: 'review_status', type: 'varchar', length: 24, default: OrganizationOnboardingEvidenceReviewStatus.PENDING_REVIEW }) reviewStatus: OrganizationOnboardingEvidenceReviewStatus;
+  @Column({ name: 'scan_status', type: 'varchar', length: 20, default: OrganizationOnboardingEvidenceScanStatus.PENDING }) scanStatus: OrganizationOnboardingEvidenceScanStatus;
+  @Column({ name: 'sha256', type: 'varchar', length: 64, nullable: true }) sha256: string | null;
+  @Column({ name: 'scanner_version', type: 'varchar', length: 120, nullable: true }) scannerVersion: string | null;
+  @Column({ name: 'scan_signature', type: 'varchar', length: 200, nullable: true }) scanSignature: string | null;
+  @Column({ name: 'scanned_at', type: 'timestamptz', nullable: true }) scannedAt: Date | null;
   @Column({ name: 'uploaded_at', type: 'timestamptz', nullable: true }) uploadedAt: Date | null;
   @Column({ name: 'reviewed_at', type: 'timestamptz', nullable: true }) reviewedAt: Date | null;
   @Column({ name: 'reviewed_by_user_id', type: 'uuid', nullable: true }) reviewedByUserId: string | null;
