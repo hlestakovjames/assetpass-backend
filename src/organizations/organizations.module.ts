@@ -23,6 +23,7 @@ import { OrganizationOnboardingSessionGuard } from './guards/organization-onboar
 import { OrganizationOnboardingController } from './organization-onboarding.controller';
 import { OrganizationOnboardingService } from './organization-onboarding.service';
 import { OrganizationEvidenceStorageService } from './organization-evidence-storage.service';
+import { FileSecurityModule } from '../file-security/file-security.module';
 import { OrganizationsController } from './organizations.controller';
 import { PlatformOrganizationsController } from './platform-organizations.controller';
 import { OrganizationsService } from './organizations.service';
@@ -36,6 +37,7 @@ import { OrganizationsService } from './organizations.service';
     AuthModule,
     AccessControlModule,
     LocationsModule,
+    FileSecurityModule,
   ],
   controllers: [OrganizationsController, PlatformOrganizationsController, OrganizationOnboardingController],
   providers: [OrganizationsService, OrganizationOnboardingService, OrganizationOnboardingSessionGuard, OrganizationEvidenceStorageService],
