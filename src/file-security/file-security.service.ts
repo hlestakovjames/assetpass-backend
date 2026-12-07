@@ -54,11 +54,14 @@ export class FileSecurityService {
     if (candidate.engine !== 'ClamAV' || typeof candidate.engineVersion !== 'string' || !candidate.engineVersion.trim()) {
       throw new ServiceUnavailableException('The file security scanner returned incomplete engine information. The file remains quarantined.');
     }
+    const scannedAt = typeof candidate.scannedAt === 'string' && Number.isFinite(Date.parse(candidate.scannedAt))
+      ? new Date(candidate.scannedAt).toISOString()
+      : new Date().toISOString();
     return {
       status: candidate.status,
       engine: 'ClamAV',
       engineVersion: candidate.engineVersion.slice(0, 120),
-      scannedAt: typeof candidate.scannedAt === 'string' ? candidate.scannedAt : new Date().toISOString(),
+      scannedAt,
       signature: typeof candidate.signature === 'string' ? candidate.signature.slice(0, 200) : null,
     };
   }
