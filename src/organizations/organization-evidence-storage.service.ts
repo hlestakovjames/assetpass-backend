@@ -357,6 +357,26 @@ export class OrganizationEvidenceStorageService {
     }
   }
 
+  async readObject(objectKey: string, contentType: string, originalFileName: string, maximumBytes: number): Promise<Buffer> {
+    if (!Number.isInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 10 * 1024 * 1024) {
+      throw new ServiceUnavailableException('The evidence scan byte limit is invalid.');
+    }
+    const download = this.createPresignedDownload(objectKey, contentType, originalFileName, DOWNLOAD_URL_TTL_SECONDS);
+    const response = await fetch(download.downloadUrl, { method: 'GET', cache: 'no-store' });
+    if (!response.ok) {
+      throw new ServiceUnavailableException('The private evidence object could not be read for security scanning.');
+    }
+    const declaredLength = Number(response.headers.get('content-length') ?? 0);
+    if (!Number.isInteger(declaredLength) || declaredLength < 1 || declaredLength > maximumBytes) {
+      throw new ServiceUnavailableException('The private evidence object has an invalid size for security scanning.');
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length !== declaredLength || bytes.length > maximumBytes) {
+      throw new ServiceUnavailableException('The private evidence object changed while being read for security scanning.');
+    }
+    return bytes;
+  }
+
   private getConfig(): StorageConfig {
     const endpointInput = process.env.AWS_ENDPOINT_URL_S3?.trim() ?? '';
     const region = process.env.AWS_REGION?.trim() ?? '';
