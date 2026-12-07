@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DataSource, IsNull, Repository } from 'typeorm';
@@ -15,8 +15,9 @@ import { OrganizationMembership, OrganizationMembershipStatus } from './entities
 import { OrganizationRole } from '../access-control/entities/organization-role.entity';
 import { OrganizationOnboardingApplication, OrganizationOnboardingStatus } from './entities/organization-onboarding-application.entity';
 import { OrganizationOnboardingSession } from './entities/organization-onboarding-session.entity';
-import { OrganizationOnboardingEvidence, OrganizationOnboardingEvidenceReviewStatus, OrganizationOnboardingEvidenceType, OrganizationOnboardingEvidenceUploadStatus } from './entities/organization-onboarding-evidence.entity';
+import { OrganizationOnboardingEvidence, OrganizationOnboardingEvidenceReviewStatus, OrganizationOnboardingEvidenceScanStatus, OrganizationOnboardingEvidenceType, OrganizationOnboardingEvidenceUploadStatus } from './entities/organization-onboarding-evidence.entity';
 import { OrganizationEvidenceStorageService } from './organization-evidence-storage.service';
+import { FileSecurityService } from '../file-security/file-security.service';
 import { EmailDeliveryService } from '../auth/email-delivery.service';
 import { appendOrganizationMembershipEvent } from './organization-membership-events';
 import { OrganizationMembershipEventType } from './entities/organization-membership-event.entity';
@@ -81,6 +82,7 @@ export class OrganizationOnboardingService {
     @InjectRepository(OrganizationOnboardingEvidence)
     private readonly evidence: Repository<OrganizationOnboardingEvidence>,
     private readonly evidenceStorage: OrganizationEvidenceStorageService,
+    private readonly fileSecurity: FileSecurityService,
     private readonly email: EmailDeliveryService,
     private readonly locations: LocationsService,
   ) {}
@@ -464,6 +466,7 @@ export class OrganizationOnboardingService {
         contentType: item.contentType,
         fileSizeBytes: item.fileSizeBytes,
         uploadStatus: item.uploadStatus,
+        scanStatus: item.scanStatus,
         reviewStatus: item.reviewStatus,
         uploadedAt: item.uploadedAt,
         reviewedAt: item.reviewedAt,
@@ -517,6 +520,11 @@ export class OrganizationOnboardingService {
       fileSizeBytes,
       objectKey,
       uploadStatus: OrganizationOnboardingEvidenceUploadStatus.PENDING_UPLOAD,
+      scanStatus: OrganizationOnboardingEvidenceScanStatus.PENDING,
+      sha256: null,
+      scannerVersion: null,
+      scanSignature: null,
+      scannedAt: null,
       reviewStatus: OrganizationOnboardingEvidenceReviewStatus.PENDING_REVIEW,
       uploadedAt: null,
       reviewedAt: null,
@@ -545,12 +553,14 @@ export class OrganizationOnboardingService {
   async completeEvidenceUpload(applicationId: string, evidenceId: string) {
     const record = await this.evidence.findOneBy({ id: evidenceId, applicationId });
     if (!record) throw new NotFoundException('Organisation evidence record not found.');
-    if (record.uploadStatus === OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
-      return { evidenceId: record.id, uploadStatus: record.uploadStatus, uploadedAt: record.uploadedAt, alreadyCompleted: true };
+    if (record.uploadStatus === OrganizationOnboardingEvidenceUploadStatus.UPLOADED &&
+        record.scanStatus === OrganizationOnboardingEvidenceScanStatus.CLEAN) {
+      return { evidenceId: record.id, uploadStatus: record.uploadStatus, scanStatus: record.scanStatus, uploadedAt: record.uploadedAt, alreadyCompleted: true };
     }
     if (record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.PENDING_UPLOAD) {
       throw new ConflictException('This evidence upload can no longer be completed.');
     }
+
     const stored = await this.evidenceStorage.headObject(record.objectKey);
     const metadataValid = stored.contentLength === record.fileSizeBytes &&
       stored.contentType.toLowerCase() === record.contentType &&
@@ -558,15 +568,12 @@ export class OrganizationOnboardingService {
       stored.metadata.evidenceId === evidenceId &&
       stored.metadata.evidenceType === record.evidenceType;
     const signatureValid = metadataValid
-      ? evidenceFileSignatureMatches(
-          record.contentType,
-          await this.evidenceStorage.readObjectPrefix(record.objectKey),
-        )
+      ? evidenceFileSignatureMatches(record.contentType, await this.evidenceStorage.readObjectPrefix(record.objectKey))
       : false;
-    const valid = metadataValid && signatureValid;
-    if (!valid) {
+    if (!metadataValid || !signatureValid) {
       try { await this.evidenceStorage.deleteObject(record.objectKey); } catch { /* retain failed metadata for investigation */ }
       record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
+      record.scanStatus = OrganizationOnboardingEvidenceScanStatus.ERROR;
       await this.evidence.save(record);
       await this.dataSource.getRepository(PlatformAuditLog).save({
         actorUserId: null,
@@ -579,71 +586,198 @@ export class OrganizationOnboardingService {
       });
       throw new BadRequestException('The uploaded evidence file did not match the authorized upload request. Please upload it again.');
     }
-    // Promote the validated upload to a fresh server-only key. The browser's
-    // presigned PUT URL can be reused until expiry, so it must never point at
-    // the object that reviewers will later download.
-    const uploadObjectKey = record.objectKey;
-    const immutableObjectKey = `organization-onboarding/immutable/${applicationId}/${evidenceId}/${randomUUID()}`;
-    await this.evidenceStorage.copyObject(uploadObjectKey, immutableObjectKey);
 
-    let immutableObject: Awaited<ReturnType<OrganizationEvidenceStorageService['headObject']>>;
-    try {
-      immutableObject = await this.evidenceStorage.headObject(immutableObjectKey);
-    } catch (error) {
-      try { await this.evidenceStorage.deleteObject(immutableObjectKey); } catch { /* retain upload intent for safe retry */ }
-      throw error;
+    // Promote the browser-writable pending object once. If a previous scan attempt
+    // failed, the record already points at the immutable private quarantine key.
+    if (record.objectKey.startsWith(`organization-onboarding/pending/`)) {
+      const uploadObjectKey = record.objectKey;
+      const immutableObjectKey = `organization-onboarding/immutable/${applicationId}/${evidenceId}/${randomUUID()}`;
+      await this.evidenceStorage.copyObject(uploadObjectKey, immutableObjectKey);
+      const immutableObject = await this.evidenceStorage.headObject(immutableObjectKey);
+      const promotedObjectValid = immutableObject.contentLength === record.fileSizeBytes &&
+        immutableObject.contentType.toLowerCase() === record.contentType &&
+        immutableObject.metadata.applicationId === applicationId &&
+        immutableObject.metadata.evidenceId === evidenceId &&
+        immutableObject.metadata.evidenceType === record.evidenceType;
+      if (!promotedObjectValid) {
+        try { await this.evidenceStorage.deleteObject(immutableObjectKey); } catch { /* retain failed metadata for investigation */ }
+        try { await this.evidenceStorage.deleteObject(uploadObjectKey); } catch { /* retain failed metadata for investigation */ }
+        record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
+        record.scanStatus = OrganizationOnboardingEvidenceScanStatus.ERROR;
+        await this.evidence.save(record);
+        await this.dataSource.getRepository(PlatformAuditLog).save({
+          actorUserId: null,
+          action: 'organization.onboarding.evidence.upload_rejected',
+          entityType: 'organization_onboarding_evidence',
+          entityId: record.id,
+          outcome: 'failure',
+          reason: 'The immutable evidence copy did not preserve the verified object metadata.',
+          metadata: { applicationId, evidenceType: record.evidenceType },
+        });
+        throw new BadRequestException('The uploaded evidence file could not be safely isolated. Please upload it again.');
+      }
+      record.objectKey = immutableObjectKey;
+      await this.evidence.save(record);
+      try {
+        await this.evidenceStorage.deleteObject(uploadObjectKey);
+      } catch {
+        await this.dataSource.getRepository(PlatformAuditLog).save({
+          actorUserId: null,
+          action: 'organization.onboarding.evidence.pending_object_cleanup_failed',
+          entityType: 'organization_onboarding_evidence',
+          entityId: record.id,
+          outcome: 'failure',
+          reason: 'The immutable quarantine copy exists, but the temporary upload object could not be deleted.',
+          metadata: { applicationId, evidenceType: record.evidenceType },
+        });
+      }
+    } else if (!record.objectKey.startsWith(`organization-onboarding/immutable/`)) {
+      throw new ServiceUnavailableException('The evidence object is outside the expected private quarantine namespace.');
     }
-    const promotedObjectValid = immutableObject.contentLength === record.fileSizeBytes &&
-      immutableObject.contentType.toLowerCase() === record.contentType &&
-      immutableObject.metadata.applicationId === applicationId &&
-      immutableObject.metadata.evidenceId === evidenceId &&
-      immutableObject.metadata.evidenceType === record.evidenceType;
-    if (!promotedObjectValid) {
-      try { await this.evidenceStorage.deleteObject(immutableObjectKey); } catch { /* retain failed metadata for investigation */ }
-      try { await this.evidenceStorage.deleteObject(uploadObjectKey); } catch { /* retain failed metadata for investigation */ }
+
+    record.scanStatus = OrganizationOnboardingEvidenceScanStatus.SCANNING;
+    await this.evidence.save(record);
+
+    let bytes: Buffer;
+    try {
+      bytes = await this.evidenceStorage.readObject(record.objectKey, record.contentType, record.originalFileName, record.fileSizeBytes);
+      if (bytes.length !== record.fileSizeBytes) throw new Error('Stored evidence length changed before scanning.');
+    } catch {
+      record.scanStatus = OrganizationOnboardingEvidenceScanStatus.ERROR;
+      await this.evidence.save(record);
+      await this.dataSource.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.evidence.scan_failed',
+        entityType: 'organization_onboarding_evidence',
+        entityId: record.id,
+        outcome: 'failure',
+        reason: 'The private quarantine object could not be read for scanning.',
+        metadata: { applicationId, evidenceType: record.evidenceType },
+      });
+      throw new ServiceUnavailableException('The evidence file remains quarantined because it could not be read for security scanning.');
+    }
+
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    let scanResult: Awaited<ReturnType<FileSecurityService['scanBuffer']>>;
+    try {
+      scanResult = await this.fileSecurity.scanBuffer(bytes);
+    } catch {
+      record.sha256 = digest;
+      record.scanStatus = OrganizationOnboardingEvidenceScanStatus.ERROR;
+      await this.evidence.save(record);
+      await this.dataSource.getRepository(PlatformAuditLog).save({
+        actorUserId: null,
+        action: 'organization.onboarding.evidence.scan_failed',
+        entityType: 'organization_onboarding_evidence',
+        entityId: record.id,
+        outcome: 'failure',
+        reason: 'The configured ClamAV scanner was unavailable or returned an indeterminate result.',
+        metadata: { applicationId, evidenceType: record.evidenceType, sha256: digest },
+      });
+      throw new ServiceUnavailableException('The evidence file remains quarantined because the security scan did not complete.');
+    }
+
+    record.sha256 = digest;
+    record.scannerVersion = scanResult.engineVersion;
+    record.scannedAt = new Date(scanResult.scannedAt);
+    record.scanSignature = scanResult.signature;
+    if (scanResult.status === 'infected') {
+      record.scanStatus = OrganizationOnboardingEvidenceScanStatus.INFECTED;
       record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
       await this.evidence.save(record);
       await this.dataSource.getRepository(PlatformAuditLog).save({
         actorUserId: null,
-        action: 'organization.onboarding.evidence.upload_rejected',
+        action: 'organization.onboarding.evidence.scan_infected',
         entityType: 'organization_onboarding_evidence',
         entityId: record.id,
         outcome: 'failure',
-        reason: 'The immutable evidence copy did not preserve the verified object metadata.',
-        metadata: { applicationId, evidenceType: record.evidenceType },
+        reason: 'ClamAV detected a threat in the uploaded evidence file.',
+        metadata: { applicationId, evidenceType: record.evidenceType, sha256: digest, scannerVersion: scanResult.engineVersion, signature: scanResult.signature },
       });
-      throw new BadRequestException('The uploaded evidence file could not be safely isolated. Please upload it again.');
+      throw new BadRequestException('The uploaded evidence file was blocked by AssetPass security scanning.');
     }
 
-    try {
-      await this.evidenceStorage.deleteObject(uploadObjectKey);
-    } catch {
-      await this.dataSource.getRepository(PlatformAuditLog).save({
-        actorUserId: null,
-        action: 'organization.onboarding.evidence.pending_object_cleanup_failed',
-        entityType: 'organization_onboarding_evidence',
-        entityId: record.id,
-        outcome: 'failure',
-        reason: 'The verified immutable copy is available, but the temporary upload object could not be deleted.',
-        metadata: { applicationId, evidenceType: record.evidenceType },
-      });
-    }
-
-    record.objectKey = immutableObjectKey;
+    record.scanStatus = OrganizationOnboardingEvidenceScanStatus.CLEAN;
     record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.UPLOADED;
     record.uploadedAt = new Date();
     const saved = await this.evidence.save(record);
     await this.dataSource.getRepository(PlatformAuditLog).save({
       actorUserId: null,
-      action: 'organization.onboarding.evidence.uploaded',
+      action: 'organization.onboarding.evidence.scan_clean',
       entityType: 'organization_onboarding_evidence',
       entityId: saved.id,
       outcome: 'success',
       reason: null,
-      metadata: { applicationId, evidenceType: saved.evidenceType, fileSizeBytes: saved.fileSizeBytes },
+      metadata: { applicationId, evidenceType: saved.evidenceType, fileSizeBytes: saved.fileSizeBytes, sha256: digest, scannerVersion: scanResult.engineVersion },
     });
-    return { evidenceId: saved.id, uploadStatus: saved.uploadStatus, uploadedAt: saved.uploadedAt, alreadyCompleted: false };
+    return { evidenceId: saved.id, uploadStatus: saved.uploadStatus, scanStatus: saved.scanStatus, uploadedAt: saved.uploadedAt, alreadyCompleted: false };
   }
+
+  async rescanEvidence(organizationId: string, evidenceId: string, reviewerUserId: string) {
+    const applications = await this.applications.find({ where: { organizationId }, order: { createdAt: 'DESC' }, take: 1 });
+    const application = applications[0];
+    if (!application) throw new NotFoundException('Organisation onboarding application not found.');
+    const record = await this.evidence.findOneBy({ id: evidenceId, applicationId: application.id });
+    if (!record || record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED || record.scanStatus !== OrganizationOnboardingEvidenceScanStatus.CLEAN) {
+      throw new NotFoundException('Uploaded organisation evidence was not found.');
+    }
+    if (![OrganizationOnboardingEvidenceScanStatus.UNSCANNED, OrganizationOnboardingEvidenceScanStatus.ERROR].includes(record.scanStatus)) {
+      throw new ConflictException('Only legacy or previously failed evidence scans can be retried.');
+    }
+
+    record.scanStatus = OrganizationOnboardingEvidenceScanStatus.SCANNING;
+    await this.evidence.save(record);
+    let bytes: Buffer;
+    try {
+      bytes = await this.evidenceStorage.readObject(record.objectKey, record.contentType, record.originalFileName, record.fileSizeBytes);
+      if (bytes.length !== record.fileSizeBytes) throw new Error('Stored evidence length changed before scanning.');
+    } catch {
+      record.scanStatus = OrganizationOnboardingEvidenceScanStatus.ERROR;
+      await this.evidence.save(record);
+      throw new ServiceUnavailableException('The evidence remains unavailable because its private object could not be read.');
+    }
+
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    let scanResult: Awaited<ReturnType<FileSecurityService['scanBuffer']>>;
+    try {
+      scanResult = await this.fileSecurity.scanBuffer(bytes);
+    } catch {
+      record.sha256 = digest;
+      record.scanStatus = OrganizationOnboardingEvidenceScanStatus.ERROR;
+      await this.evidence.save(record);
+      await this.dataSource.getRepository(PlatformAuditLog).save({
+        actorUserId: reviewerUserId,
+        action: 'organization.onboarding.evidence.rescan_failed',
+        entityType: 'organization_onboarding_evidence',
+        entityId: record.id,
+        outcome: 'failure',
+        reason: 'The configured ClamAV scanner was unavailable or returned an indeterminate result.',
+        metadata: { organizationId, applicationId: application.id, sha256: digest },
+      });
+      throw new ServiceUnavailableException('The evidence remains unavailable because the security scan did not complete.');
+    }
+
+    record.sha256 = digest;
+    record.scannerVersion = scanResult.engineVersion;
+    record.scannedAt = new Date(scanResult.scannedAt);
+    record.scanSignature = scanResult.signature;
+    record.scanStatus = scanResult.status === 'clean'
+      ? OrganizationOnboardingEvidenceScanStatus.CLEAN
+      : OrganizationOnboardingEvidenceScanStatus.INFECTED;
+    if (scanResult.status === 'infected') record.uploadStatus = OrganizationOnboardingEvidenceUploadStatus.FAILED;
+    const saved = await this.evidence.save(record);
+    await this.dataSource.getRepository(PlatformAuditLog).save({
+      actorUserId: reviewerUserId,
+      action: scanResult.status === 'clean' ? 'organization.onboarding.evidence.rescan_clean' : 'organization.onboarding.evidence.rescan_infected',
+      entityType: 'organization_onboarding_evidence',
+      entityId: saved.id,
+      outcome: scanResult.status === 'clean' ? 'success' : 'failure',
+      reason: scanResult.status === 'clean' ? null : 'ClamAV detected a threat in the previously unscanned evidence file.',
+      metadata: { organizationId, applicationId: application.id, sha256: digest, scannerVersion: scanResult.engineVersion, signature: scanResult.signature },
+    });
+    return { evidenceId: saved.id, uploadStatus: saved.uploadStatus, scanStatus: saved.scanStatus, scannedAt: saved.scannedAt };
+  }
+
   async listOrganizationEvidence(organizationId: string) {
     const applications = await this.applications.find({
       where: { organizationId },
@@ -666,6 +800,7 @@ export class OrganizationOnboardingService {
         contentType: item.contentType,
         fileSizeBytes: item.fileSizeBytes,
         uploadStatus: item.uploadStatus,
+        scanStatus: item.scanStatus,
         reviewStatus: item.reviewStatus,
         uploadedAt: item.uploadedAt,
         reviewedAt: item.reviewedAt,
