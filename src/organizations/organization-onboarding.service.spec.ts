@@ -80,6 +80,7 @@ describe('OrganizationOnboardingService', () => {
       createPresignedDownload: jest.fn().mockReturnValue({ downloadUrl: 'https://storage.example/download', expiresAt: new Date(Date.now() + 300_000) }),
       headObject: jest.fn(),
       readObjectPrefix: jest.fn().mockResolvedValue(Buffer.from('%PDF-1.7\\n', 'ascii')),
+      readObject: jest.fn().mockResolvedValue(Buffer.alloc(2048, 1)),
       copyObject: jest.fn().mockResolvedValue(undefined),
       deleteObject: jest.fn().mockResolvedValue(undefined),
     };
@@ -105,6 +106,7 @@ describe('OrganizationOnboardingService', () => {
       query: jest.fn(),
       transaction: jest.fn(async (callback: (value: EntityManager) => unknown) => callback(manager as unknown as EntityManager)),
     };
+    const fileSecurity = { scanBuffer: jest.fn().mockResolvedValue({ status: 'clean', engine: 'ClamAV', engineVersion: 'ClamAV 1.4.3/28234', scannedAt: new Date().toISOString(), signature: null }) };
     const email = { sendOrganizationOnboardingVerificationEmail: jest.fn().mockResolvedValue(undefined), sendOrganizationClaimInvitationEmail: jest.fn().mockResolvedValue(undefined) };
     const locations = { resolveSelection: jest.fn(async (_manager: unknown, input: { countryCode?: string; countryName?: string; county?: string; city?: string }) => ({ countryCode: input.countryCode ?? 'KE', countryName: input.countryName ?? 'Kenya', regionId: input.county ? 'region-1' : null, cityId: input.city ? 'city-1' : null, county: input.county ?? null, city: input.city ?? null })) };
     const service = new OrganizationOnboardingService(
@@ -112,10 +114,11 @@ describe('OrganizationOnboardingService', () => {
       appRepo as never,
       evidenceRepo as never,
       evidenceStorage as unknown as OrganizationEvidenceStorageService,
+      fileSecurity as never,
       email as never,
       locations as unknown as LocationsService,
     );
-    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, dataSource, email, locations };
+    return { service, manager, repos, appRepo, orgRepo, membershipRepo, membershipQueryBuilder, membershipRoleRepo, organizationRoleRepo, appointmentRepo, userRepo, auditRepo, sessionRepo, evidenceRepo, evidenceStorage, fileSecurity, dataSource, email, locations };
   }
 
   it('preserves the organization onboarding steps and keeps the application pending until representative email verification', async () => {
@@ -554,7 +557,7 @@ describe('OrganizationOnboardingService', () => {
     );
     expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
       applicationId: 'application-1', evidenceType: 'registration_certificate',
-      uploadStatus: 'pending_upload', reviewStatus: 'pending_review',
+      uploadStatus: 'pending_upload', scanStatus: 'pending', reviewStatus: 'pending_review',
     }));
   });
 
@@ -604,6 +607,64 @@ describe('OrganizationOnboardingService', () => {
     }));
   });
 
+  it('blocks infected evidence and never marks it uploaded', async () => {
+    const { service, evidenceRepo, evidenceStorage, fileSecurity } = setup();
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-malware', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-malware', contentType: 'application/pdf',
+      originalFileName: 'registration.pdf', fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
+    });
+    evidenceStorage.headObject.mockResolvedValue({
+      contentLength: 2048, contentType: 'application/pdf',
+      metadata: { applicationId: 'application-1', evidenceId: 'evidence-malware', evidenceType: 'registration_certificate' },
+    });
+    fileSecurity.scanBuffer.mockResolvedValue({
+      status: 'infected', engine: 'ClamAV', engineVersion: 'ClamAV 1.4.3/28234',
+      scannedAt: new Date().toISOString(), signature: 'Eicar-Test-Signature',
+    });
+    await expect(service.completeEvidenceUpload('application-1', 'evidence-malware'))
+      .rejects.toThrow('blocked by AssetPass security scanning');
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      uploadStatus: 'failed', scanStatus: 'infected', scanSignature: 'Eicar-Test-Signature', sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    }));
+  });
+
+  it('keeps evidence quarantined when the scanner is unavailable and allows retry', async () => {
+    const { service, evidenceRepo, evidenceStorage, fileSecurity } = setup();
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'evidence-retry', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/pending/application-1/evidence-retry', contentType: 'application/pdf',
+      originalFileName: 'registration.pdf', fileSizeBytes: 2048, uploadStatus: 'pending_upload', uploadedAt: null,
+    });
+    evidenceStorage.headObject.mockResolvedValue({
+      contentLength: 2048, contentType: 'application/pdf',
+      metadata: { applicationId: 'application-1', evidenceId: 'evidence-retry', evidenceType: 'registration_certificate' },
+    });
+    fileSecurity.scanBuffer.mockRejectedValue(new Error('scanner unavailable'));
+    await expect(service.completeEvidenceUpload('application-1', 'evidence-retry'))
+      .rejects.toThrow('security scan did not complete');
+    expect(evidenceRepo.save).toHaveBeenCalledWith(expect.objectContaining({
+      uploadStatus: 'pending_upload', scanStatus: 'error', objectKey: expect.stringContaining('organization-onboarding/immutable/'),
+    }));
+  });
+
+  it('rescans legacy evidence before allowing it to be downloaded or reviewed', async () => {
+    const { service, appRepo, evidenceRepo, evidenceStorage, fileSecurity } = setup();
+    appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
+    evidenceRepo.findOneBy.mockResolvedValue({
+      id: 'legacy-evidence', applicationId: 'application-1', evidenceType: 'registration_certificate',
+      objectKey: 'organization-onboarding/immutable/application-1/legacy-evidence/version-1',
+      contentType: 'application/pdf', originalFileName: 'registration.pdf', fileSizeBytes: 2048,
+      uploadStatus: 'uploaded', scanStatus: 'unscanned',
+    });
+    const result = await service.rescanEvidence('organization-1', 'legacy-evidence', 'reviewer-1');
+    expect(result).toMatchObject({ uploadStatus: 'uploaded', scanStatus: 'clean' });
+    expect(evidenceStorage.readObject).toHaveBeenCalledWith(
+      'organization-onboarding/immutable/application-1/legacy-evidence/version-1', 'application/pdf', 'registration.pdf', 2048,
+    );
+    expect(fileSecurity.scanBuffer).toHaveBeenCalled();
+  });
+
   it('deletes and marks an evidence object failed when file bytes do not match the declared content type', async () => {
     const { service, evidenceRepo, evidenceStorage } = setup();
     evidenceRepo.findOneBy.mockResolvedValue({
@@ -644,7 +705,7 @@ describe('OrganizationOnboardingService', () => {
     evidenceRepo.findOneBy.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
       objectKey: 'organization-onboarding/immutable/application-1/evidence-1', contentType: 'application/pdf',
-      originalFileName: 'registration.pdf', uploadStatus: 'uploaded',
+      originalFileName: 'registration.pdf', uploadStatus: 'uploaded', scanStatus: 'clean',
     });
     const result = await service.createEvidenceDownloadUrl('organization-1', 'evidence-1', 'reviewer-1');
     expect(result.downloadUrl).toBe('https://storage.example/download');
@@ -673,7 +734,7 @@ describe('OrganizationOnboardingService', () => {
     appRepo.find.mockResolvedValue([{ ...application, organizationId: 'organization-1' }]);
     evidenceRepo.findOne.mockResolvedValue({
       id: 'evidence-1', applicationId: 'application-1', evidenceType: 'registration_certificate',
-      originalFileName: 'registration.pdf', uploadStatus: 'uploaded', reviewStatus: 'pending_review',
+      originalFileName: 'registration.pdf', uploadStatus: 'uploaded', scanStatus: 'clean', reviewStatus: 'pending_review',
       reviewedAt: null, reviewedByUserId: null, reviewerNotes: null,
     });
     const result = await service.reviewEvidence('organization-1', 'evidence-1', 'reviewer-1', 'rejected', 'Certificate is not legible.');
@@ -699,7 +760,7 @@ describe('OrganizationOnboardingService', () => {
     }]);
     evidenceRepo.find.mockResolvedValue([]);
     await expect(service.assertRequiredEvidenceAccepted('organization-1')).rejects.toThrow('registration_certificate');
-    evidenceRepo.find.mockResolvedValue([{ evidenceType: 'registration_certificate' }]);
+    evidenceRepo.find.mockResolvedValue([{ evidenceType: 'registration_certificate', uploadStatus: 'uploaded', scanStatus: 'clean', reviewStatus: 'accepted' }]);
     await expect(service.assertRequiredEvidenceAccepted('organization-1')).resolves.toBeUndefined();
   });
   it('closes a restricted onboarding session without affecting an AssetPass account', async () => {
