@@ -718,7 +718,7 @@ export class OrganizationOnboardingService {
     const application = applications[0];
     if (!application) throw new NotFoundException('Organisation onboarding application not found.');
     const record = await this.evidence.findOneBy({ id: evidenceId, applicationId: application.id });
-    if (!record || record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED || record.scanStatus !== OrganizationOnboardingEvidenceScanStatus.CLEAN) {
+    if (!record || record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
       throw new NotFoundException('Uploaded organisation evidence was not found.');
     }
     if (![OrganizationOnboardingEvidenceScanStatus.UNSCANNED, OrganizationOnboardingEvidenceScanStatus.ERROR].includes(record.scanStatus)) {
@@ -818,8 +818,8 @@ export class OrganizationOnboardingService {
     const application = applications[0];
     if (!application) throw new NotFoundException('Organisation onboarding application not found.');
     const record = await this.evidence.findOneBy({ id: evidenceId, applicationId: application.id });
-    if (!record || record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
-      throw new NotFoundException('Uploaded organisation evidence was not found.');
+    if (!record || record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED || record.scanStatus !== OrganizationOnboardingEvidenceScanStatus.CLEAN) {
+      throw new NotFoundException('Uploaded organisation evidence was not found or has not passed security scanning.');
     }
     const download = this.evidenceStorage.createPresignedDownload(record.objectKey, record.contentType, record.originalFileName, expiresInSeconds);
     await this.dataSource.getRepository(PlatformAuditLog).save({
@@ -863,8 +863,8 @@ export class OrganizationOnboardingService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!record) throw new NotFoundException('Organisation evidence record not found.');
-      if (record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED) {
-        throw new ConflictException('Evidence must be uploaded and verified before it can be reviewed.');
+      if (record.uploadStatus !== OrganizationOnboardingEvidenceUploadStatus.UPLOADED || record.scanStatus !== OrganizationOnboardingEvidenceScanStatus.CLEAN) {
+        throw new ConflictException('Evidence must pass malware scanning before it can be reviewed.');
       }
       if (record.reviewStatus !== OrganizationOnboardingEvidenceReviewStatus.PENDING_REVIEW) {
         throw new ConflictException('This evidence item has already been reviewed. Upload a new file for a further review.');
@@ -909,6 +909,7 @@ export class OrganizationOnboardingService {
       where: {
         applicationId: application.id,
         uploadStatus: OrganizationOnboardingEvidenceUploadStatus.UPLOADED,
+        scanStatus: OrganizationOnboardingEvidenceScanStatus.CLEAN,
         reviewStatus: OrganizationOnboardingEvidenceReviewStatus.ACCEPTED,
       },
     });
