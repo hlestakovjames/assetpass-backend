@@ -72,6 +72,18 @@ export class PlatformOrganizationsController {
     await this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId);
     return this.onboarding.listOrganizationEvidence(organizationId);
   }
+  @Post(':organizationId/evidence/:evidenceId/rescan')
+  @UseGuards(CookieCsrfGuard)
+  @RequirePlatformPermission('platform.organizations.review')
+  async rescanEvidence(
+    @Param('organizationId') organizationId: string,
+    @Param('evidenceId') evidenceId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    await this.sensitiveAccess.assertActiveGrant(request.user.id, 'organization_evidence', organizationId, organizationId);
+    return this.onboarding.rescanEvidence(organizationId, evidenceId, request.user.id);
+  }
+
   @Get(':organizationId/evidence/:evidenceId/download-url')
   @RequirePlatformPermission('platform.organizations.review')
   async downloadEvidence(
