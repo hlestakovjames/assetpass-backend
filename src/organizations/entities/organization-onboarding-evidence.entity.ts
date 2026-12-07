@@ -15,6 +15,7 @@ export enum OrganizationOnboardingEvidenceUploadStatus {
 }
 
 export enum OrganizationOnboardingEvidenceScanStatus {
+  UNSCANNED = 'unscanned',
   PENDING = 'pending',
   SCANNING = 'scanning',
   CLEAN = 'clean',
